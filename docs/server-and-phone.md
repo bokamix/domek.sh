@@ -8,7 +8,7 @@ for example over [Tailscale](https://tailscale.com).
 **One command on a fresh server** (Ubuntu/Debian, as root or as a normal user):
 
 ```bash
-curl -fsSL domek.sh | bash -s -- --server
+curl -fsSL https://domek.sh | bash -s -- --server
 ```
 
 On top of the normal install (Node.js, Claude Code and the app are fetched when missing, see [Install](install.md#install)) it:
@@ -17,9 +17,11 @@ On top of the normal install (Node.js, Claude Code and the app are fetched when 
    system service (`/etc/systemd/system/domek.service`), as a normal user a user service
    (`~/.config/systemd/user/`; run `sudo loginctl enable-linger <user>` so it keeps running after you log out);
    its `PATH` contains the Node.js it was installed with and `~/.local/bin` (where `claude` lives), and it reads
-   `~/.domek/env` (e.g. `ANTHROPIC_API_KEY=…`);
-2. enables and starts it, then prints the link with the token for the server itself (`http://127.0.0.1:7788/?token=…`,
-   also what an SSH tunnel `ssh -L 7788:127.0.0.1:7788 <server>` opens) and, for `tailscale serve --bg 7788`
+   `~/.domek/env` (e.g. `ANTHROPIC_API_KEY=…`; the installer creates it empty with mode 0600, in a data folder
+   created 0700);
+2. enables and starts it, then prints the link with the token for the server itself (`http://127.0.0.1:7788/?token=…`;
+   only when the output is a terminal – in cloud-init or CI logs the token is left out, get it with
+   `domek serve --show-token`), also what an SSH tunnel `ssh -L 7788:127.0.0.1:7788 <server>` opens) and, for `tailscale serve --bg 7788`
    (recommended), to run `domek serve pair` for a one-time link `https://<machine>.<tailnet>.ts.net/?pair=…` – the token
    never goes into a link for another device.
 
@@ -178,6 +180,12 @@ a tap POSTs to `domek serve` at `/ntfy/act/<token>` – a random token of that o
 is short: the tool and the start of its command without `VAR=…` values or things that look like keys. **Send test**
 sends a test push with a *Test button* – Settings shows when it reached domek.sh. Saved under `ntfy` in
 `~/.domek/config.json` (not in a project's `domek.json`).
+
+**Security of ntfy.** Treat the topic as a password: anyone who knows it receives the notifications – and with them
+the Approve / Deny links, so they can **approve or deny your requests** while a link is valid. Keep the random topic,
+do not post it anywhere, and on a public server prefer one with login (the access token). The operator of the ntfy
+server (ntfy.sh, or whoever runs yours) sees every message, including those links and the short text of the request;
+for full control run your own ntfy server.
 
 ## Inbox requests in Telegram
 

@@ -31,6 +31,12 @@ A scheduled run has no one to ask for approval. The default `auto` mode lets Cla
 tool calls are listed in the run details (“permission denials”). If a task needs them, change `permissionMode` or add
 `permissions.allow` rules to the project's `.claude/settings.json`.
 
+**What the guards cover – and what they do not.** The night guards below protect **automation runs of Claude Code
+only**. Hermes Agent and Google Antigravity runs get no night guards (only the restore of the agent files after the
+run), so give them tasks and permissions you would accept unattended. Live sessions get the narrower *session guard*
+described under “Live sessions too” – nothing more. If a guard itself fails on a call (an internal error), the call is
+refused, never let through unchecked.
+
 **Night guards (Claude Code runs).** Every automation run of Claude Code – in every `permissionMode`, `bypassPermissions`
 included – gets a PreToolUse hook (in its per-run `--settings` file) that refuses: `rm -rf` outside the project folder
 (and of `/`, `~`, `$HOME` or the whole project; temp folders are fine), `git push --force` / `-f` / `--force-with-lease` /

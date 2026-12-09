@@ -25,7 +25,7 @@ so working with them side by side is effortless. When a better agent comes along
 </p>
 
 ```bash
-curl -fsSL domek.sh | bash
+curl -fsSL https://domek.sh | bash
 ```
 
 Mac or Linux, no root needed. The installer brings Node.js and Claude Code if they are missing, and on a Mac (or Linux
@@ -105,7 +105,7 @@ unattended runs (no `rm -rf` outside the project, no force-push to `main`), a te
 On a bare Ubuntu/Debian server, one command installs everything and runs the web UI as a service:
 
 ```bash
-curl -fsSL domek.sh | bash -s -- --server
+curl -fsSL https://domek.sh | bash -s -- --server
 ```
 
 ## Recipes

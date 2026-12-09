@@ -33,6 +33,11 @@ test('redact masks tokens, keys, Authorization, cookies and webhook tokens', () 
   // ordinary text, run ids and session UUIDs stay readable
   const keep = 'run 20261201-090000-term-shel session 3f2a1b4c-1111-2222-3333-444455556666 failed: ENOENT';
   assert.equal(diag.redact(keep), keep);
+  // an ntfy access token, bare (not after token=) – in an error message or a pasted config line
+  const nt = diag.redact('ntfy publish failed for tk_abcdefghijklmnopqrstuvwxyz123 on https://ntfy.example/topic');
+  assert.ok(!nt.includes('tk_abc'), nt);
+  assert.match(nt, /failed for \*\*\* on https:\/\/ntfy\.example\/topic/);
+  assert.equal(diag.redact('desk_lamp tk_short'), 'desk_lamp tk_short');
 });
 
 test('context is a whitelist: no prompts, messages or bodies', () => {

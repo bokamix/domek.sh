@@ -20,6 +20,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { MAX_DOWNLOAD, MAX_PREVIEW, INLINE_TYPES, kindOf, resolveIn, openRegular, readHeadFd } from './files.js';
+import { envVar, HOME_DIR_NAME, LEGACY_HOME_DIR_NAMES } from './brand.js';
 
 // viewer.js is a classic browser script (window.zbView) – loaded here the way the tests load it
 const VIEWER = fileURLToPath(new URL('../desktop/renderer/viewer.js', import.meta.url));
@@ -35,10 +36,29 @@ const fail = (error) => ({ ok: false, error });
 export const SENSITIVE_DIRS = ['.ssh', '.gnupg', '.aws', '.kube', '.docker', '.password-store', 'keychains'];
 export const SENSITIVE_NAMES = [/^\.env/i, /\.pem$/i, /key/i, /^id_(rsa|dsa|ecdsa|ed25519)/i, /secret/i, /token/i, /credential/i, /^\.netrc$/i, /^\.npmrc$/i, /^\.pgpass$/i, /^serve-sessions/i, /\.(p12|pfx|keychain-db)$/i];
 
+// the app's own data folder (approvals, config, tokens, sessions) under any of its names, and the GitHub CLI's login
+const DATA_DIRS = [HOME_DIR_NAME, ...LEGACY_HOME_DIR_NAMES];
+const SENSITIVE_PAIRS = [['.config', 'gh']];
+
+/** True when p is the folder dir or lies inside it. */
+const within = (p, dir) => !!dir && (p === dir || p.startsWith(dir.replace(/[\\/]+$/, '') + path.sep));
+
 /** True when a path touches the blocklist (any folder segment, or the file's name). */
 export function isSensitive(p) {
   const segs = String(p || '').split(/[\\/]+/).filter(Boolean);
-  if (segs.some((s) => SENSITIVE_DIRS.includes(s.toLowerCase()))) return true;
+  const lower = segs.map((s) => s.toLowerCase());
+  if (lower.some((s) => SENSITIVE_DIRS.includes(s) || DATA_DIRS.includes(s))) return true;
+  if (SENSITIVE_PAIRS.some(([a, b]) => lower.some((s, k) => s === a && lower[k + 1] === b))) return true;
+  // a data folder moved elsewhere with DOMEK_HOME / CCS_HOME
+  const custom = envVar('HOME');
+  if (custom && path.isAbsolute(custom)) {
+    const s = path.normalize(String(p));
+    let real = null;
+    try {
+      real = fs.realpathSync.native(custom);
+    } catch {}
+    if (within(s, path.normalize(custom)) || within(s, real)) return true;
+  }
   const name = segs[segs.length - 1] || '';
   return SENSITIVE_NAMES.some((re) => re.test(name));
 }

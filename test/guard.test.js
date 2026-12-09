@@ -212,6 +212,21 @@ test('settings of a run: guards in every mode, deny rules on the agent files, de
   assert.match(a.hooks.PreToolUse[0].hooks[0].command, /--agent-files/);
 });
 
+test('hook: an error inside the guard refuses the call (fail closed) with a plain reason', () => {
+  const runId = 'guard-hook-err';
+  const boom = {
+    get command() {
+      throw new Error('boom');
+    },
+  };
+  const ev = { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: boom, cwd: proj };
+  const out = hookOutput(runId, ev, new Date(), { roots: [proj], agentFiles: false });
+  assert.equal(out.hookSpecificOutput.permissionDecision, 'deny');
+  assert.match(out.hookSpecificOutput.permissionDecisionReason, /night guard: refused this call because the guard could not check it/);
+  // without guards (no --root) the hook stays out of the way, as before
+  assert.doesNotThrow(() => hookOutput(runId, { ...ev, tool_input: { command: 'ls' } }, new Date(), null));
+});
+
 test('hook: a blocked call is denied and logged; guardAfter turns the log into the run warning', () => {
   const runId = 'guard-hook-1';
   const ev = { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'git push --force origin feature' }, cwd: proj };

@@ -124,8 +124,35 @@ test('install.sh --server: no desktop app, the link with the token, nothing open
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.doesNotMatch(r.stdout, /Desktop app/);
   assert.match(r.stdout, /Web server not started/); // no systemd in tests
-  assert.match(r.stdout, /http:\/\/127\.0\.0\.1:7788\/\?token=/);
+  // stdout is not a terminal (cloud-init, CI): the link without the token, and how to get it
+  assert.match(r.stdout, /http:\/\/127\.0\.0\.1:7788\/\?token=…/);
+  assert.match(r.stdout, /serve --show-token/);
+  assert.doesNotMatch(r.stdout, /\?token=9\.9\.9/, 'the master token never goes into a log');
   assert.doesNotMatch(fs.existsSync(s.env.STUB_LOG) ? fs.readFileSync(s.env.STUB_LOG, 'utf8') : '', /^app/m);
+});
+
+test('install.sh --server: the token link is printed only behind a terminal check', () => {
+  const text = fs.readFileSync(inst, 'utf8');
+  assert.match(text, /if \[ -t 1 \] && \[ -n "\$TOKEN" \]; then\n\s+say "  \$\{B\}Open\$\{N\}   http:\/\/127\.0\.0\.1:\$PORT\/\?token=\$TOKEN"/);
+});
+
+test('install.sh: the data folder is created 0700, the env file empty and 0600; an existing env keeps its content', () => {
+  let s = setup('perms');
+  let r = run(s.env, ['--server']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const data = s.env.DOMEK_HOME;
+  assert.equal(fs.statSync(data).mode & 0o777, 0o700);
+  assert.equal(fs.statSync(path.join(data, 'env')).mode & 0o777, 0o600);
+  assert.equal(fs.readFileSync(path.join(data, 'env'), 'utf8'), '');
+  // a second install over an existing, too open env file: the keys stay, the mode is tightened
+  s = setup('perms-existing');
+  fs.mkdirSync(s.env.DOMEK_HOME, { recursive: true });
+  fs.writeFileSync(path.join(s.env.DOMEK_HOME, 'env'), 'ANTHROPIC_API_KEY=sk-ant-test\n', { mode: 0o644 });
+  fs.chmodSync(path.join(s.env.DOMEK_HOME, 'env'), 0o644);
+  r = run(s.env, ['--server']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(fs.readFileSync(path.join(s.env.DOMEK_HOME, 'env'), 'utf8'), 'ANTHROPIC_API_KEY=sk-ant-test\n');
+  assert.equal(fs.statSync(path.join(s.env.DOMEK_HOME, 'env')).mode & 0o777, 0o600);
 });
 
 test('install.sh: a failing step says which one, why and where the log is (exit 1)', () => {

@@ -82,6 +82,21 @@ test('isSensitive: .ssh, .gnupg, .env*, *.pem, *key*', () => {
   for (const p of ['/u/.ssh/config', '/u/.gnupg/x', '/p/.env', '/p/.env.local', '/p/cert.pem', '/p/api-key.txt', '/p/KEYS.json', '/u/.aws/credentials'])
     assert.equal(isSensitive(p), true, p);
   for (const p of ['/u/a/preview.png', '/u/brain/x/index.html', '/u/env/notes.md']) assert.equal(isSensitive(p), false, p);
+  // the app's data folder (any of its names), the GitHub CLI's login, and a data folder moved with DOMEK_HOME / CCS_HOME
+  for (const p of ['/u/.domek/config.json', '/u/.domek/serve-x/a.png', '/u/.zenoblue/state.json', '/u/.cc-scheduler/x.txt', '/u/.config/gh/hosts.yml', '/u/.config/gh/config.yml'])
+    assert.equal(isSensitive(p), true, p);
+  for (const p of ['/u/.config/ghostty/config', '/u/gh/notes.md', '/u/domek/notes.md']) assert.equal(isSensitive(p), false, p);
+  const prev = process.env.CCS_HOME;
+  process.env.CCS_HOME = path.join(tmp, 'datahome');
+  try {
+    assert.equal(isSensitive(path.join(tmp, 'datahome', 'approvals', 'a.json')), true);
+    assert.equal(isSensitive(path.join(tmp, 'datahome')), true);
+    assert.equal(isSensitive(path.join(tmp, 'datahome-other', 'a.png')), false);
+    assert.equal(isSensitive(png), false);
+  } finally {
+    if (prev === undefined) delete process.env.CCS_HOME;
+    else process.env.CCS_HOME = prev;
+  }
   const links = extractLinkedPaths([`[e](file://${tmp}/.env)`]);
   fs.writeFileSync(path.join(tmp, '.env'), 'A=1');
   assert.match(resolveLinked(links, `${tmp}/.env`).error, /sensitive/);

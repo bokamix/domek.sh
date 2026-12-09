@@ -17,7 +17,7 @@ import { envVar, REPO, CMD, NPM_NAME, LEGACY_NPM_NAMES, LEGACY_SKILL_NAMES, INST
 import { cmpVersion, pickRelease, fetchBytes, downloadVerified } from './release.js';
 
 export const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const INSTALL_CMD = `curl -fsSL domek.sh | bash`;
+export const INSTALL_CMD = `curl -fsSL https://domek.sh | bash`;
 const DEFAULT_REPO = REPO;
 /** install.sh metadata next to the code: .zenoblue-install.json, or an old .zenobot-install.json / .ccs-install.json. */
 const installInfo = (dir) => {

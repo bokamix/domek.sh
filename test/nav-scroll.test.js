@@ -23,7 +23,23 @@ test('the project list is patched, its rows carry a signature; the "next run" cl
   assert.match(s, /patchKids\(\$\('projects'\), \[/);
   assert.doesNotMatch(s, /fill\(\s*\$\('projects'\),\s*q \? null/);
   assert.match(s, /return tickTimes\(withSig\(row, p, isPin\)\)/);
-  assert.match(s, /'data-next': p\.next \}\)/, 'the span is built empty – tickTimes fills it after withSig');
+  // 160: the next run is the row's one sign (projSignal) – still built empty, the row's signature without the clock
+  assert.match(s, /next: next \? p\.next : ''/);
+  assert.match(fnBody('projSignal'), /'data-next': next \}\)/, 'the span is built empty – tickTimes fills it after withSig');
+});
+
+test('160: a project row – the arrow place always kept, one sign at most, one line; the footer in one row', () => {
+  const s = fnBody('renderSidebar');
+  assert.match(s, /: treeMode\s*\? chevSlot\(\)/, 'a project without sessions keeps the arrow place');
+  assert.doesNotMatch(s, /class: 'counts'/);
+  assert.doesNotMatch(s, /tree-pill/);
+  assert.doesNotMatch(s, /'needs approval'\)/, 'needs approval is a sign, not a second line');
+  const sig = fnBody('projSignal');
+  const order = ['sig-bad', 'sig-wait', 'sig-run', 'sig-err', 'sig-stop', 'data-next'].map((k) => sig.indexOf(k));
+  assert.ok(order.every((x, i) => x > 0 && (i === 0 || x > order[i - 1])), `priority order ${order}`);
+  const html = fs.readFileSync(new URL('../desktop/renderer/index.html', import.meta.url), 'utf8');
+  const foot = html.slice(html.indexOf('side-foot-icons'), html.indexOf('</aside>'));
+  for (const id of ['phoneBtn', 'learnBtn', 'feedbackBtn', 'settingsBtn', 'sideStatus']) assert.ok(foot.includes(`id="${id}"`), id);
 });
 
 test('Active, Recent and the Inbox row are patched; their clocks are filled after the signature', () => {

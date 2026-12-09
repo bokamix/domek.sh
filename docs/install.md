@@ -1,14 +1,14 @@
 # Install
 
 ```bash
-curl -fsSL domek.sh | bash
+curl -fsSL https://domek.sh | bash
 ```
 
 On a server (a bare Ubuntu/Debian VPS is enough) – also runs the web UI as a service, see
 [On a server](server-and-phone.md#on-a-server--in-a-browser):
 
 ```bash
-curl -fsSL domek.sh | bash -s -- --server
+curl -fsSL https://domek.sh | bash -s -- --server
 ```
 
 The installer needs only `bash`, `curl` (or `wget`) and `tar`. Whatever else is missing it brings itself:
@@ -74,7 +74,7 @@ Flags (after `bash -s --`): `--server`, `--no-app` (without the desktop app), `-
 without the desktop app:
 
 ```bash
-curl -fsSL domek.sh | bash -s -- --no-app
+curl -fsSL https://domek.sh | bash -s -- --no-app
 ```
 
 Open the app later with Spotlight → “domek.sh” (macOS) or `domek app` from anywhere (the app opens in its own window and
@@ -203,7 +203,7 @@ conversation so far copied into the chat) – Claude's and Hermes' own files are
   version record and with live sessions or runs may end them instead – the terminal asks `[y/N]`, the app shows **Stop old server**
   with a warning. A systemd service is left alone (restart it with the shown command). `domek daemon stop` stops
   such "version unknown" processes too.
-- uninstall: `curl -fsSL domek.sh | bash -s -- --uninstall`
+- uninstall: `curl -fsSL https://domek.sh | bash -s -- --uninstall`
   – stops the background daemon, removes the systemd service / launchd agent (macOS), the app, the `domek.app`
   launcher (only the one the installer made), the command, the skill and the downloaded Node.js; your `domek.json` files and history stay
 - from a local checkout: `bash install.sh` inside it (links that copy instead of cloning)

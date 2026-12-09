@@ -41,13 +41,14 @@
         <div class="side-foot">
           <!-- 056: one line only when something is wrong (schedules stop with the app, the server is unreachable) -->
           <div id="sideWarn" class="side-warn"></div>
-          <!-- 099: a computer only (not a phone, not the Home Screen app) – the QR code that opens domek.sh on the phone -->
-          <button id="phoneBtn" class="side-row phone-btn hidden" type="button" title="Connect phone – scan a QR code" aria-label="Connect phone"><span class="ic" data-icon="phone"></span><span class="side-main">Connect phone</span></button>
-          <!-- 130: Learn – short lessons about the app with the progress ring (filled by learnSync in the renderer) -->
-          <button id="learnBtn" class="side-row learn-btn hidden" type="button" title="Learn domek.sh – short lessons" aria-label="Learn"></button>
-          <!-- Feedback: a small menu – Report a bug / Request a feature (both open a GitHub issue the user submits) -->
-          <button id="feedbackBtn" class="side-row feedback-btn" type="button" title="Feedback – report a bug or request a feature" aria-label="Feedback" aria-haspopup="menu" aria-expanded="false"><span class="ic" data-icon="feedback"></span><span class="side-main">Feedback</span></button>
-          <div class="side-foot-row">
+          <!-- 160: one row of icons (the names in the tooltips) – the list above gets the room -->
+          <div class="side-foot-row side-foot-icons">
+            <!-- 099: a computer only (not a phone, not the Home Screen app) – the QR code that opens domek.sh on the phone -->
+            <button id="phoneBtn" class="side-row phone-btn hidden" type="button" title="Connect phone – scan a QR code" aria-label="Connect phone"><span class="ic" data-icon="phone"></span><span class="side-main">Connect phone</span></button>
+            <!-- 130: Learn – short lessons about the app with the progress ring (filled by learnSync in the renderer) -->
+            <button id="learnBtn" class="side-row learn-btn hidden" type="button" title="Learn domek.sh – short lessons" aria-label="Learn"></button>
+            <!-- Feedback: a small menu – Report a bug / Request a feature (both open a GitHub issue the user submits) -->
+            <button id="feedbackBtn" class="side-row feedback-btn" type="button" title="Feedback – report a bug or request a feature" aria-label="Feedback" aria-haspopup="menu" aria-expanded="false"><span class="ic" data-icon="feedback"></span><span class="side-main">Feedback</span></button>
             <button id="settingsBtn" class="side-row settings-btn" type="button" title="Settings" aria-label="Settings"><span class="ic" data-icon="settings"></span><span class="side-main">Settings</span></button>
             <!-- 056: the status of the schedules – a dot next to Settings, the details in a popover (the full section: Settings) -->
             <div id="sideStatus" class="side-status"></div>

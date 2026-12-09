@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // the hook of an automation run of Claude Code (`claude -p`) – deferred approval, see src/run-settings.js.
 //   defer-hook.js --run <runId>   PreToolUse / PermissionRequest / PermissionDenied (hook_event_name on stdin)
-// Always exits 0 and prints nothing when unsure: a hook error must never block or change a run.
+// Always exits 0 and prints nothing when unsure: a hook error must never block or change a run – except the night
+// guards, which fail closed (a call they could not check is refused).
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { callHash, noteAsked, preToolDecision, noteGuardBlock } from './run-settings.js';
@@ -28,6 +29,10 @@ const writeOut = (s) => new Promise((ok) => process.stdout.write(s, () => ok()))
 export const guardReason = (label) =>
   `domek.sh night guard: blocked ${label}. This is not allowed in unattended automation runs. Do not try to get around it (another command, a script, another tool); finish the task without it and say in your answer what was blocked and why it was needed.`;
 
+/** the answer when the guards themselves failed on a call – refused (fail closed), with a plain reason. */
+export const guardErrorReason = () =>
+  'domek.sh night guard: refused this call because the guard could not check it (an internal error in the guard, not a judgement of the call). Unattended automation runs only allow calls the guard has checked. Try a simpler form of the same step (one plain command, no unusual quoting); if it keeps failing, finish without it and say in your answer what was refused.';
+
 /**
  * One hook event → the JSON to print (null: nothing). guard (095): { roots, agentFiles } from the hook's command line
  * (written by domek.sh) – the night guards run first, before deferred approval.
@@ -38,12 +43,19 @@ export function hookOutput(runId, ev, now = new Date(), guard = null) {
   const tool = String(ev.tool_name || '');
   if (!tool) return null;
   if (name === 'PreToolUse' && guard) {
-    const g = guardToolCall(tool, ev.tool_input, { cwd: typeof ev.cwd === 'string' ? ev.cwd : null, roots: guard.roots, agentFiles: guard.agentFiles, zenoHome: homeDir(), ownOutbox: guard.outbox || null });
+    let g;
+    try {
+      g = guardToolCall(tool, ev.tool_input, { cwd: typeof ev.cwd === 'string' ? ev.cwd : null, roots: guard.roots, agentFiles: guard.agentFiles, zenoHome: homeDir(), ownOutbox: guard.outbox || null });
+    } catch (e) {
+      // fail closed: a call the guards could not check is refused, never let through unchecked
+      g = { label: 'a call the night guard could not check', detail: `guard error: ${String(e?.message || e).slice(0, 200)}`, error: true };
+    }
     if (g) {
       try {
         noteGuardBlock(runId, { tool, label: g.label, detail: String(tool === 'Bash' ? ev.tool_input?.command || '' : g.detail || '').slice(0, 300) }, now);
       } catch {}
-      return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: guardReason(g.label) } };
+      const reason = g.error ? guardErrorReason() : guardReason(g.label);
+      return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } };
     }
   }
   if (name === 'PreToolUse') {

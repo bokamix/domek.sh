@@ -160,6 +160,8 @@ const RE_B64 = /\b(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[a-z])(?=[A-Za-z0-9_-]*[A
 
 // 128 (P2-10): device session secrets (zbs_…) and one-time pairing codes (zbp_…) by their prefix
 const RE_ZB = /\bzb[sp]_[A-Za-z0-9_-]{16,}/g;
+// ntfy access tokens (tk_ + 29 characters)
+const RE_NTFY = /\btk_[A-Za-z0-9]{12,}/g;
 
 // 128 (P2-10): the master serve token has no prefix (32 random base64url characters) – a pattern would also hit ids
 // and hashes, so its exact value is masked: the one in ~/.domek/config.json (re-read at most every 5 s) and any
@@ -197,6 +199,7 @@ export function redact(s) {
     if (enc !== v && t.includes(enc)) t = t.split(enc).join('***');
   }
   t = t.replace(RE_ZB, '***');
+  t = t.replace(RE_NTFY, '***');
   t = t.replace(RE_BEARER, '$1 ***');
   t = t.replace(RE_KV, '$1$2***');
   t = t.replace(RE_KEYS, '***');

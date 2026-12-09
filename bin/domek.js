@@ -1151,7 +1151,7 @@ async function update() {
     const el = au.autoEligible(appDir());
     if (flags.quiet) return console.log(mode || 'unset');
     console.log(`updates: ${mode === 'auto' ? 'automatic' : mode === 'manual' ? 'manual (domek update / the Update button)' : 'not chosen yet (manual until then)'}`);
-    if (mode === 'auto' && !el.ok) console.log(`  this copy does not update by itself: ${el.reason === 'dev' ? 'a developer checkout on a branch – git pull it yourself' : el.reason === 'source' ? 'installed from a source archive without a release checksum – reinstall: curl -fsSL domek.sh | bash' : 'not an installed copy'}`);
+    if (mode === 'auto' && !el.ok) console.log(`  this copy does not update by itself: ${el.reason === 'dev' ? 'a developer checkout on a branch – git pull it yourself' : el.reason === 'source' ? 'installed from a source archive without a release checksum – reinstall: curl -fsSL https://domek.sh | bash' : 'not an installed copy'}`);
     if (!want) console.log('  change: domek update --mode auto | manual');
     return;
   }

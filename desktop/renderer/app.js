@@ -1077,7 +1077,7 @@ function renderUpdate() {
     body = [
       h('div', { class: 'upd-title' }, 'The automatic update failed'),
       f.partial
-        ? h('p', { class: 'upd-warn' }, `The update to ${f.version} stopped half-way: the new files are in place (${f.onDisk}), but a later step failed. Try again, or reinstall: curl -fsSL domek.sh | bash`)
+        ? h('p', { class: 'upd-warn' }, `The update to ${f.version} stopped half-way: the new files are in place (${f.onDisk}), but a later step failed. Try again, or reinstall: curl -fsSL https://domek.sh | bash`)
         : h('p', { class: 'dim' }, `domek.sh ${f.version} could not be installed – you still have ${c?.current || s.auto.runs || 'the previous version'}, nothing changed. It tries again tomorrow.`),
       h('pre', { class: 'upd-cmd' }, f.message || 'unknown error'),
       logBox(f.log),
@@ -1197,8 +1197,8 @@ function updatesSec() {
         a.reason === 'dev'
           ? 'A developer checkout (git, on a branch): it does not install releases by itself – git pull, then Restart when the app asks.'
           : a.reason === 'source'
-            ? 'Installed from a source archive without a release checksum, so it does not update by itself – reinstall once with curl -fsSL domek.sh | bash.'
-            : 'This copy cannot update itself (started through npx or not installed) – install it with curl -fsSL domek.sh | bash.';
+            ? 'Installed from a source archive without a release checksum, so it does not update by itself – reinstall once with curl -fsSL https://domek.sh | bash.'
+            : 'This copy cannot update itself (started through npx or not installed) – install it with curl -fsSL https://domek.sh | bash.';
       return fill(body, h('div', { class: 'hint upd-set-dev' }, why), ver);
     }
     const can = canSetUpdMode();
@@ -1396,9 +1396,9 @@ function treeSessionRow(a, { showProject = false, stale = false } = {}) {
   const actsEl = r || e ? h('span', { class: 'row-acts' }, r, e) : null;
   const unread = unreadOf(a);
   const stLabel = window.zbCalm.sessState(a.state, { unread })?.label || a.state;
-  // 151 e2: the word for what matters (working, waiting for you, done unread, no terminal…); a calm done / sleeping
-  // row has its dot only – the room is the title's
-  const showStateWord = a.state === 'waiting' || a.state === 'working' || a.state === 'detached' || a.state === 'elsewhere' || unread;
+  // 160: one line – the dot says the state (151 colours); the word only where you are needed (waiting for you, no
+  // terminal), the rest in the tooltip
+  const showStateWord = a.state === 'waiting' || a.state === 'detached';
   const row = h(
     'div',
     {
@@ -1420,7 +1420,8 @@ function treeSessionRow(a, { showProject = false, stale = false } = {}) {
         ? h(
             'span',
             { class: 'tree-sess-meta' },
-            showStateWord ? h('span', { class: `st-txt ss ${window.zbCalm.sessState(a.state, { unread })?.cls || ''}` }, stLabel) : null,
+            // 160: the short word – the title keeps its room ("waiting for you" whole in the tooltip)
+            showStateWord ? h('span', { class: `st-txt ss ${window.zbCalm.sessState(a.state, { unread })?.cls || ''}` }, a.state === 'waiting' ? 'waiting' : stLabel) : null,
             showProject && a.project ? h('span', { class: 'tree-sess-proj' }, a.project) : null,
             originTag(a.origin, 'small'),
           )
@@ -1430,6 +1431,29 @@ function treeSessionRow(a, { showProject = false, stale = false } = {}) {
     actsEl,
   );
   return tickTimes(withSig(row, { ...a, lastAt: null }, on, showProject, stale));
+}
+/** 160: the arrow's place in a row without one – every icon and name of the left column in one line. */
+const chevSlot = () => h('span', { class: 'tree-chev slot', 'aria-hidden': 'true' });
+/** 160: a long project name cut in the middle (its end stays: "apkadoplano…dowania"); the whole name in the tooltip. */
+function projNameParts(name) {
+  const s = String(name || '');
+  if (s.length <= 18) return [h('span', { class: 'pn-a' }, s)];
+  return [h('span', { class: 'pn-a' }, s.slice(0, -6)), h('span', { class: 'pn-b' }, s.slice(-6))];
+}
+/**
+ * 160: one sign at the right of a project row, the most important only: a broken folder / config > a session waiting
+ * for you > something working > failed automation runs (7 days) > schedule not running > the next run. Warnings and
+ * the rest – the row's tooltip.
+ */
+function projSignal({ bad, sub, urgent, working, en, stopped, next }) {
+  if (bad) return h('span', { class: 'p-sig sig-bad', 'aria-label': sub }, I('error', 13));
+  if (urgent) return h('span', { class: 'p-sig sig-wait', 'aria-label': `${urgent} waiting for you` }, h('i', { class: 'sig-dot' }), urgent > 1 ? String(urgent) : null);
+  if (working) return h('span', { class: 'p-sig sig-run', 'aria-label': `${working} working` }, h('i', { class: 'run-dot' }));
+  if (en) return h('span', { class: 'p-sig sig-err', 'aria-label': `${en} failed in the last 7 days` }, I('close', 11), String(en));
+  if (stopped) return h('span', { class: 'p-sig sig-stop', 'aria-label': sub }, I('pause', 12));
+  // the text is put in after the signature (tickTimes): "in 5m" → "in 4m" does not rebuild the row
+  if (next) return h('span', { class: 'pnext', 'data-next': next });
+  return null;
 }
 function renderSidebar() {
   const ps = state.snap?.projects || [];
@@ -1496,6 +1520,7 @@ function renderSidebar() {
               renderSidebar();
             },
           },
+          treeMode ? chevSlot() : null,
           h('span', { class: `sq more-sq${cut.expanded ? ' open' : ''}` }, I('chevron-down', 13)),
           h('span', { class: 'pmeta' }, h('span', { class: 'pname' }, cut.expanded ? 'Show less' : `Show more (${cut.more})`)),
         ),
@@ -1506,9 +1531,11 @@ function renderSidebar() {
     h(
       'div',
       { class: `proj all-proj${tabs.active === 'all' ? ' sel' : ''}`, ...kbRow('proj:all'), title: 'Next runs, results and history of every project', onclick: () => (setDrawer(false), activateTab('all')) },
+      treeMode ? chevSlot() : null,
       h('span', { class: 'sq all-sq' }, I('grid', 13)),
       h('span', { class: 'pmeta' }, h('span', { class: 'pname' }, 'All projects')),
     ),
+    treeMode,
   );
   // render() runs every refresh while something runs – rows that did not change stay the same nodes (patchKids):
   // their run dot does not restart its pulse and the drawer scrolled by a finger is not rebuilt under it
@@ -1530,25 +1557,20 @@ function renderSidebar() {
           const en = p.recent ? p.recent.error : p.error;
           const tally = [wn && `${wn} with warnings`, en && `${en} failed`].filter(Boolean).join(', ');
           const lp = p.lastProblem;
-          const counts =
-            wn || en || p.active
-              ? h(
-                  'span',
-                  { class: 'counts', title: [p.active ? `${p.active} running now` : '', tally ? `Automation runs in the last 7 days: ${tally}` : '', lp ? `Latest – ${lp.name}${lp.startedAt ? ` (${relTime(lp.startedAt)})` : ''}: ${lp.summary || (lp.status === 'error' ? 'failed' : 'finished with a warning')}` : ''].filter(Boolean).join('\n') },
-                  p.active ? h('span', { class: 'c run', 'aria-label': `${p.active} running` }, h('i', { class: 'run-dot' })) : null,
-                  wn ? h('span', { class: 'c warn', 'aria-label': `${wn} with warnings in the last 7 days` }, I('warning', 11), wn) : null,
-                  en ? h('span', { class: 'c err', 'aria-label': `${en} failed in the last 7 days` }, I('error', 11), en) : null,
-                )
-              : null;
+          // 160: what the counts said lives in the row's tooltip; the row shows one sign at most (projSignal)
+          const runsTip = [p.active ? `${p.active} running now` : '', tally ? `Automation runs in the last 7 days: ${tally}` : '', lp ? `Latest – ${lp.name}${lp.startedAt ? ` (${relTime(lp.startedAt)})` : ''}: ${lp.summary || (lp.status === 'error' ? 'failed' : 'finished with a warning')}` : ''].filter(Boolean).join('\n');
           if (p.pending) {
             return withSig(
               h(
                 'div',
-                { class: 'proj pending two', ...kbRow(`proj:${p.dir}`), title: `${p.dir} – found on disk, waiting for your approval`, onclick: () => approveDlg(p) },
+                { class: 'proj pending', ...kbRow(`proj:${p.dir}`), title: `${p.name}\n${p.dir}\nFound on disk – needs your approval`, onclick: () => approveDlg(p) },
+                treeMode ? chevSlot() : null,
                 h('span', { class: 'sq', bg: swatch(p.name) }, p.name.slice(0, 1).toUpperCase()),
-                h('span', { class: 'pmeta' }, h('span', { class: 'pname' }, p.name), h('span', { class: 'psub warn' }, 'needs approval')),
+                h('span', { class: 'pmeta' }, h('span', { class: 'pname' }, ...projNameParts(p.name))),
+                h('span', { class: 'p-sig sig-approve', 'aria-label': 'Needs approval' }, I('warning', 13)),
               ),
               p,
+              treeMode,
             );
           }
           const ss = schedState(p);
@@ -1559,6 +1581,7 @@ function renderSidebar() {
           const hasSessions = !!(g && g.items.length);
           const isExpanded = !!(g && g.expanded);
           const pill = hasSessions && !isExpanded ? window.zbSideTree.summaryPill(g) : null;
+          const signal = projSignal({ bad, sub, urgent: g?.urgent || 0, working: (g?.working || 0) + (p.active || 0), en, stopped: ss.key === 'stopped', next: next ? p.next : '' });
           const toggleBtn =
             treeMode && hasSessions
               ? h(
@@ -1577,7 +1600,9 @@ function renderSidebar() {
                   },
                   I('chevron-down', 11),
                 )
-              : null;
+              : treeMode
+                ? chevSlot()
+                : null;
           const quickNewBtn = treeMode
             ? h(
                 'button',
@@ -1598,10 +1623,21 @@ function renderSidebar() {
           const row = h(
             'div',
             {
-              class: `proj${sub ? ' two' : ''}${isPin ? ' pinned' : ''}${p.dir === state.dir && tabs.active !== 'all' ? ' sel' : ''}${hasSessions ? ' has-tree' : ''}${isExpanded ? ' tree-open' : ''}`,
+              class: `proj${isPin ? ' pinned' : ''}${bad ? ' is-bad' : ''}${p.dir === state.dir && tabs.active !== 'all' ? ' sel' : ''}${hasSessions ? ' has-tree' : ''}${isExpanded ? ' tree-open' : ''}`,
               ...kbRow(`proj:${p.dir}`),
               'data-dir': p.dir,
-              title: `${p.dir}\n${ss.title}${p.nextLabel && (ss.key === 'on' || ss.key === 'other') ? `\nNext run: ${p.nextLabel}` : ''}\nRight-click to pin`,
+              title: [
+                p.name,
+                p.dir,
+                sub ? `⚠ ${sub}` : '',
+                ss.title,
+                p.nextLabel && (ss.key === 'on' || ss.key === 'other') ? `Next run: ${p.nextLabel}` : '',
+                pill ? `Sessions: ${pill.text}${g.items.length > 1 ? ` (${g.items.length} in all)` : ''}` : '',
+                runsTip,
+                'Right-click to pin',
+              ]
+                .filter(Boolean)
+                .join('\n'),
               onclick: () => selectProject(p.dir),
               oncontextmenu: (ev) =>
                 ctxMenu(ev, [
@@ -1612,26 +1648,19 @@ function renderSidebar() {
             },
             toggleBtn,
             h('span', { class: 'sq', bg: swatch(p.name) }, p.name.slice(0, 1).toUpperCase()),
-            h('span', { class: 'pmeta' }, h('span', { class: 'pname' }, isPin ? h('span', { class: 'pin-dot', title: 'Pinned' }, '★ ') : null, p.name), sub ? h('span', { class: `psub${bad ? ' err' : ' warn'}` }, sub) : null),
-            pill
-              ? h(
-                  'button',
-                  {
-                    type: 'button',
-                    class: `tree-pill st-${pill.cls}`,
-                    title: `Show ${pill.count} session${pill.count === 1 ? '' : 's'}`,
-                    onclick: (e) => {
-                      e.stopPropagation();
-                      sideTreeOpen[p.dir] = true;
-                      renderSidebar();
-                    },
-                  },
-                  pill.text,
-                )
-              : null,
-            counts,
-            // the text is put in after the signature (tickTimes): "in 5m" → "in 4m" does not rebuild the row
-            next ? h('span', { class: 'pnext', 'data-next': p.next }) : null,
+            h(
+              'span',
+              { class: 'pmeta' },
+              h(
+                'span',
+                { class: 'pname' },
+                isPin ? h('span', { class: 'pin-dot', title: 'Pinned' }, '★ ') : null,
+                ...projNameParts(p.name),
+                // 160: a folded project's sessions – a quiet number by its name (what they do: the sign / the tooltip)
+                pill ? h('span', { class: 'p-n', 'aria-label': `${g.items.length} session${g.items.length === 1 ? '' : 's'}: ${pill.text}` }, String(g.items.length)) : null,
+              ),
+            ),
+            signal,
             quickNewBtn,
           );
           if (!treeMode) return tickTimes(withSig(row, p, isPin));

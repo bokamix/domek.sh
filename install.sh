@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # domek.sh installer – works on a bare server too (only curl or wget, tar and bash are needed)
 #
-#   curl -fsSL domek.sh | bash
-#   curl -fsSL domek.sh | bash -s -- --server
+#   curl -fsSL https://domek.sh | bash
+#   curl -fsSL https://domek.sh | bash -s -- --server
 #
 # On a Mac (and on Linux with a screen) it installs the desktop app too, adds "domek.sh" to ~/Applications (macOS –
 # Spotlight, Launchpad, the Dock) and opens the app at the end, where a short first-run guide takes over.
@@ -334,7 +334,12 @@ if [ -z "${DOMEK_HOME:-}" ] && [ -n "$OLD_HOME" ] && [ ! -e "$DATA_HOME" ] && [ 
   OLD_HOME=""
 fi
 if [ -n "${DOMEK_DIR:-}" ] || [ -e "$APP_DIR" ]; then :; elif [ -n "$OLD_HOME" ] && [ -d "$OLD_HOME/app" ]; then APP_DIR="$OLD_HOME/app"; fi
+# owner-only from the start: approvals, tokens and the env file live here
+if [ ! -e "$DATA_HOME" ]; then (umask 077 && mkdir -p "$DATA_HOME"); fi
 mkdir -p "$DATA_HOME"
+# the env file (keys for the server's claude): created empty and 0600, an existing one keeps its content
+if [ ! -e "$DATA_HOME/env" ] && [ ! -L "$DATA_HOME/env" ]; then (umask 077 && : > "$DATA_HOME/env"); fi
+if [ -f "$DATA_HOME/env" ] && [ ! -L "$DATA_HOME/env" ] && [ -O "$DATA_HOME/env" ]; then chmod 600 "$DATA_HOME/env" 2>/dev/null || true; fi
 TMPD="$(mktemp -d "$DATA_HOME/.install.XXXXXX")"
 LOG="$DATA_HOME/install.log"
 : > "$LOG"
@@ -952,7 +957,12 @@ say ""
 say "  ${G}${B}domek.sh is ready.${N}"
 say ""
 if [ -n "$SERVER" ]; then
-  say "  ${B}Open${N}   http://127.0.0.1:$PORT/?token=$TOKEN"
+  # the token only to a terminal – never into cloud-init / CI logs
+  if [ -t 1 ] && [ -n "$TOKEN" ]; then
+    say "  ${B}Open${N}   http://127.0.0.1:$PORT/?token=$TOKEN"
+  else
+    say "  ${B}Open${N}   http://127.0.0.1:$PORT/?token=…  ${D}(the token is not printed into a log – get it with: $ZB serve --show-token)${N}"
+  fi
   say "         ${D}It listens on 127.0.0.1 only. From your laptop:${N}"
   say "         Tailscale (recommended): ${B}tailscale serve --bg $PORT${N}, then ${B}$ZB serve pair${N} → a one-time link"
   say "                                  https://<machine>.<tailnet>.ts.net/?pair=… (works once, 10 min)"
