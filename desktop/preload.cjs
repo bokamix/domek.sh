@@ -1,0 +1,202 @@
+// Sandboxed preload (CommonJS): the only bridge between the renderer and the main process.
+const { contextBridge, ipcRenderer } = require('electron');
+
+const listen = (channel) => (fn) => {
+  const h = (_e, ...args) => fn(...args);
+  ipcRenderer.on(channel, h);
+  return () => ipcRenderer.removeListener(channel, h);
+};
+
+// Only our own page gets the bridge. main.js also blocks navigation and checks every IPC sender – this is the
+// second line: a foreign page that somehow loads in this window sees no window.ccs at all.
+const ownPage = location.protocol === 'file:' && /\/renderer\/index\.html$/.test(location.pathname);
+
+if (ownPage) contextBridge.exposeInMainWorld('ccs', {
+  initial: () => ipcRenderer.invoke('ccs:initial'),
+  setTheme: (mode) => ipcRenderer.invoke('ccs:setTheme', mode), // nativeTheme + the window background
+  snapshot: () => ipcRenderer.invoke('ccs:snapshot'),
+  startDaemon: () => ipcRenderer.invoke('ccs:startDaemon'), // "Start in background" (desktop only)
+  project: (dir) => ipcRenderer.invoke('ccs:project', dir),
+  run: (dir, runId) => ipcRenderer.invoke('ccs:run', dir, runId),
+  runNow: (dir, id) => ipcRenderer.invoke('ccs:runNow', dir, id),
+  journalUpdate: (dir) => ipcRenderer.invoke('ccs:journalUpdate', dir), // project journal "Update now"
+  // main agent + check domek
+  setMainAgent: (dir, agent) => ipcRenderer.invoke('ccs:setMainAgent', dir, agent),
+  reviewStart: (dir) => ipcRenderer.invoke('ccs:reviewStart', dir),
+  reviewAct: (dir, proposalId, action) => ipcRenderer.invoke('ccs:reviewAct', dir, proposalId, action),
+  setEnabled: (dir, id, enabled) => ipcRenderer.invoke('ccs:setEnabled', dir, id, enabled),
+  // task form
+  formOptions: () => ipcRenderer.invoke('ccs:formOptions'),
+  preview: (text) => ipcRenderer.invoke('ccs:preview', text),
+  taskForm: (dir, id) => ipcRenderer.invoke('ccs:taskForm', dir, id),
+  saveTask: (dir, editId, values) => ipcRenderer.invoke('ccs:saveTask', dir, editId, values),
+  deleteTask: (dir, id, opts) => ipcRenderer.invoke('ccs:deleteTask', dir, id, opts),
+  cloneForm: (dir, id) => ipcRenderer.invoke('ccs:cloneForm', dir, id),
+  cloneSchedule: (dir, id, opts) => ipcRenderer.invoke('ccs:cloneSchedule', dir, id, opts),
+  // history
+  deleteRun: (dir, runId) => ipcRenderer.invoke('ccs:deleteRun', dir, runId),
+  acceptNote: (dir, runId, undo) => ipcRenderer.invoke('ccs:acceptNote', dir, runId, undo),
+  renameSession: (dir, ref, name) => ipcRenderer.invoke('ccs:renameSession', dir, ref, name),
+  stopRun: (dir, runId) => ipcRenderer.invoke('ccs:stopRun', dir, runId),
+  copyResume: (dir, runId) => ipcRenderer.invoke('ccs:copyResume', dir, runId),
+  rescan: () => ipcRenderer.invoke('ccs:rescan'),
+  // projects
+  commandInfo: (cmd) => ipcRenderer.invoke('ccs:commandInfo', cmd),
+  defaultCommand: () => ipcRenderer.invoke('ccs:defaultCommand'),
+  saveProject: (dir, cmd, opts) => ipcRenderer.invoke('ccs:saveProject', dir, cmd, opts),
+  hideProject: (dir) => ipcRenderer.invoke('ccs:hideProject', dir),
+  configLocation: (dir) => ipcRenderer.invoke('ccs:configLocation', dir), // 112 e2
+  moveConfig: (dir, to) => ipcRenderer.invoke('ccs:moveConfig', dir, to),
+  unhideProject: (dir) => ipcRenderer.invoke('ccs:unhideProject', dir),
+  pendingInfo: (dir) => ipcRenderer.invoke('ccs:pendingInfo', dir),
+  approveProject: (dir, sig) => ipcRenderer.invoke('ccs:approveProject', dir, sig),
+  pickFolder: () => ipcRenderer.invoke('ccs:pickFolder'),
+  // built-in terminal
+  sessionAgents: (dir) => ipcRenderer.invoke('ccs:sessionAgents', dir),
+  active: (opts) => ipcRenderer.invoke('ccs:active', opts),
+  inbox: () => ipcRenderer.invoke('ccs:inbox'),
+  // “What's going on?” – catchup() at once; catchupAi(ids) starts the model summaries (poll catchup for them)
+  catchup: (opts) => ipcRenderer.invoke('ccs:catchup', opts),
+  catchupAi: (ids, opts) => ipcRenderer.invoke('ccs:catchupAi', ids, opts),
+  // declared inputs / outputs (028)
+  answerInput: (runId, rid, answer) => ipcRenderer.invoke('ccs:answerInput', runId, rid, answer),
+  answerUpload: (runId, rid, name, bytes, text) => ipcRenderer.invoke('ccs:answerUpload', runId, rid, name, bytes, text),
+  markOutputSeen: (runId, name) => ipcRenderer.invoke('ccs:markOutputSeen', runId, name),
+  paidApiDecide: (dir, allow) => ipcRenderer.invoke('ccs:paidApiDecide', dir, allow),
+  dismissMissing: (runId, name) => ipcRenderer.invoke('ccs:dismissMissing', runId, name),
+  outputPreview: (runId, name) => ipcRenderer.invoke('ccs:outputPreview', runId, name),
+  outputOpen: (runId, name, how) => ipcRenderer.invoke('ccs:outputOpen', runId, name, how),
+  // chat sessions
+  chatOptions: () => ipcRenderer.invoke('ccs:chatOptions'),
+  chatStart: (dir, opts) => ipcRenderer.invoke('ccs:chatStart', dir, opts),
+  chatSend: (dir, chatId, text) => ipcRenderer.invoke('ccs:chatSend', dir, chatId, text),
+  chatEvents: (dir, chatId, since) => ipcRenderer.invoke('ccs:chatEvents', dir, chatId, since),
+  chatDecide: (dir, chatId, requestId, decision) => ipcRenderer.invoke('ccs:chatDecide', dir, chatId, requestId, decision),
+  chatStop: (dir, chatId) => ipcRenderer.invoke('ccs:chatStop', dir, chatId),
+  termDecide: (key, requestId, decision) => ipcRenderer.invoke('ccs:termDecide', key, requestId, decision),
+  chatEnd: (dir, chatId) => ipcRenderer.invoke('ccs:chatEnd', dir, chatId),
+  // sessions of the folder started outside ccs
+  externalSession: (dir, agent, id, since) => ipcRenderer.invoke('ccs:externalSession', dir, agent, id, since),
+  subagentThread: (dir, kind, ref, agentId) => ipcRenderer.invoke('ccs:subagentThread', dir, kind, ref, agentId),
+  externalContinue: (dir, agent, id, text, opts) => ipcRenderer.invoke('ccs:externalContinue', dir, agent, id, text, opts),
+  ptyOpen: (dir, kind, ref, size) => ipcRenderer.invoke('pty:open', dir, kind, ref, size),
+  ptyWrite: (id, d) => ipcRenderer.send('pty:write', id, d),
+  ptyResize: (id, cols, rows) => ipcRenderer.send('pty:resize', id, cols, rows),
+  ptyKill: (id) => ipcRenderer.send('pty:kill', id),
+  // back to a live terminal (after a reload, from the history); detach = hide it, the session keeps running
+  ptyAttach: (id, size, from) => ipcRenderer.invoke('pty:attach', id, size, from),
+  ptyDetach: (id) => ipcRenderer.send('pty:detach', id),
+  ptyMessages: (id, since) => ipcRenderer.invoke('pty:messages', id, since),
+  ptySubagent: (id, agentId) => ipcRenderer.invoke('pty:subagent', id, agentId),
+  // this page shows the terminal now; the Inbox answers a live session (a reply, a question's options)
+  ptyWatch: (id) => ipcRenderer.send('pty:watch', id),
+  ptyReply: (id, text) => ipcRenderer.invoke('pty:reply', id, text),
+  ptyAnswer: (id, qid, answers) => ipcRenderer.invoke('pty:answer', id, qid, answers),
+  onPtyData: listen('pty:data'),
+  onPtyExit: listen('pty:exit'),
+  onPtyReturned: listen('pty:returned'),
+  onPtyReset: listen('pty:reset'),
+  // update badge
+  updateStatus: () => ipcRenderer.invoke('ccs:updateStatus'),
+  dismissUpdate: (version) => ipcRenderer.invoke('ccs:dismissUpdate', version),
+  runUpdate: () => ipcRenderer.invoke('ccs:runUpdate'),
+  restartApp: () => ipcRenderer.invoke('ccs:restartApp'),
+  stopOldProcesses: () => ipcRenderer.invoke('ccs:stopOldProcesses'), // 122
+  setUpdateMode: (mode) => ipcRenderer.invoke('ccs:setUpdateMode', mode),
+  dismissAutoFailure: () => ipcRenderer.invoke('ccs:dismissAutoFailure'),
+  rendered: () => ipcRenderer.invoke('ccs:rendered'),
+  onCloseTab: listen('ccs:closeTab'), // Cmd/Ctrl+W (main.js before-input-event)
+  onAction: listen('ccs:action'), // menu / Tray / OS notification click actions
+  setBadge: (inbox, working) => ipcRenderer.invoke('ccs:setBadge', inbox, working),
+  notify: (opts) => ipcRenderer.invoke('ccs:notify', opts),
+  pairingInfo: () => ipcRenderer.invoke('ccs:pairingInfo'),
+  serveAddresses: () => ipcRenderer.invoke('ccs:serveAddresses'), // addresses without a pairing code
+  enableTailscaleServe: () => ipcRenderer.invoke('ccs:enableTailscaleServe'), // 115
+  onShell: listen('ccs:shell'), // a page file changed on disk (main.js watches desktop/renderer)
+  onChanged: (fn) => {
+    const h = () => fn();
+    ipcRenderer.on('ccs:changed', h);
+    return () => ipcRenderer.removeListener('ccs:changed', h);
+  },
+  // Files / Changes panel (src/files.js): web UI → /api/<same name>, raw files → GET /files/raw
+  listDir: (dir, rel) => ipcRenderer.invoke('ccs:listDir', dir, rel),
+  listAllFiles: (dir) => ipcRenderer.invoke('ccs:listAllFiles', dir),
+  readFile: (dir, rel) => ipcRenderer.invoke('ccs:readFile', dir, rel),
+  gitStatus: (dir) => ipcRenderer.invoke('ccs:gitStatus', dir),
+  gitDiff: (dir, rel, opts) => ipcRenderer.invoke('ccs:gitDiff', dir, rel, opts),
+  gitStage: (dir, rel) => ipcRenderer.invoke('ccs:gitStage', dir, rel),
+  gitUnstage: (dir, rel) => ipcRenderer.invoke('ccs:gitUnstage', dir, rel),
+  gitRevert: (dir, rel) => ipcRenderer.invoke('ccs:gitRevert', dir, rel),
+  fileData: (dir, rel) => ipcRenderer.invoke('ccs:fileData', dir, rel),
+  // a file an agent linked in Messages (src/linked-files.js; src: the session) – preview, data URL, Finder / save
+  linkedFile: (src, p, opts) => ipcRenderer.invoke('ccs:linkedFile', src, p, opts),
+  linkedData: (src, p) => ipcRenderer.invoke('ccs:linkedData', src, p),
+  linkedReveal: (src, p) => ipcRenderer.invoke('ccs:linkedReveal', src, p),
+  linkedDownload: (src, p) => ipcRenderer.invoke('ccs:linkedSave', src, p),
+  openFile: (dir, rel) => ipcRenderer.invoke('ccs:openFile', dir, rel),
+  revealFile: (dir, rel) => ipcRenderer.invoke('ccs:revealFile', dir, rel),
+  // "Add folder" search (src/dirsearch.js): folder names inside $HOME only; web UI → /api/<same name>
+  listHomeDirs: (p, opts) => ipcRenderer.invoke('ccs:listHomeDirs', p, opts),
+  searchDirs: (query) => ipcRenderer.invoke('ccs:searchDirs', query),
+  suggestedProjects: () => ipcRenderer.invoke('ccs:suggestedProjects'),
+  // "New folder…" in the Add folder dialog → { ok, path } | { ok: false, error }
+  createFolder: (parent, name, opts) => ipcRenderer.invoke('ccs:createFolder', parent, name, opts),
+  // chat attachments: native dialog / dropped bytes → .domek/uploads/<chat>/; web UI → POST /files/upload
+  pickAttachments: (dir, chatId) => ipcRenderer.invoke('ccs:pickAttachments', dir, chatId),
+  attachData: (dir, chatId, name, bytes) => ipcRenderer.invoke('ccs:attachData', dir, chatId, name, bytes),
+  // an image for the terminal's text field (036) → .domek/uploads/<PTY id>/; web UI → POST /files/upload?term=
+  termFileData: (dir, termId, name, bytes) => ipcRenderer.invoke('ccs:termFileData', dir, termId, name, bytes),
+  termImageData: (dir, termId, name, bytes) => ipcRenderer.invoke('ccs:termImageData', dir, termId, name, bytes),
+  // files pinned to an automation: list / native dialog / dropped bytes → .domek/files/<task>/ / remove
+  taskFiles: (dir, id) => ipcRenderer.invoke('ccs:taskFiles', dir, id),
+  pickTaskFiles: (dir, id) => ipcRenderer.invoke('ccs:pickTaskFiles', dir, id),
+  taskFileData: (dir, id, name, bytes) => ipcRenderer.invoke('ccs:taskFileData', dir, id, name, bytes),
+  deleteTaskFile: (dir, id, name) => ipcRenderer.invoke('ccs:deleteTaskFile', dir, id, name),
+  // "All projects" overview: { days, historyLimit, filter: all|scheduled|sessions, before }
+  overview: (opts) => ipcRenderer.invoke('ccs:overview', opts),
+  // Learn – lessons + progress; action: done | skip | undo | auto | dismissHint | showHint
+  learnState: () => ipcRenderer.invoke('ccs:learnState'),
+  learnMark: (id, action) => ipcRenderer.invoke('ccs:learnMark', id, action),
+  // Hermes subagent limit: `hermes config get/set delegation.oneshot_max_children`
+  hermesSubagents: () => ipcRenderer.invoke('ccs:hermesSubagents'),
+  setHermesSubagents: (n) => ipcRenderer.invoke('ccs:setHermesSubagents', n),
+  // Settings → Sessions: { idleMinutes, expireDays }
+  sessionSettings: () => ipcRenderer.invoke('ccs:sessionSettings'),
+  setSessionSettings: (v) => ipcRenderer.invoke('ccs:setSessionSettings', v),
+  // Settings → Phone & Remote → ntfy
+  ntfySettings: () => ipcRenderer.invoke('ccs:ntfySettings'),
+  setNtfySettings: (v) => ipcRenderer.invoke('ccs:setNtfySettings', v),
+  ntfyTest: (v) => ipcRenderer.invoke('ccs:ntfyTest', v),
+  // Settings → Phone & Remote → Telegram
+  telegramSettings: () => ipcRenderer.invoke('ccs:telegramSettings'),
+  setTelegramSettings: (v) => ipcRenderer.invoke('ccs:setTelegramSettings', v),
+  telegramPair: () => ipcRenderer.invoke('ccs:telegramPair'),
+  telegramUnpair: () => ipcRenderer.invoke('ccs:telegramUnpair'),
+  telegramTest: () => ipcRenderer.invoke('ccs:telegramTest'),
+  // Settings → Agents: installed / signed in / version of each agent
+  agents: () => ipcRenderer.invoke('ccs:agents'),
+  agentsCheck: () => ipcRenderer.invoke('ccs:agentsCheck'),
+  // the Context screen – what each agent sees in a project (dir) or globally (null)
+  contextStatus: (dir) => ipcRenderer.invoke('ccs:contextStatus', dir ?? null),
+  // Apply in a project – preview (opts.choice), apply (opts.expect, opts.confirm), undo the last change
+  contextPlan: (dir, code, item, opts) => ipcRenderer.invoke('ccs:contextPlan', dir, code, item ?? null, opts ?? {}),
+  contextApply: (dir, code, item, opts) => ipcRenderer.invoke('ccs:contextApply', dir, code, item ?? null, opts ?? {}),
+  contextUndo: (dir, id) => ipcRenderer.invoke('ccs:contextUndo', dir, id ?? null),
+  // local diagnostic logs – Settings → Diagnostics, the page's errors / long tasks (renderer/diag.js)
+  diagStatus: () => ipcRenderer.invoke('ccs:diagStatus'),
+  diagReport: (events) => ipcRenderer.invoke('ccs:diagReport', events),
+  diagExport: () => ipcRenderer.invoke('ccs:diagExport'),
+  diagOpenFolder: () => ipcRenderer.invoke('ccs:diagOpenFolder'),
+  // Report a bug – the report, the issue link (title/body in the URL), the logs package
+  bugReport: (o) => ipcRenderer.invoke('ccs:bugReport', o ?? {}),
+  bugReportUrl: (o) => ipcRenderer.invoke('ccs:bugReportUrl', o ?? {}),
+  bugSaveDiagnostics: () => ipcRenderer.invoke('ccs:bugSaveDiagnostics'),
+  // dictation (057, src/dictation.js): local Whisper – models, settings, a 16 kHz WAV recording → text
+  dictationStatus: () => ipcRenderer.invoke('ccs:dictation', 'dictationStatus'),
+  dictationSettings: (patch) => ipcRenderer.invoke('ccs:dictation', 'dictationSettings', patch),
+  dictationDownload: (id) => ipcRenderer.invoke('ccs:dictation', 'dictationDownload', id),
+  dictationCancel: (id) => ipcRenderer.invoke('ccs:dictation', 'dictationCancel', id),
+  dictationDelete: (id) => ipcRenderer.invoke('ccs:dictation', 'dictationDelete', id),
+  dictationTranscribe: (wav, opts) => ipcRenderer.invoke('ccs:dictationTranscribe', wav, opts ? { partial: !!opts.partial, language: typeof opts.language === 'string' ? opts.language : undefined } : undefined), // opts.partial: 067 live; opts.language: 072
+  dictationLive: true, // dictationTranscribe takes { partial } – the page shows the text while the user speaks
+});

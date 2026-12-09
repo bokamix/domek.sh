@@ -1,0 +1,71 @@
+{
+  "name": "domek.sh",
+  "version": "0.0.2",
+  "description": "domek.sh – scheduled prompts for Claude Code (terminal UI, desktop app, web UI)",
+  "keywords": [
+    "claude-code",
+    "claude",
+    "ai-agents",
+    "agents",
+    "scheduler",
+    "automation",
+    "cron",
+    "cli",
+    "terminal",
+    "tui",
+    "hermes-agent"
+  ],
+  "homepage": "https://domek.sh",
+  "bugs": {
+    "url": "https://github.com/bokamix/domek.sh/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bokamix/domek.sh.git"
+  },
+  "author": "bokamix",
+  "scripts": {
+    "start": "node bin/domek.js",
+    "app": "npm --prefix desktop start",
+    "test": "node --test test/*.test.js",
+    "release:export": "node scripts/export-release.mjs",
+    "release:check": "node scripts/pack-check.mjs",
+    "release:bump": "node scripts/bump-version.mjs",
+    "release:archive": "node scripts/release-archive.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "desktop/main.js",
+    "desktop/preload.cjs",
+    "desktop/data.js",
+    "desktop/terminal.js",
+    "desktop/package.json",
+    "desktop/package-lock.json",
+    "desktop/renderer/",
+    "desktop/build/",
+    "desktop/scripts/postinstall.cjs",
+    "skill/",
+    "install.sh",
+    "CHANGELOG.md"
+  ],
+  "license": "FSL-1.1-ALv2",
+  "dependencies": {
+    "ink": "^5.2.1",
+    "react": "^18.3.1",
+    "ws": "^8.18.0"
+  },
+  "optionalDependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "node-pty": "^1.1.0"
+  },
+  "type": "module",
+  "bin": {
+    "domek": "bin/domek.js",
+    "zb": "bin/domek.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

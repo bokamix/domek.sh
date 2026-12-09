@@ -1,0 +1,177 @@
+// The desktop app as one more viewer of the shared sessions of `domek serve` (036): when a serve hosts them
+// (session-host.js), the app's terminals open there and the app attaches to them through the local socket – the same
+// PTY as `domek claude` in a terminal and the phone. Without a serve the app keeps its own PTYs (desktop/terminal.js).
+// One socket connection per page (viewer key = webContents id), so "this page is attached" means the same as for a
+// page of serve. Events go to the page exactly like the local ones: send('pty:data' | 'pty:exit' | 'pty:returned', id, …).
+import { connect } from './attach-cli.js';
+import { findServer } from './session-host.js';
+
+export function createRemoteTerms({ find = findServer, listMaxAgeMs = 1500 } = {}) {
+  const pages = new Map(); // viewer key -> { conn, ids: Set, send }
+  let listConn = null;
+  let cache = { at: 0, list: [] };
+
+  const available = () => !!find();
+
+  async function pageConn(key, send) {
+    let p = pages.get(key);
+    if (p && p.conn.ws.readyState <= 1) {
+      p.send = send;
+      await p.conn.opened;
+      return p;
+    }
+    const conn = connect(find());
+    p = { conn, ids: new Set(), send };
+    pages.set(key, p);
+    const page = p;
+    conn.on((m) => {
+      if (!['pty:data', 'pty:exit', 'pty:returned'].includes(m.t)) return;
+      const args = Array.isArray(m.args) ? m.args : [];
+      if (!page.ids.has(args[0])) return;
+      if (m.t === 'pty:exit') page.ids.delete(args[0]);
+      try {
+        page.send(m.t, ...args);
+      } catch {}
+      if (m.t === 'pty:exit') cache.at = 0;
+    });
+    conn.ws.on('error', () => {});
+    conn.ws.on('close', () => {
+      if (pages.get(key) === page) pages.delete(key);
+      // the server went away: the page's terminals of it have ended for this page
+      for (const id of page.ids) {
+        try {
+          page.send('pty:exit', id, { exitCode: null, signal: null, lost: true });
+        } catch {}
+      }
+      page.ids.clear();
+    });
+    await conn.opened;
+    return p;
+  }
+
+  async function call(key, send, t, args) {
+    try {
+      const p = await pageConn(key, send);
+      const r = await p.conn.request(t, args);
+      if (r?.ok && r.id) p.ids.add(r.id);
+      cache.at = 0;
+      return r;
+    } catch (e) {
+      return { ok: false, unreachable: true, error: `domek serve: ${e.message}` };
+    }
+  }
+
+  /** The live terminals of the serve (for Active / the history's ● live), cached for a moment; [] without a serve. */
+  async function list() {
+    if (Date.now() - cache.at < listMaxAgeMs) return cache.list;
+    if (!available()) {
+      cache = { at: Date.now(), list: [] };
+      return [];
+    }
+    try {
+      if (!listConn || listConn.ws.readyState > 1) {
+        listConn = connect(find());
+        listConn.ws.on('error', () => {});
+      }
+      await listConn.opened;
+      const r = await Promise.race([listConn.request('pty:list', []), new Promise((ok) => setTimeout(() => ok(null), 2000))]);
+      cache = { at: Date.now(), list: (r?.sessions || []).map((s) => ({ ...s, remote: true })) };
+    } catch {
+      listConn = null;
+      cache = { at: Date.now(), list: [] };
+    }
+    return cache.list;
+  }
+
+  /**
+   * ✎ on a session the serve hosts (036 e2): renamed there – the history entry and the live terminal's title, so its
+   * head (here, on the phone, in `domek attach`) shows the new name. null = the serve does not host dir + runId.
+   */
+  async function rename(dir, ref, name) {
+    const hosted = (await list()).some((t) => t.dir === dir && t.runId && t.runId === ref);
+    if (!hosted) return null;
+    try {
+      if (!listConn || listConn.ws.readyState > 1) {
+        listConn = connect(find());
+        listConn.ws.on('error', () => {});
+      }
+      await listConn.opened;
+      const r = await Promise.race([listConn.request('pty:rename', [dir, ref, name]), new Promise((ok) => setTimeout(() => ok(null), 3000))]);
+      cache.at = 0;
+      return r || null; // no answer (a serve from before pty:rename): renamed here, its terminal title stays
+    } catch {
+      return null; // the serve went away meanwhile: renamed here
+    }
+  }
+
+  const owns = (key, id) => !!pages.get(key)?.ids.has(id);
+  const fwd = (key, t, extra) => pages.get(key)?.conn.send(t, extra);
+
+  /** an Inbox action on a session of the serve (pty:reply / pty:answer) – no page connection needed. null = no serve. */
+  async function callServe(t, args) {
+    if (!available()) return null;
+    try {
+      if (!listConn || listConn.ws.readyState > 1) {
+        listConn = connect(find());
+        listConn.ws.on('error', () => {});
+      }
+      await listConn.opened;
+      const r = await Promise.race([listConn.request(t, args), new Promise((ok) => setTimeout(() => ok(null), 3000))]);
+      cache.at = 0;
+      return r || null;
+    } catch {
+      return null;
+    }
+  }
+
+  return {
+    available,
+    list,
+    rename,
+    owns,
+    call: callServe,
+    watch: (key, id) => owns(key, id) && fwd(key, 'pty:watch', { id }),
+    open: (key, send, dir, kind, ref, size) => call(key, send, 'pty:open', [dir, kind, ref, size || null]),
+    attach: (key, send, id, size, from) => call(key, send, 'pty:attach', [id, size || null, Number.isInteger(from) ? from : null]),
+    write: (key, id, d) => owns(key, id) && fwd(key, 'pty:write', { id, d: String(d ?? '') }),
+    resize: (key, id, cols, rows) => owns(key, id) && fwd(key, 'pty:resize', { id, cols, rows }),
+    detach(key, id) {
+      if (!owns(key, id)) return;
+      fwd(key, 'pty:detach', { id });
+      pages.get(key).ids.delete(id);
+    },
+    kill: (key, id) => owns(key, id) && fwd(key, 'pty:kill', { id }),
+    async messages(key, id, since) {
+      const p = pages.get(key);
+      if (!p || !p.ids.has(id)) return null;
+      return p.conn.request('pty:messages', [], { id, since });
+    },
+    async subagent(key, id, agentId) {
+      const p = pages.get(key);
+      if (!p || !p.ids.has(id)) return null;
+      return p.conn.request('pty:subagent', [], { id, agentId });
+    },
+    /** The page went away (reload, closed): its connection closes – the server detaches it from every terminal. */
+    detachAll(key) {
+      const p = pages.get(key);
+      if (!p) return;
+      pages.delete(key);
+      p.ids.clear();
+      p.conn.close();
+    },
+    close() {
+      for (const k of [...pages.keys()]) this.detachAll(k);
+      listConn?.close();
+      listConn = null;
+    },
+  };
+}
+
+/** history rows / a run of a project: live: <id> for entries hosted by a live terminal of the serve. */
+export function annotateRemote(view, list, dir = view?.dir) {
+  if (!view || !list?.length) return view;
+  const live = new Map(list.filter((t) => t.dir === dir && t.runId).map((t) => [t.runId, t.id]));
+  if (!live.size) return view;
+  if (Array.isArray(view.runs)) return { ...view, runs: view.runs.map((r) => (!r.live && live.has(r.id) ? { ...r, live: live.get(r.id) } : r)) };
+  return !view.live && live.has(view.id) ? { ...view, live: live.get(view.id) } : view;
+}

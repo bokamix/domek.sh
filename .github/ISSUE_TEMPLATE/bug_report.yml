@@ -1,0 +1,41 @@
+name: Bug report
+description: Something in domek.sh does not work as it should.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! The quickest way is **Report a bug** in the app (Settings → Diagnostics, ⌘K, or the
+        Help menu) or `domek bug` in a terminal – it fills in the version, system and recent errors for you (tokens and
+        paths are masked, and you see everything before it is sent).
+
+        Want to attach the full logs? Run `domek logs export` (or **Save full diagnostics…** in the app) and drag the
+        `.tar.gz` file into this issue.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open …
+        2. Click …
+        3. See …
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Output of `domek bug --print` (the Environment part), or at least the version (`domek version`) and your system.
+      render: markdown
+  - type: textarea
+    id: errors
+    attributes:
+      label: Recent errors (optional)
+      description: From `domek logs` or the report the app prepared. Please check it holds nothing private.
+      render: text

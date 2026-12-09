@@ -1,0 +1,749 @@
+// window.ccs for a browser (domek serve): the same interface as desktop/preload.cjs, realised with
+// fetch (POST api/<method>, JSON array of arguments → { result }) and one WebSocket (pushes + the terminal).
+// In Electron the preload has already exposed window.ccs, so this file does nothing there.
+(() => {
+  if (window.ccs) return;
+
+  const base = location.pathname.replace(/[^/]*$/, ''); // works behind a proxy that serves us under a sub-path
+
+  // PWA (install on a phone): the service worker caches only the static shell. Browsers allow it only in a secure
+  // context (HTTPS, e.g. `tailscale serve`, or localhost); the desktop app returned above and never gets here.
+  if ('serviceWorker' in navigator && window.isSecureContext) {
+    window.addEventListener('load', () => navigator.serviceWorker.register(`${base}sw.js`, { scope: base }).catch(() => {}));
+    // a click on a push notification while this page is open – the worker asks it to open that window
+    navigator.serviceWorker.addEventListener('message', (e) => {
+      const href = e.data?.type === 'zb-open' ? String(e.data.href || '') : '';
+      if (/^#(open\/|inbox$)/.test(href)) location.hash = href; // app.js opens it on hashchange (091)
+    });
+  }
+
+  // ---------- 092: Web Push on this device (Settings → Notifications) ----------
+  // The device's id (a hash of its push endpoint, from the server) is kept here: the page sends it with `active` so the
+  // server does not push to a device that has Zeno focused on screen.
+  const PUSH_KEY = 'zb.pushId';
+  const pushId = () => {
+    try {
+      return localStorage.getItem(PUSH_KEY) || null;
+    } catch {
+      return null;
+    }
+  };
+  const setPushId = (v) => {
+    try {
+      if (v) localStorage.setItem(PUSH_KEY, v);
+      else localStorage.removeItem(PUSH_KEY);
+    } catch {}
+  };
+  const keyBytes = (b64u) => {
+    const b = String(b64u || '').replace(/-/g, '+').replace(/_/g, '/');
+    return Uint8Array.from(atob(b + '='.repeat((4 - (b.length % 4)) % 4)), (c) => c.charCodeAt(0));
+  };
+  const sameKey = (buf, key) => {
+    if (!buf) return false;
+    const a = new Uint8Array(buf);
+    return a.length === key.length && a.every((x, i) => x === key[i]);
+  };
+  /** Why push cannot work here (null = it can). iPhone/iPad: only in the app added to the Home Screen. */
+  function pushBlocker() {
+    if (!window.isSecureContext) return 'needs-https';
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || typeof Notification === 'undefined') return ios && navigator.standalone !== true ? 'ios-home-screen' : 'unsupported';
+    return null;
+  }
+  async function swReg() {
+    await navigator.serviceWorker.register(`${base}sw.js`, { scope: base });
+    return navigator.serviceWorker.ready;
+  }
+  const webPush = {
+    id: pushId,
+    blocker: pushBlocker,
+    /** { blocker, permission, on, devices, publicKey } – on: this browser has a subscription the server knows. */
+    async status() {
+      const blocker = pushBlocker();
+      if (blocker) return { blocker, on: false };
+      const st = (await call('webpushStatus', pushId())) || {};
+      let sub = null;
+      try {
+        sub = await (await navigator.serviceWorker.getRegistration(base))?.pushManager.getSubscription();
+      } catch {}
+      return { blocker: null, permission: Notification.permission, on: !!(sub && st.subscribed), devices: st.devices || 0, publicKey: st.publicKey || null };
+    },
+    /** Call straight from a click, publicKey fetched before (status): the permission prompt needs the user's gesture. */
+    async enable(publicKey) {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') return { ok: false, error: perm === 'denied' ? 'Notifications are blocked for this site – allow them in the browser / system settings' : 'Notifications not allowed' };
+      const key = keyBytes(publicKey || (await call('webpushStatus', null))?.publicKey);
+      const reg = await swReg();
+      let sub = await reg.pushManager.getSubscription();
+      if (sub && !sameKey(sub.options?.applicationServerKey, key)) {
+        await sub.unsubscribe().catch(() => {}); // made for another server key (Zeno's data folder was reset)
+        sub = null;
+      }
+      if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+      const r = await call('webpushSubscribe', sub.toJSON(), location.origin + base, navigator.userAgent);
+      if (r?.ok) setPushId(r.id);
+      return r || { ok: false, error: 'no answer' };
+    },
+    async disable() {
+      try {
+        const sub = await (await navigator.serviceWorker.getRegistration(base))?.pushManager.getSubscription();
+        await sub?.unsubscribe();
+      } catch {}
+      const id = pushId();
+      setPushId(null);
+      return id ? call('webpushUnsubscribe', id) : { ok: true };
+    },
+    test: () => call('webpushTest', pushId()),
+  };
+
+  const outputUrl = (runId, name) => `${base}output/${encodeURIComponent(runId)}/${encodeURIComponent(name)}`;
+  // a project file (021 e2b): GET files/raw – inline only for raster images and PDF, the rest is an attachment
+  const fileUrl = (dir, rel, download) => `${base}files/raw?${new URLSearchParams({ dir, path: rel, ...(download ? { download: '1' } : {}) })}`;
+  /** Opens a link like a click would: a new tab, or a download (the token cookie goes along – same origin). */
+  function clickLink(href, save) {
+    const a = document.createElement('a');
+    a.href = href;
+    if (save) a.download = '';
+    else a.target = '_blank';
+    a.rel = 'noopener';
+    document.body.append(a);
+    a.click();
+    a.remove();
+  }
+
+  // ---------- 153: the last state, kept on this device (offline-store.js) ----------
+  const OFF = window.zbOffline || null;
+  const offCache = OFF ? OFF.createCache({ backend: OFF.idbBackend(`domek-offline:${base}`) }) : null;
+  const READ_WAIT_MS = 5000; // a read without the socket up: a server that does not answer is "offline" after this
+  /** A kept answer for a read the server did not answer (null = none). */
+  async function cachedRead(name, args) {
+    if (!offCache) return null;
+    await offCache.ready;
+    const sk = OFF.streamKey(name, args);
+    if (sk) return offCache.replay(sk);
+    const rk = OFF.readKey(name, args);
+    const v = rk ? offCache.get(rk) : null;
+    if (v == null) return null;
+    const out = OFF.forReplay(name, v);
+    return out && typeof out === 'object' && !Array.isArray(out) ? { ...out, cached: true } : out;
+  }
+  function keepRead(name, args, result) {
+    if (!offCache || result == null) return;
+    if (name === 'initial') offCache.scope(result?.web?.home ? `${result.web.home}` : null); // another server here: wipe
+    const sk = OFF.streamKey(name, args);
+    if (sk) return void offCache.stream(sk, result);
+    const rk = OFF.readKey(name, args);
+    if (rk) offCache.put(rk, result);
+  }
+
+  let readsDown = false; // 153: a kept read found no server while the socket is down – the next ones do not wait again
+  let readsDownAt = 0; // when the network was last tried for such a read
+  const READS_RETRY_MS = 15000; // while down, one read asks the network again this often (the socket may stay down)
+  async function call(name, ...args) {
+    const key = offCache ? OFF.readKey(name, args) || OFF.streamKey(name, args) : null;
+    const kept = !!key;
+    if (kept) await offCache.ready; // a fresh answer is never overwritten by the stored one loading late
+    const sockUp = !!(ws && ws.readyState === 1);
+    const have = kept && offCache.has(key);
+    // 153: one read already found no server (a phone away from Tailscale, the Mac asleep) – the kept answers show at
+    // once instead of a few seconds each; the socket coming back or a read that reaches the server clears it. Every
+    // ~15 s one read tries the network again (stamped first: the reads meanwhile still answer from the cache)
+    if (have && readsDown && !sockUp) {
+      if (Date.now() - readsDownAt < READS_RETRY_MS) {
+        const back = await cachedRead(name, args);
+        if (back != null) return back;
+      } else readsDownAt = Date.now();
+    }
+    // a read while the socket is not up must not hang for minutes on a server that does not answer: with a kept
+    // answer it gives up after a few seconds (a first-ever load waits as long as it takes)
+    const ctl = have && !sockUp && typeof AbortController === 'function' ? new AbortController() : null;
+    const tm = ctl ? setTimeout(() => ctl.abort(), READ_WAIT_MS) : null;
+    let r;
+    try {
+      r = await fetch(`${base}api/${name}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify(args),
+        ...(ctl ? { signal: ctl.signal } : {}),
+      });
+    } catch {
+      clearTimeout(tm);
+      if (kept) {
+        if (!(ws && ws.readyState === 1)) (readsDown = true), (readsDownAt = Date.now());
+        const back = await cachedRead(name, args);
+        if (back != null) return back;
+      }
+      // the browser's own words differ ("Failed to fetch", "Load failed", "NetworkError…") – one plain message;
+      // the connection line itself follows the WebSocket (onConn)
+      const e = new Error('No connection to the server');
+      e.offline = true;
+      throw e;
+    }
+    clearTimeout(tm);
+    readsDown = false; // the server answered
+    if (r.status === 401) {
+      await offCache?.clear(); // the token was refused (rotated, unpaired): nothing of this server stays here
+      location.reload(); // the token cookie is gone – show the "token needed" page
+      throw new Error('not authorised');
+    }
+    let j = null;
+    try {
+      j = await r.json();
+    } catch {}
+    if (!r.ok) throw new Error(j?.error || `${r.status} ${r.statusText}`);
+    const result = j ? j.result : null;
+    if (kept) keepRead(name, args, result);
+    return result;
+  }
+
+  // ---------- push channel ----------
+  const listeners = new Map(); // channel -> Set(fn)
+  const on = (channel) => (fn) => {
+    if (!listeners.has(channel)) listeners.set(channel, new Set());
+    listeners.get(channel).add(fn);
+    return () => listeners.get(channel).delete(fn);
+  };
+  const emit = (channel, ...args) => {
+    for (const fn of listeners.get(channel) || []) {
+      try {
+        fn(...args);
+      } catch (e) {
+        console.error(e);
+      }
+    }
+  };
+
+  // the look without a restart – the shell version this page was served with (index.html, set by domek serve)
+  // against the one the server announces (on connect and after every edit of the page's files). Another one → the
+  // service worker checks its script (a new cache) and the page hears "shell" (app.js: reload or "Reload" toast).
+  // Kept until app.js listens: the first announcement comes before the page has finished starting.
+  const myShell = document.querySelector('meta[name="zenobot-shell"]')?.content || null;
+  let newShell = null;
+  function shellSeen(v) {
+    if (!myShell || !v || v === myShell || v === newShell) return;
+    newShell = v;
+    if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.getRegistration(base).then((r) => r?.update()).catch(() => {});
+    emit('shell', v);
+  }
+
+  let ws = null;
+  let seq = 0;
+  let queue = [];
+  let retryMs = 1000;
+  let retryTimer = null;
+  let lostAt = 0;
+  let ackCap = false; // 146: the server answers ping and confirms writes (its `shell` hello says so)
+  let syncCap = false; // 151: the server pushes `changed` for every state a page shows (its hello says so)
+  let oldServer = false; // 146 e2: its hello had no caps – it was not restarted since the page's files changed
+  function setOldServer(v) {
+    if (oldServer === v) return;
+    oldServer = v;
+    emit('oldServer', v);
+  }
+  const pending = new Map(); // req -> resolve
+  // terminals this page shows: id -> characters of output received so far (a reconnect asks only for the rest)
+  const openPtys = new Map();
+
+  /** After a reconnect (phone screen locked, network gone): attach again – the PTYs kept running on the server. */
+  async function reattach() {
+    const jobs = [];
+    for (const [id, got] of openPtys) {
+      jobs.push(
+        request('pty:attach', [id, null, got]).then((r) => {
+          if (!openPtys.has(id)) return;
+          if (!r?.ok) {
+            if (!r?.gone) return; // the connection dropped again meanwhile – the next reconnect tries again
+            openPtys.delete(id);
+            return emit('pty:exit', id, { exitCode: null, signal: null, returned: false, lost: true });
+          }
+          if (r.reset) emit('pty:reset', id);
+          openPtys.set(id, r.total);
+          if (r.buffer) emit('pty:data', id, r.buffer);
+        }),
+      );
+    }
+    await Promise.all(jobs);
+  }
+
+  // connected / lost, for the one-line warning – only a change is told, and only after the first connection
+  let linkUp = null;
+  const setLink = (up) => {
+    if (linkUp === up || (linkUp === null && !up)) return;
+    linkUp = up;
+    emit('conn', up);
+  };
+  function scheduleConnect(immediate = false) {
+    clearTimeout(retryTimer);
+    if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
+    const delay = immediate ? 0 : retryMs;
+    if (!immediate) retryMs = Math.min(15000, Math.round(retryMs * 1.8));
+    retryTimer = setTimeout(connect, delay);
+  }
+  function connect() {
+    clearTimeout(retryTimer);
+    if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
+    ws = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}${base}ws`);
+    const mine = ws;
+    let helloSeen = false; // the server's first message on this socket is its hello
+    ackCap = false; // until this server says it has them (its first message)
+    syncCap = false;
+    ws.onopen = async () => {
+      retryMs = 1000;
+      readsDown = false;
+      const stale = lostAt && Date.now() - lostAt > 5000;
+      lostAt = 0;
+      setLink(true);
+      await reattach(); // wait until reattached before flushing writes
+      const pendingMsgs = queue;
+      queue = [];
+      for (const m of pendingMsgs) {
+        // Avoid executing stale blind terminal keystrokes typed while disconnected >5s
+        if (stale && /"t"\s*:\s*"pty:write"/.test(m)) continue;
+        if (ws && ws.readyState === 1) ws.send(m);
+      }
+      emit('changed'); // catch up on what changed while disconnected
+    };
+    ws.onmessage = (e) => {
+      let m;
+      try {
+        m = JSON.parse(e.data);
+      } catch {
+        return;
+      }
+      if (m.t === 'reply') {
+        pending.get(m.req)?.(m.result);
+        pending.delete(m.req);
+        return;
+      }
+      if (m.t === 'shell') {
+        // 146: an older serve has no ping / confirmed writes (it sends no caps – ackCap stays false from connect())
+        if (ws === mine && Array.isArray(m.caps)) ackCap = m.caps.includes('ack');
+        // 151: this server pushes every change a page shows – the page polls only as a fallback
+        if (ws === mine) syncCap = Array.isArray(m.caps) && m.caps.includes('sync');
+        // 146 e2: a hello without caps = the server runs code older than this page – the page says so (app.js)
+        if (ws === mine && (Array.isArray(m.caps) || !helloSeen)) setOldServer(!Array.isArray(m.caps));
+        helloSeen = true;
+        return shellSeen(m.args?.[0]);
+      }
+      if (m.t === 'pty:exit') openPtys.delete(m.args?.[0]);
+      if (m.t === 'pty:data' && openPtys.has(m.args?.[0])) openPtys.set(m.args[0], openPtys.get(m.args[0]) + String(m.args[1] ?? '').length);
+      emit(m.t, ...(m.args || []));
+    };
+    ws.onclose = () => lost(mine, false);
+  }
+  /** The connection `w` is gone: every request waiting on it hears so, a new one is made. */
+  function lost(w, now) {
+    if (ws !== w) return; // an older socket closing late – the current one stays
+    ws = null;
+    if (!lostAt) lostAt = Date.now();
+    setLink(false);
+    for (const ok of pending.values()) ok({ ok: false, error: 'No connection to the server' });
+    pending.clear();
+    // the terminals keep running on the server – reattach() picks them up after the reconnect
+    scheduleConnect(now);
+  }
+  /**
+   * 146: a socket that looks open but is dead (a phone back from a locked screen, another network): nothing it sends
+   * arrives and no reply comes. Dropped at once instead of waiting minutes for the system to notice.
+   */
+  function kick(w) {
+    if (!w || ws !== w) return;
+    try {
+      w.close();
+    } catch {}
+    retryMs = 1000;
+    lost(w, true);
+  }
+  /** 146: back on screen / on the network – an open socket must answer a ping within a few seconds. */
+  function check() {
+    if (!ws || ws.readyState !== 1) {
+      retryMs = 1000;
+      return scheduleConnect(true);
+    }
+    if (ackCap) request('ping', [], {}, PING_WAIT_MS); // an older serve never answers it – no ping there
+  }
+  window.addEventListener('online', check);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) check();
+  });
+  const send = (m) => {
+    const s = JSON.stringify(m);
+    if (ws && ws.readyState === 1) ws.send(s);
+    else queue.push(s);
+  };
+  const PING_WAIT_MS = 4000;
+  const WRITE_WAIT_MS = 10000;
+  /** A request; with `wait` (ms) no answer in time counts as a dead connection (kick → reconnect) – never hangs. */
+  const request = (t, args, extra = {}, wait = 0) =>
+    new Promise((ok) => {
+      const req = ++seq;
+      const w = ws;
+      let timer = null;
+      pending.set(req, (r) => (clearTimeout(timer), ok(r)));
+      send({ ...extra, t, req, args });
+      if (wait > 0)
+        timer = setTimeout(() => {
+          if (!pending.has(req)) return;
+          pending.delete(req);
+          ok({ ok: false, timeout: true, error: 'No answer from the server' });
+          if (w && w === ws) kick(w);
+        }, wait);
+    });
+  /**
+   * 146: a write that must arrive (a message from Messages): only over an open connection – never queued and then
+   * dropped as stale – and confirmed by the server, piece by piece.
+   */
+  /** a big paste goes in pieces – one WebSocket message must stay under the server's limit (1 MiB) */
+  function writePlain(id, d) {
+    const s = String(d ?? '');
+    const CHUNK = 65536;
+    for (let i = 0; i < s.length; ) {
+      let end = Math.min(i + CHUNK, s.length);
+      if (end < s.length && /[\uD800-\uDBFF]/.test(s[end - 1])) end--; // never split a surrogate pair
+      send({ t: 'pty:write', id, d: s.slice(i, end) });
+      i = end;
+    }
+  }
+  /** key (146 e2): the piece's id – the server writes one key once, so a Retry after a lost reply is not typed twice */
+  async function writeAck(id, d, key = null) {
+    const s = String(d ?? '');
+    const CHUNK = 65536;
+    for (let i = 0; i < s.length || i === 0; ) {
+      if (!ws || ws.readyState !== 1) return { ok: false, offline: true, error: 'No connection to the server' };
+      if (!ackCap) {
+        // an older serve (not restarted since the update): the plain write, as before – it cannot confirm
+        writePlain(id, s);
+        return { ok: true, unconfirmed: true };
+      }
+      let end = Math.min(i + CHUNK, s.length);
+      if (end < s.length && /[\uD800-\uDBFF]/.test(s[end - 1])) end--;
+      const r = await request('pty:write', [], { id, d: s.slice(i, end), ...(typeof key === 'string' && key ? { key: `${key}:${i}` } : {}) }, WRITE_WAIT_MS);
+      if (!r?.ok) return r || { ok: false, error: 'not sent' };
+      if (end >= s.length) break;
+      i = end;
+    }
+    return { ok: true };
+  }
+  connect();
+
+  /** navigator.clipboard needs a secure context (https or localhost) – over plain http (e.g. a Tailscale IP) fall back. */
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {}
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.className = 'clip-helper';
+      document.body.append(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+
+  const api = (name) => (...args) => call(name, ...args);
+  window.ccs = {
+    initial: api('initial'),
+    snapshot: api('snapshot'),
+    project: api('project'),
+    run: api('run'),
+    runNow: api('runNow'),
+    journalUpdate: api('journalUpdate'),
+    setMainAgent: api('setMainAgent'),
+    reviewStart: api('reviewStart'),
+    reviewAct: api('reviewAct'),
+    setEnabled: api('setEnabled'),
+    // task form
+    formOptions: api('formOptions'),
+    preview: api('preview'),
+    taskForm: api('taskForm'),
+    saveTask: api('saveTask'),
+    deleteTask: api('deleteTask'),
+    cloneForm: api('cloneForm'),
+    cloneSchedule: api('cloneSchedule'),
+    // history
+    deleteRun: api('deleteRun'),
+    acceptNote: api('acceptNote'),
+    renameSession: api('renameSession'),
+    stopRun: api('stopRun'),
+    copyResume: async (dir, runId) => {
+      const r = await call('copyResume', dir, runId);
+      if (r?.ok) r.copied = await copyText(r.command);
+      return r;
+    },
+    rescan: api('rescan'),
+    // projects (no pickFolder: the Add folder dialog searches / browses folders on the server instead – 024)
+    listHomeDirs: api('listHomeDirs'),
+    searchDirs: api('searchDirs'),
+    suggestedProjects: api('suggestedProjects'),
+    createFolder: api('createFolder'), // inside $HOME only (server side)
+    commandInfo: api('commandInfo'),
+    defaultCommand: api('defaultCommand'),
+    saveProject: api('saveProject'),
+    hideProject: api('hideProject'),
+    configLocation: api('configLocation'), // 112 e2
+    moveConfig: api('moveConfig'),
+    unhideProject: api('unhideProject'),
+    pendingInfo: api('pendingInfo'),
+    approveProject: api('approveProject'),
+    // chat sessions (plain API calls; the page polls chatEvents)
+    chatOptions: api('chatOptions'),
+    sessionAgents: api('sessionAgents'),
+    // the left column (021): live windows of all projects + the Inbox
+    active: api('active'),
+    inbox: api('inbox'),
+    // “What's going on?” (catchupAi starts the model summaries; poll catchup for them)
+    catchup: api('catchup'),
+    catchupAi: api('catchupAi'),
+    // declared inputs / outputs (028): answer files go as a raw body to upload/answer, outputs come from output/…
+    answerInput: api('answerInput'),
+    answerUpload: async (runId, rid, name, bytes, text) => {
+      const q = new URLSearchParams({ run: runId, req: rid, name: name || 'file', ...(text ? { text } : {}) });
+      const r = await fetch(`${base}upload/answer?${q}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, credentials: 'same-origin', body: bytes });
+      let j = null;
+      try {
+        j = await r.json();
+      } catch {}
+      if (!r.ok) return { ok: false, error: j?.error || `${r.status} ${r.statusText}` };
+      return j?.result ?? { ok: false, error: 'no answer' };
+    },
+    // files (022 e3): one raw body per file to files/upload (a chat attachment) or files/task (pinned to an
+    // automation); XMLHttpRequest – fetch has no upload progress. → { ok, files: [file] } | { ok:false, error }
+    uploadFile: (kind, dir, ref, file, onProgress) =>
+      new Promise((done) => {
+        // kind "term" (036): an image for the text field of a live terminal → files/upload?term=<PTY id>
+        const q = new URLSearchParams({ dir, [kind === 'task' || kind === 'term' ? kind : 'chat']: ref, name: file.name || 'file' });
+        const x = new XMLHttpRequest();
+        x.open('POST', `${base}files/${kind === 'task' ? 'task' : 'upload'}?${q}`);
+        x.withCredentials = true;
+        x.setRequestHeader('Content-Type', 'application/octet-stream');
+        if (onProgress) x.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+        x.onload = () => {
+          let j = null;
+          try {
+            j = JSON.parse(x.responseText);
+          } catch {}
+          done(x.status === 200 ? j?.result || { ok: false, error: 'no answer' } : { ok: false, error: j?.error || `${x.status} ${x.statusText}` });
+        };
+        x.onerror = () => done({ ok: false, error: 'network error' });
+        x.send(file);
+      }),
+    taskFiles: api('taskFiles'),
+    deleteTaskFile: api('deleteTaskFile'),
+    markOutputSeen: api('markOutputSeen'),
+    dismissMissing: api('dismissMissing'),
+    paidApiDecide: api('paidApiDecide'),
+    outputPreview: async (runId, name) => {
+      const url = outputUrl(runId, name);
+      const r = await fetch(url, { method: 'HEAD', credentials: 'same-origin' });
+      if (!r.ok) return { ok: false, error: `${r.status} ${r.statusText}` };
+      const type = r.headers.get('content-type') || '';
+      const size = Number(r.headers.get('content-length')) || null;
+      if (/^image\//.test(type)) return { ok: true, kind: 'image', src: url, size };
+      if (type === 'application/pdf') return { ok: true, kind: 'pdf', href: url, size };
+      if (/^text\/|application\/json/.test(type)) {
+        const t = await (await fetch(url, { credentials: 'same-origin' })).text();
+        return { ok: true, kind: 'text', text: t.slice(0, 200 * 1024), size, href: url };
+      }
+      return { ok: true, kind: 'file', size, href: `${url}?download=1` };
+    },
+    outputOpen: async (runId, name, how) => {
+      if (how === 'reveal') return call('revealOutput', runId, name); // only for a browser on the server machine
+      const url = outputUrl(runId, name);
+      clickLink(how === 'save' ? `${url}?download=1` : url, how === 'save');
+      return { ok: true };
+    },
+    // Files · Changes panel (021 e2b): read-only, inside a registered project (src/files.js on the server).
+    // revealFile (054): the server's Finder – the page shows it only when initial().web.local (a browser on the
+    // server machine); the server refuses it (403) for any other client.
+    revealFile: api('revealFile'),
+    listDir: api('listDir'),
+    listAllFiles: api('listAllFiles'),
+    readFile: api('readFile'),
+    gitStatus: api('gitStatus'),
+    gitDiff: api('gitDiff'),
+    fileUrl: (dir, rel, opts) => fileUrl(dir, rel, !!opts?.download),
+    openFile: async (dir, rel) => (clickLink(fileUrl(dir, rel), false), { ok: true }), // PDF / image: its own tab
+    downloadFile: async (dir, rel) => (clickLink(fileUrl(dir, rel, true), true), { ok: true }),
+    // a file an agent linked in Messages – preview data from the API, bytes from GET files/linked (src: the session)
+    linkedFile: api('linkedFile'),
+    linkedUrl: (src, p, opts) => `${base}files/linked?${new URLSearchParams({ src: JSON.stringify(src), path: p, ...(opts?.download ? { download: '1' } : {}) })}`,
+    linkedDownload: async (src, p) => (clickLink(`${base}files/linked?${new URLSearchParams({ src: JSON.stringify(src), path: p, download: '1' })}`, true), { ok: true }),
+    copyText,
+    chatStart: api('chatStart'),
+    chatSend: api('chatSend'),
+    chatEvents: api('chatEvents'),
+    chatDecide: api('chatDecide'),
+    chatStop: api('chatStop'),
+    termDecide: api('termDecide'),
+    chatEnd: api('chatEnd'),
+    externalSession: api('externalSession'),
+    subagentThread: api('subagentThread'),
+    externalContinue: api('externalContinue'),
+    // built-in terminal – PTYs live on the server; this page attaches to the ones it shows
+    ptyOpen: async (dir, kind, ref, size) => {
+      const r = await request('pty:open', [dir, kind, ref, size]);
+      if (r?.ok) openPtys.set(r.id, r.total || 0);
+      return r;
+    },
+    ptyAttach: async (id, size, from) => {
+      // 153: offline (a cold start of the phone app) – the session's window opens from what was kept (its Messages,
+      // the end of its output); the real attach follows on reconnect (reattach asks for the rest after `total`)
+      const key = `a:pty:${id}`;
+      if (offCache && !(ws && ws.readyState === 1) && from == null) {
+        await offCache.ready;
+        const c = offCache.get(key);
+        if (c?.ok) {
+          openPtys.set(id, c.total || 0);
+          return { ...c, cached: true };
+        }
+      }
+      const r = await request('pty:attach', [id, size, from ?? null]);
+      if (r?.ok) openPtys.set(id, r.total || 0);
+      if (r?.ok && offCache && from == null) {
+        const buf = String(r.buffer || '');
+        offCache.put(key, { ...r, buffer: buf.length > 65536 ? buf.slice(-65536) : buf });
+      }
+      return r;
+    },
+    ptyDetach: (id) => {
+      openPtys.delete(id);
+      send({ t: 'pty:detach', id });
+    },
+    // a big paste goes in pieces – one WebSocket message must stay under the server's limit (1 MiB)
+    ptyWrite: (id, d) => writePlain(id, d),
+    ptyWriteAck: writeAck, // 146: confirmed by the server – Messages shows "Not sent – Retry" when it is not
+    ptyResize: (id, cols, rows) => send({ t: 'pty:resize', id, cols, rows }),
+    // 146: a reply that never comes (a dead socket) must not stop the Messages poll for good
+    // 153: without the socket the conversation kept on this device answers at once (no 20 s wait)
+    ptyMessages: async (id, since) => {
+      const up = !!(ws && ws.readyState === 1);
+      if (!up) {
+        const c = await cachedRead('ptyMessages', [id]);
+        if (c) return c;
+      }
+      const r = await request('pty:messages', [], { id, since }, 20000);
+      if (r?.ok) keepRead('ptyMessages', [id], r);
+      else if (r?.timeout || /no connection/i.test(r?.error || '')) return (await cachedRead('ptyMessages', [id])) || r;
+      return r;
+    },
+    ptySubagent: (id, agentId) => request('pty:subagent', [], { id, agentId }),
+    // this page shows the terminal now; the Inbox answers a live session (a reply, a question's options)
+    ptyWatch: (id) => send({ t: 'pty:watch', id }),
+    ptyReply: (id, text) => request('pty:reply', [id, text]),
+    ptyAnswer: (id, qid, answers) => request('pty:answer', [id, qid, answers]),
+    ptyKill: (id) => send({ t: 'pty:kill', id }),
+    onPtyData: on('pty:data'),
+    onPtyExit: on('pty:exit'),
+    onPtyReturned: on('pty:returned'),
+    onPtyReset: on('pty:reset'),
+    // "All projects" overview
+    overview: api('overview'),
+    // Learn
+    learnState: api('learnState'),
+    learnMark: api('learnMark'),
+    // Hermes subagent limit
+    hermesSubagents: api('hermesSubagents'),
+    setHermesSubagents: api('setHermesSubagents'),
+    // Settings → Sessions
+    sessionSettings: api('sessionSettings'),
+    setSessionSettings: api('setSessionSettings'),
+    // Settings → Agents
+    agents: api('agents'),
+    agentsCheck: api('agentsCheck'),
+    // the Context screen
+    contextStatus: api('contextStatus'),
+    // Apply in a project
+    contextPlan: api('contextPlan'),
+    contextApply: api('contextApply'),
+    contextUndo: api('contextUndo'),
+    // local diagnostic logs (on the server): Settings → Diagnostics, the page's errors / long tasks (diag.js)
+    diagStatus: api('diagStatus'),
+    diagReport: api('diagReport'),
+    diagExport: api('diagExport'), // { name, text } – the page saves it as a download
+    diagOpenFolder: api('diagOpenFolder'),
+    // Report a bug (built on the server – the same code as `domek bug`)
+    bugReport: api('bugReport'),
+    bugReportUrl: api('bugReportUrl'),
+    bugSaveDiagnostics: api('bugSaveDiagnostics'), // the .tar.gz is saved on the server machine (its Downloads)
+    webPush, // 092
+    // dictation (057, src/dictation.js): models / settings over the JSON API; the recording (16 kHz WAV) as a raw body
+    dictationStatus: api('dictationStatus'),
+    dictationSettings: api('dictationSettings'),
+    dictationDownload: api('dictationDownload'),
+    dictationCancel: api('dictationCancel'),
+    dictationDelete: api('dictationDelete'),
+    dictationLive: true, // ?partial=1 – the recording so far, while the user speaks
+    dictationTranscribe: async (wav, opts) => {
+      try {
+        // &lang= – the language the page fixed for this dictation
+        const q = new URLSearchParams();
+        if (opts?.partial) q.set('partial', '1');
+        if (opts?.language) q.set('lang', opts.language);
+        const r = await fetch(`${base}dictation/transcribe${String(q) ? `?${q}` : ''}`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'audio/wav' }, body: wav });
+        let j = null;
+        try {
+          j = await r.json();
+        } catch {}
+        return r.ok ? j?.result || { ok: false, error: 'no answer' } : { ok: false, error: j?.error || `${r.status} ${r.statusText}` };
+      } catch (e) {
+        return { ok: false, error: e.message || 'network error' };
+      }
+    },
+    // update badge
+    updateStatus: api('updateStatus'),
+    dismissUpdate: api('dismissUpdate'),
+    runUpdate: api('runUpdate'),
+    restartApp: api('restartApp'),
+    stopOldProcesses: api('stopOldProcesses'), // 122
+    setUpdateMode: api('setUpdateMode'), // only from a browser on the server machine
+    dismissAutoFailure: api('dismissAutoFailure'),
+    rendered: async () => {},
+    onChanged: on('changed'),
+    // 151: changes come pushed right now (connected to a server with the 'sync' cap) – polling is only a fallback
+    pushLive: () => !!(ws && ws.readyState === 1 && syncCap),
+    onConn: on('conn'), // the server connection came back (true) / was lost (false)
+    connected: () => !!(ws && ws.readyState === 1),
+    // 153: the last state kept on this device – when it came from the server (0 = nothing kept), and wiping it
+    offline: { asOf: () => offCache?.savedAt() || 0, clear: () => offCache?.clear() },
+    reconnectNow: () => {
+      retryMs = 1000;
+      scheduleConnect(true);
+    },
+    pairingInfo: api('pairingInfo'),
+    serveAddresses: api('serveAddresses'), // addresses without a pairing code (Settings → ntfy / Telegram)
+    enableTailscaleServe: api('enableTailscaleServe'), // only from a browser on the server machine
+    // Settings → Phone & Remote → ntfy (src/ntfy.js)
+    ntfySettings: api('ntfySettings'),
+    setNtfySettings: api('setNtfySettings'),
+    ntfyTest: api('ntfyTest'),
+    // Settings → Phone & Remote → Telegram (src/telegram.js)
+    telegramSettings: api('telegramSettings'),
+    setTelegramSettings: api('setTelegramSettings'),
+    telegramPair: api('telegramPair'),
+    telegramUnpair: api('telegramUnpair'),
+    telegramTest: api('telegramTest'),
+    gitStage: api('gitStage'),
+    gitUnstage: api('gitUnstage'),
+    gitRevert: api('gitRevert'),
+    // the page's files changed on the server – fn(version); one heard before this call comes right away
+    onShell: (fn) => {
+      const off = on('shell')(fn);
+      if (newShell) setTimeout(() => fn(newShell), 0);
+      return off;
+    },
+    // 146 e2: fn(true) – the server runs older code than this page (no caps in its hello); one heard before comes now
+    onOldServer: (fn) => {
+      const off = on('oldServer')(fn);
+      if (oldServer) setTimeout(() => fn(true), 0);
+      return off;
+    },
+  };
+})();

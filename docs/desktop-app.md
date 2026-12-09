@@ -1,0 +1,89 @@
+# The app window (desktop app and browser)
+
+The desktop app (`domek app`) and the web UI (`domek serve`) share one layout – a workspace:
+
+- **Left column:** **Inbox** (only what needs you, from all projects: sessions that ask you
+  something, approvals, questions of automation runs, missing outputs – see
+  [Outputs, inputs and the Inbox](configuration.md#outputs-inputs-and-the-inbox)), **Needs you**, your projects with
+  their live sessions under them (what lives right now in every project: terminals, runs in progress and chats that
+  are working, waiting for you, open in a tab here or active in the last `chatActiveMinutes` – with the agent, the
+  title, the time since it started and its state *working* / *waiting for you* / *open* / *idle*; details below) and
+  a folded **Recent** (sessions that ended last, and open chats idle for longer, marked *open – continue*: a message
+  continues them as usual). In the **Classic** layout the live sessions are a flat **Active** list under the
+  projects instead (`project · title` per row).
+  ✕ on a chat or terminal row (on hover; on a phone hold the row → End session) ends it after a confirmation.
+  A chat has no process between messages (each message is one `claude -p --resume`), unlike a terminal, whose
+  process lives until it ends – so an open chat costs nothing while idle; one idle for `chatAutoEndHours` is
+  ended with a summary by the process that runs the project's schedules.
+- **Sessions layout – By project (the default):** the live sessions sit under their project's row instead of a
+  separate Active list. A project with something not idle for 2 h+ (or the selected one) is open; the chevron folds
+  it, folded it shows a pill (*1 waiting*, *2 working*, *2 active*, *3 idle*). Sessions idle for 2 h+ fold under
+  *N older idle* inside the project. **Needs you** under the Inbox lists the sessions waiting for your answer or
+  approval and terminals whose host was lost, waiting first. When 2+ AI agents (not shells, not automation runs)
+  work in one project folder, the project gets a ⚠ N mark – their edits can overwrite each other. Sessions of
+  projects not in the list (under Show more or filtered out) show under **Other active**; Recent starts folded.
+  **Catch up** (✦ in the Projects header; **Active** on a phone) is grouped the same way: Needs you, then a section
+  per project (with the same ⚠ warning), then a folded *Older idle*. **Settings → Appearance → Sessions layout →
+  Classic** brings back the flat Active list (kept per browser / device).
+- **Windows in tabs:** the first tab is the **Overview** of the selected project; every chat, terminal (Claude Code,
+  Hermes Agent or a shell), run and the Inbox opens as a full window in its own tab – never twice. A tab keeps its
+  state while you switch (the terminal is not redrawn, the chat keeps its scroll and draft). × closes the window
+  only: a chat or a terminal keeps running and stays in Active (End session ends it). The open tabs come back after
+  a reload. `Cmd/Ctrl+1…9` switch tabs, `Cmd/Ctrl+W` closes one (in a browser tab the browser may keep these keys),
+  `+` starts a New session. A window whose agent is working glows blue; one waiting for you glows amber.
+- **Overview:** **Automations** (each with its schedule, agent, next run, the last runs as dots – click one to open
+  that run – and Run now / ✎ / ⧉ / 🗑 / the switch), **Sessions** (chats, terminals and sessions started outside
+  domek.sh; live ones on top) and a folded **All activity** (the full timeline with a filter).
+- **Side panel** (▥ at the right of the tab bar; the project of the active tab): **Files** – the project's folder
+  tree (folders open on a click, `node_modules` only on a click, hidden files dimmed, git marks `M A D R U ?` next to a
+  file and a dot on a folder with changes inside; right click / ⋯: Reveal in Finder (a folder: Open in Finder) in the
+  desktop app and in a browser on the same machine as `domek serve`, Download in a browser, Copy path; the
+  project's ⋯ menu: Open in Finder), **Changes** – branch, ahead/behind and the changed files in Staged / Changes / Untracked (a
+  click opens the diff: coloured +/- lines with line numbers, long unchanged parts folded) and **Automations** – the
+  project's automations with their last runs as dots and Run now. A file opens as a **preview in a tab**: code with
+  line numbers and colours, Markdown rendered (Source shows the text), images, PDF (in a new browser tab / the
+  default app), binary files as Download; a file over 1 MB shows its beginning. `r` reloads the preview. Drag the
+  panel's left edge to resize it (double click: default width). Everything is read-only.
+- **On a phone** (≤ 600 px): the same in one column – ☰ opens the left column (Inbox and Active on top; By project: Inbox,
+  Needs you and the projects with their sessions), ⧉ N in the
+  top bar lists the open windows; a window is full screen and ‹ Back / a swipe from the left edge returns to the
+  Overview (the window stays open). **Files** in the top bar opens the side panel as a full-screen view; a file's
+  preview opens over it and ‹ Back returns to the tree.
+- **+ Add folder** (`a`) is a folder search: with an empty field it lists **Recent** projects and **Suggested
+  projects** (folders in your home folder with `.git`, `package.json`, `CLAUDE.md` or `domek.json`, not added yet);
+  typing a name searches all folders of `$HOME` (matching letters highlighted, tags *project* / *domek.json* /
+  *✓ added*); typing a path (`~/`, `/…`) browses it with breadcrumbs. A click enters a folder, **Add** (or Enter on
+  the highlighted row) adds it, ↑/↓ move, Tab completes, **Add this folder** adds the folder you are in. The CLI
+  command is under *Advanced*; the desktop app also has **Browse…** (the system dialog). Only folders inside your
+  home folder can be added this way.
+- **Renaming a session:** double-click a window's tab (Enter saves, Esc cancels), or ✎ next to a name (Sessions,
+  Active, Recent, All activity, the head of a chat / terminal / run window); on a phone hold a row or tap ✎. The name
+  stays: the first prompt, the summary and Continue never change it, and Claude Code gets it too (`--name`) the next
+  time domek.sh runs that session (Hermes: `hermes sessions rename`, for domek.sh's own Hermes sessions). An empty
+  name brings the automatic one back. Sessions started outside domek.sh keep their own files untouched – their names
+  live in `.domek/names.json`. From the shell: `domek rename <runId|sessionId> "<name>"`.
+
+## Dictation
+
+The mic button next to Send (chat, Messages and the terminal's text field; **⌘⇧M** / **Ctrl+Shift+M** in the field)
+records your voice; **Done** stops it, **Cancel** / Esc drops it. The speech is turned into text **on the Mac that runs
+the app / `domek serve`** with Whisper (whisper.cpp) – nothing goes to a cloud – and the text lands in the field at
+the cursor; you check it and send it yourself. The page records with MediaRecorder and converts the audio to 16 kHz
+mono WAV itself (no ffmpeg).
+
+**Live text:** while you speak, about once a second the recording so far is transcribed again and the field shows it
+dimmed (the working text) – each update replaces only that part, so text you typed before stays as it is. **Done**
+replaces the working text with the transcript of the whole recording; **Cancel** takes it out. One preview at a time:
+when the engine is still busy (a large model, a second page dictating) the next update is skipped, never queued, and
+Done stops a running preview. In a terminal the working text shows only in the Listening… bar – the PTY gets the final
+text alone. (`POST /dictation/transcribe?partial=1` in `domek serve`.)
+
+- **Engine:** `whisper-cli` from whisper.cpp – `brew install whisper-cpp` (a ready-made build with Metal on Apple
+  Silicon; no compiling). Found on PATH or in Homebrew's folders; `DOMEK_WHISPER_BIN` points to another binary.
+- **Model:** downloaded once from **Settings → Dictation** (or when you first press the mic) into
+  `~/.domek/models/`, from the official whisper.cpp repository on Hugging Face (a pinned revision), with a progress
+  bar, checked by size and SHA-256 before use; **Delete** removes it. Base (60 MB, fast, weak in Polish), Small
+  (190 MB, good balance), Large v3 Turbo (574 MB, best – also in Polish; the default on Apple Silicon).
+- **Language:** detected automatically, or fixed in Settings → Dictation.
+- **Phone:** a browser allows the microphone only over HTTPS – open the page through `tailscale serve` (see below);
+  over plain http the mic shows how. The transcription still runs on the Mac.

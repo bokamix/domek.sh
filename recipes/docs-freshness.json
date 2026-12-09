@@ -1,0 +1,18 @@
+{
+  "$comment": "domek.sh recipe: every Friday, check whether the documentation still matches the code changed this week. Copy to <your project>/domek.json (or merge the entry into its \"schedules\").",
+  "defaults": { "permissionMode": "auto" },
+  "schedules": [
+    {
+      "id": "docs-freshness",
+      "name": "Docs freshness",
+      "schedule": "fri 16:00",
+      "model": "sonnet",
+      "prompt": "Check whether the documentation (README.md, docs/, CLI --help texts, code comments of public functions) still matches the code. Start from `git log --since='7 days ago' --stat` and look at what changed: new or renamed commands, options, config fields, environment variables, default values, removed features. For each change find where the docs mention it, or should. Do not edit any files. Write reports/docs-freshness.md: a table with the change (commit), the doc file and line that is now wrong or missing, and the exact sentence you suggest. End with the 3 most important fixes. If everything is up to date, say so in one line. Submit the file as the output \"report\".",
+      "outputs": [
+        { "name": "report", "type": "file", "description": "reports/docs-freshness.md" }
+      ],
+      "check": "reports/docs-freshness.md exists, refers to commits from the last 7 days and lists stale or missing docs with file paths (or says everything is up to date); no other files were changed",
+      "timeoutMin": 30
+    }
+  ]
+}

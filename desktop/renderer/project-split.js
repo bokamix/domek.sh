@@ -1,0 +1,532 @@
+// Which projects the left column (and the phone's drawer – the same list) shows at once – pure, no DOM.
+// A classic script like tab-scope.js: the page gets window.zbProjSplit, the tests load it with node:vm.
+//  - Active = something happened in the project in the last 48 h: a run (manual, scheduled, webhook), a session of any
+//    agent, a chat turn (snapshot: lastActivity), or a live / recent session the Active list knows about.
+//  - Always shown, whatever the time: the selected project, a project with a live session or a running automation,
+//    with an item in the Inbox, waiting for approval (found on disk), pinned (★ – the user asked for it), added in the
+//    last 48 h, or whose latest warning / failure is from the last 48 h (an older one does not keep it on top –
+//    its ⚠ / ✗ count of 7 days still shows once the list is expanded).
+//  - The rest goes under "Show more (N)", in the same order as the list. Nothing active: the 3 most recent projects.
+//  - A filter text searches every project (the split is ignored).
+(function (root) {
+  const WINDOW_MS = 48 * 3600e3;
+  const MIN_SHOWN = 3;
+  const ms = (v) => {
+    const t = Date.parse(v || '');
+    return Number.isFinite(t) ? t : 0;
+  };
+  /** The newest moment we know of in the project (snapshot + Active / Recent rows of it). */
+  function lastSeen(p, extra) {
+    return Math.max(ms(p.lastActivity), ms(p.last?.finishedAt), ms(p.last?.startedAt), extra?.get?.(p.dir) || 0);
+  }
+  /** Why a project is in the short list (null = it is not); the reason helps the tests and a row's tooltip. */
+  function reason(p, o, now, extra) {
+    if (p.dir === o.selected) return 'selected';
+    if (o.live?.has?.(p.dir) || p.active > 0) return 'live';
+    if (o.inbox?.has?.(p.dir)) return 'inbox';
+    if (p.pending && p.hasConfig !== false) return 'pending'; // a folder without automations waiting for approval is not urgent
+    if (o.pinned?.has?.(p.dir)) return 'pinned';
+    if (now - ms(p.addedAt) < WINDOW_MS) return 'added';
+    if (p.lastProblem && now - ms(p.lastProblem.startedAt) < WINDOW_MS) return 'problem';
+    if (now - lastSeen(p, extra) < WINDOW_MS) return 'active';
+    return null;
+  }
+  /**
+   * projects: the list in its display order. o: { now, selected, live: Set<dir>, inbox: Set<dir>, pinned: Set<dir>,
+   * seen: Map<dir, ms> (Active / Recent rows), query, expanded }.
+   * → { list: the rows to show, more: how many are behind "Show more" (0 = no button), expanded, short: Set<dir> }
+   */
+  function split(projects, o = {}) {
+    const ps = Array.isArray(projects) ? projects : [];
+    const now = o.now ?? Date.now();
+    const q = String(o.query || '').trim().toLowerCase();
+    if (q) return { list: ps.filter((p) => String(p.name || '').toLowerCase().includes(q) || String(p.dir || '').toLowerCase().includes(q)), more: 0, expanded: false, short: new Set(), filtered: true };
+    const short = new Set(ps.filter((p) => reason(p, o, now, o.seen)).map((p) => p.dir));
+    if (!short.size) {
+      // nothing in 48 h: the few most recent ones, so the column is never empty
+      [...ps].sort((a, b) => lastSeen(b, o.seen) - lastSeen(a, o.seen)).slice(0, MIN_SHOWN).forEach((p) => short.add(p.dir));
+    }
+    const more = ps.length - short.size;
+    const expanded = !!o.expanded && more > 0;
+    return { list: expanded ? ps : ps.filter((p) => short.has(p.dir)), more, expanded, short, filtered: false };
+  }
+  /**
+   * the display order – pinned (★) first, then the newest activity first (lastSeen: runs, chats, agents' sessions
+   * outside domek.sh, Active / Recent rows); a tie or no activity → by name, then by folder. Deterministic, so a refresh
+   * with the same data gives the same order (no jumping rows); the selected project keeps its place.
+   * o: { pinned: Set<dir>, seen: Map<dir, ms> }
+   */
+  function order(projects, o = {}) {
+    const ps = Array.isArray(projects) ? projects : [];
+    const pin = (p) => (o.pinned?.has?.(p.dir) ? 1 : 0);
+    const t = new Map(ps.map((p) => [p.dir, lastSeen(p, o.seen)]));
+    const nm = (p) => String(p.name || '').toLowerCase();
+    return [...ps].sort((a, b) => pin(b) - pin(a) || t.get(b.dir) - t.get(a.dir) || (nm(a) < nm(b) ? -1 : nm(a) > nm(b) ? 1 : 0) || (a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0));
+  }
+  /** The newest moment per project from the Active / Recent lists (state.act) – a live chat's turn, an ended session. */
+  function seenFromActivity(act) {
+    const m = new Map();
+    for (const a of [...(act?.active || []), ...(act?.recent || [])]) {
+      if (!a?.dir) continue;
+      const t = Math.max(ms(a.lastAt), ms(a.finishedAt), ms(a.startedAt));
+      if (t > (m.get(a.dir) || 0)) m.set(a.dir, t);
+    }
+    return m;
+  }
+  root.zbProjSplit = { split, order, lastSeen, reason, seenFromActivity, WINDOW_MS, MIN_SHOWN };
+})(typeof window !== 'undefined' ? window : globalThis);
+
+// the "By project" sessions layout (the default; Settings → Appearance → Sessions layout, pref `sessionsLayout`)
+// – pure helpers, no DOM.
+// Lives in project-split.js so live-reload (068) ships it immediately to desktop & mobile without restarting serve.
+(function (root) {
+  const STALE_IDLE_MS = 2 * 3600e3;
+
+  const ms = (v) => {
+    const t = Date.parse(v || '');
+    return Number.isFinite(t) ? t : 0;
+  };
+
+  /** Session urgently needs the user (waiting for input/answer, pending approval, or detached host). */
+  function isUrgent(a) {
+    if (!a) return false;
+    return a.state === 'waiting' || a.state === 'detached' || (a.approvals || 0) > 0 || !!(a.waitingFor && a.waitingFor.kind !== 'unseen');
+  }
+
+  /** Session is actively running / streaming right now. */
+  function isWorking(a) {
+    return !!a && a.state === 'working';
+  }
+
+  /** AI agent session (excludes plain shells and scheduled automation runs) that may edit project files. */
+  function isAgentSession(a) {
+    if (!a) return false;
+    if (a.type === 'run') return false;
+    if (a.agent === 'shell') return false;
+    return true;
+  }
+
+  /** Most recent known timestamp for an active or catch-up session. */
+  function activityAt(a) {
+    return Math.max(ms(a?.lastAt), ms(a?.startedAt), ms(a?.since));
+  }
+
+  /**
+   * An idle / open / sleeping session untouched for at least staleMs is considered stale idle:
+   * still kept under its project, but folded by default so it does not compete with live work.
+   */
+  function isStaleIdle(a, now = Date.now(), staleMs = STALE_IDLE_MS) {
+    if (!a || isUrgent(a) || isWorking(a)) return false;
+    const at = activityAt(a);
+    if (!at) return false;
+    return now - at >= staleMs;
+  }
+
+  /** Priority rank inside a project group (lower = higher up). */
+  function stateRank(a, now = Date.now(), staleMs = STALE_IDLE_MS) {
+    if (!a) return 99;
+    if (a.state === 'waiting' || (a.approvals || 0) > 0 || (a.waitingFor && a.waitingFor.kind !== 'unseen')) return 0;
+    if (a.state === 'detached') return 1;
+    if (a.state === 'working') return 2;
+    if (!isStaleIdle(a, now, staleMs)) {
+      if (a.state === 'sleeping') return 4;
+      return 3;
+    }
+    return a.state === 'sleeping' ? 6 : 5;
+  }
+
+  function sortItems(list, now = Date.now(), staleMs = STALE_IDLE_MS) {
+    return [...list].sort(
+      (a, b) =>
+        stateRank(a, now, staleMs) - stateRank(b, now, staleMs) ||
+        activityAt(b) - activityAt(a) ||
+        String(a.title || '').localeCompare(String(b.title || '')),
+    );
+  }
+
+  /** Count live, non-sleeping, non-stale AI agent sessions in a list of same-project items. */
+  function countActiveAgents(items, now = Date.now(), staleMs = STALE_IDLE_MS) {
+    let n = 0;
+    for (const a of items) {
+      if (isAgentSession(a) && a.state !== 'sleeping' && !isStaleIdle(a, now, staleMs)) n++;
+    }
+    return n;
+  }
+
+  /**
+   * Build the grouped sidebar / mobile Projects model from the active list.
+   * o: { now, selected, expandedMap (plain object dir -> bool), visibleDirs (iterable), staleMs }
+   */
+  function groupByProject(active, o = {}) {
+    const list = Array.isArray(active) ? active : [];
+    const now = o.now ?? Date.now();
+    const staleMs = o.staleMs ?? STALE_IDLE_MS;
+    const selected = o.selected || null;
+    const expMap = o.expandedMap && typeof o.expandedMap === 'object' ? o.expandedMap : {};
+    const visible = o.visibleDirs ? new Set(o.visibleDirs) : null;
+
+    const raw = new Map();
+    for (const a of list) {
+      if (!a) continue;
+      const dir = a.dir || '';
+      if (!raw.has(dir)) raw.set(dir, []);
+      raw.get(dir).push(a);
+    }
+
+    const byDir = new Map();
+    const orphans = [];
+
+    for (const [dir, items] of raw.entries()) {
+      const sorted = sortItems(items, now, staleMs);
+      const freshItems = [];
+      const staleItems = [];
+      let urgent = 0;
+      let working = 0;
+
+      for (const a of sorted) {
+        if (isUrgent(a)) urgent++;
+        if (isWorking(a)) working++;
+        if (isStaleIdle(a, now, staleMs)) staleItems.push(a);
+        else freshItems.push(a);
+      }
+
+      const activeAgents = countActiveAgents(sorted, now, staleMs);
+      const hasOverride = Object.prototype.hasOwnProperty.call(expMap, dir);
+      // open by default when something there is not 2 h+ idle (urgent / working are never stale) or it is selected
+      const expanded = hasOverride ? !!expMap[dir] : dir === selected || freshItems.length > 0;
+
+      const group = {
+        dir,
+        items: sorted,
+        freshItems,
+        staleItems,
+        urgent,
+        working,
+        fresh: freshItems.length,
+        stale: staleItems.length,
+        activeAgents,
+        sharedWarning: activeAgents >= 2,
+        expanded,
+      };
+
+      if (!dir || (visible && !visible.has(dir))) orphans.push(...sorted);
+      else byDir.set(dir, group);
+    }
+
+    // the "Needs you" strip is needsYou(active) – the app builds it apart (renderLive), the groups here
+    return { byDir, orphans: sortItems(orphans, now, staleMs) };
+  }
+
+  /**
+   * Build the grouped Active / Catch up view model (used on mobile's Active bottom tab & desktop Catch up).
+   */
+  function groupCatchup(items, o = {}) {
+    const list = Array.isArray(items) ? items : [];
+    const now = o.now ?? Date.now();
+    const staleMs = o.staleMs ?? STALE_IDLE_MS;
+
+    const allByDir = new Map();
+    for (const it of list) {
+      if (!it) continue;
+      const key = it.dir || it.project || '';
+      if (!allByDir.has(key)) allByDir.set(key, []);
+      allByDir.get(key).push(it);
+    }
+
+    const needsYou = [];
+    const stale = [];
+    const byProj = new Map();
+
+    for (const it of list) {
+      if (!it) continue;
+      if (isUrgent(it)) {
+        needsYou.push(it);
+        continue;
+      }
+      if (isStaleIdle(it, now, staleMs)) {
+        stale.push(it);
+        continue;
+      }
+      const key = it.dir || it.project || '';
+      if (!byProj.has(key)) {
+        byProj.set(key, {
+          dir: it.dir || '',
+          project: it.project || (it.dir ? it.dir.split('/').filter(Boolean).pop() : 'Other'),
+          items: [],
+        });
+      }
+      byProj.get(key).items.push(it);
+    }
+
+    const projects = [...byProj.values()]
+      .map((g) => {
+        const sorted = sortItems(g.items, now, staleMs);
+        const key = g.dir || g.project || '';
+        const activeAgents = countActiveAgents(allByDir.get(key) || sorted, now, staleMs);
+        const working = sorted.filter(isWorking).length;
+        const latest = sorted.reduce((m, x) => Math.max(m, activityAt(x)), 0);
+        return {
+          ...g,
+          items: sorted,
+          working,
+          activeAgents,
+          sharedWarning: activeAgents >= 2,
+          latest,
+        };
+      })
+      .sort((a, b) => b.working - a.working || b.latest - a.latest || a.project.localeCompare(b.project));
+
+    return {
+      needsYou: sortItems(needsYou, now, staleMs),
+      projects,
+      stale: sortItems(stale, now, staleMs),
+    };
+  }
+
+  /** The "Needs you" strip: the urgent sessions, waiting ones first. */
+  function needsYou(active, now = Date.now(), staleMs = STALE_IDLE_MS) {
+    return sortItems((Array.isArray(active) ? active : []).filter(isUrgent), now, staleMs);
+  }
+
+  /** Compact pill label for a collapsed project row ("1 waiting", "2 working", "2 active", "3 idle"). */
+  function summaryPill(g) {
+    if (!g || !g.items.length) return null;
+    if (g.urgent) return { cls: 'warn', text: `${g.urgent} waiting`, count: g.items.length };
+    if (g.working) return { cls: 'live', text: `${g.working} working`, count: g.items.length };
+    if (g.fresh) return { cls: 'ok', text: `${g.fresh} active`, count: g.items.length };
+    return { cls: 'idle', text: `${g.stale} idle`, count: g.items.length };
+  }
+
+  // ---------- 141: sessions get their tab on the bar by themselves ----------
+  /** The key of the tab an Active item opens in (the same as app.js tabKey of openActive's tab), or null. */
+  function tabKeyOf(a) {
+    if (!a) return null;
+    if (a.type === 'term') return a.pty ? `term:${a.pty}` : null;
+    if (a.type === 'chat') return a.dir && a.runId ? `chat:${a.dir}:${a.runId}` : null;
+    if (a.type === 'session') return a.dir && a.runId ? `run:${a.dir}:${a.runId}` : null;
+    return null; // automation runs (type 'run') are not sessions – they keep their place in the left column only
+  }
+
+  /** working / waiting (Needs you) / calm – a closed tab comes back when this turns working or waiting anew. */
+  function heatOf(a) {
+    return isUrgent(a) ? 'waiting' : isWorking(a) ? 'working' : 'calm';
+  }
+
+  /** A session that deserves a tab: works, needs you, or was used in the last staleMs (2 h, the 139 line). */
+  function wantsTab(a, now = Date.now(), staleMs = STALE_IDLE_MS) {
+    if (!tabKeyOf(a)) return false;
+    if (isUrgent(a) || isWorking(a)) return true;
+    const at = activityAt(a);
+    return !!at && now - at < staleMs;
+  }
+
+  /**
+   * Which sessions of the Active list get a tab now. o: { now, staleMs, open (iterable of open tab keys),
+   * dismissed ({ key: heat when last seen } – the tabs closed by ×) }. Returns { add: items to open (at the end of
+   * the bar, never activated), dismissed: the new map }. A closed tab stays closed while its session keeps the heat it
+   * had (closed while working stays closed while it works); it comes back when the session turns working / waiting
+   * from another state – new activity. Sessions gone from the list (and ones open again) leave the map.
+   * o.auto: keys of the open tabs added automatically and never looked at – `drop` lists those whose session ended or
+   * went 2 h+ idle (the tab leaves the bar the way it came; one the user opened stays).
+   */
+  function autoTabs(active, o = {}) {
+    const now = o.now ?? Date.now();
+    const staleMs = o.staleMs ?? STALE_IDLE_MS;
+    const open = new Set(o.open || []);
+    const prev = o.dismissed && typeof o.dismissed === 'object' ? o.dismissed : {};
+    const dismissed = {};
+    const add = [];
+    const seen = new Set();
+    const keep = new Set();
+    for (const a of Array.isArray(active) ? active : []) {
+      const key = tabKeyOf(a);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      if (wantsTab(a, now, staleMs)) keep.add(key);
+      if (open.has(key)) continue;
+      const heat = heatOf(a);
+      if (Object.prototype.hasOwnProperty.call(prev, key)) {
+        if (heat !== 'calm' && heat !== prev[key]) add.push(a);
+        else dismissed[key] = heat;
+        continue;
+      }
+      if (wantsTab(a, now, staleMs)) add.push(a);
+    }
+    const drop = [...new Set(o.auto || [])].filter((k) => !keep.has(k));
+    return { add: sortItems(add, now, staleMs), drop, dismissed };
+  }
+
+  // ---------- 039 e3: "Continue: <the last session>" on top of the phone's list ----------
+  /**
+   * The session a phone most likely wants back: the newest agent session of Active (a terminal – also an asleep one,
+   * it wakes on open – or a chat) by its last activity; ones that open somewhere else (detached, held by another
+   * window) only when nothing else is there; else the newest of Recent (an ended session or an idle chat).
+   * Shells and automation runs are not sessions to continue. Returns { item, from: 'active' | 'recent' } or null.
+   */
+  function continuePick(active, recent) {
+    const ok = (a) => !!a && a.agent !== 'shell' && a.type !== 'run';
+    const at = (a) => Math.max(ms(a?.lastAt), ms(a?.finishedAt), ms(a?.startedAt), ms(a?.since));
+    const newest = (xs) => xs.reduce((b, a) => (!b || at(a) > at(b) ? a : b), null);
+    const act = (Array.isArray(active) ? active : []).filter((a) => ok(a) && tabKeyOf(a));
+    const direct = act.filter((a) => a.type === 'term' || a.type === 'chat');
+    const a = newest(direct.length ? direct : act);
+    if (a) return { item: a, from: 'active' };
+    const r = newest((Array.isArray(recent) ? recent : []).filter((x) => ok(x) && x.dir && x.runId));
+    return r ? { item: r, from: 'recent' } : null;
+  }
+
+  /**
+   * Unread marks of live sessions: a session that went from working to idle / open / waiting while not on screen gets
+   * one; the active tab never has one. Keys of sessions that are neither an open tab nor in the server's active list
+   * any more are dropped from both `unread` and `prev` (they would pile up for the page's lifetime).
+   * tabs: [{ key, type, state }] (state = its live state), active: the server's active items, activeKey: the tab on screen.
+   * Mutates unread (Set) and prev (Map key → last state).
+   */
+  function trackUnread(unread, prev, { tabs = [], active = [], activeKey = null } = {}) {
+    const seen = new Set();
+    const note = (key, st) => {
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      const was = prev.get(key);
+      prev.set(key, st);
+      if (key === activeKey) return void unread.delete(key);
+      if (was === 'working' && (st === 'idle' || st === 'open' || st === 'waiting')) unread.add(key);
+    };
+    for (const t of tabs) if (t && (t.type === 'term' || t.type === 'chat')) note(t.key, t.state);
+    for (const a of active) if (a && (a.type === 'term' || a.type === 'chat')) note(tabKeyOf(a), a.state);
+    for (const k of [...unread]) if (!seen.has(k)) unread.delete(k);
+    for (const k of [...prev.keys()]) if (!seen.has(k)) prev.delete(k);
+  }
+
+  root.zbSideTree = {
+    trackUnread,
+    continuePick,
+    STALE_IDLE_MS,
+    activityAt,
+    tabKeyOf,
+    heatOf,
+    wantsTab,
+    autoTabs,
+    isStaleIdle,
+    groupByProject,
+    groupCatchup,
+    needsYou,
+    summaryPill,
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
+
+// 151 e2: calm lists and one session state everywhere – pure, no DOM (window.zbCalm). Here, not in a file of its own,
+// so it ships with the files serve / the PWA / the export already list.
+(function (root) {
+  /**
+   * The rows a list shows. prev = { keys, data } – what is on screen (null: nothing yet). Not frozen (the list at its
+   * top, no finger on the screen): the natural order, and it becomes the new base. Frozen: the rows on screen keep
+   * their slots and their height – each with its fresh data (a state changes in place), one that vanished from its last
+   * data (gone: true) – and a new row waits (pending: the "N new ↑" pill) instead of pushing the list down.
+   * moved: what is shown differs from the natural order (a release has something to do).
+   */
+  function freezeOrder(prev, items, keyOf, frozen) {
+    const list = Array.isArray(items) ? items : [];
+    const keys = list.map(keyOf);
+    const now = new Map(keys.map((k, i) => [k, list[i]]));
+    if (!frozen || !prev) return { rows: keys.map((k) => ({ key: k, item: now.get(k), gone: false })), base: { keys, data: now }, pending: 0, moved: false };
+    const known = new Set(prev.keys);
+    const pending = keys.filter((k) => !known.has(k)).length;
+    const data = new Map(prev.keys.map((k) => [k, now.has(k) ? now.get(k) : prev.data.get(k)]));
+    const rows = prev.keys.map((k) => ({ key: k, item: data.get(k), gone: !now.has(k) }));
+    const moved = pending > 0 || rows.some((r) => r.gone) || prev.keys.join('\n') !== keys.join('\n');
+    return { rows, base: { keys: prev.keys, data }, pending, moved };
+  }
+  const STATES = {
+    working: 'working',
+    waiting: 'waiting for you',
+    done: 'done',
+    sleeping: 'sleeping',
+    detached: 'no terminal',
+    elsewhere: 'in another window',
+  };
+  /**
+   * One state of a session, the same in every list, tab and drawer: working · waiting for you · done (its turn is over;
+   * unread = a reply nobody has looked at yet) · sleeping. The raw states of the server (Active: working / waiting /
+   * idle / open / sleeping / detached / elsewhere; a run: running) map onto them; null = not live (no mark).
+   */
+  function sessState(raw, o = {}) {
+    if (raw == null || raw === '') return null;
+    const key = raw === 'working' || raw === 'running' || raw === 'live' ? 'working' : raw === 'idle' || raw === 'open' || raw === 'ended' ? 'done' : raw in STATES ? raw : 'done';
+    const unread = key === 'done' && !!o.unread;
+    return { key, label: STATES[key], unread, cls: `ss-${key}${unread ? ' ss-unread' : ''}` };
+  }
+  root.zbCalm = { freezeOrder, sessState, STATES };
+})(typeof window !== 'undefined' ? window : globalThis);
+
+// 152: the phone as a remote – its start screen and a project's Overview show three sections only: Needs you, Working
+// now, Done recently (window.zbPilot). Pure, no DOM.
+(function (root) {
+  const ms = (v) => {
+    const t = Date.parse(v || '');
+    return Number.isFinite(t) ? t : 0;
+  };
+  const DAY = 24 * 60 * 60 * 1000;
+  /** Which section a live session (an Active row) belongs to: needs · working · done. */
+  function liveSection(a) {
+    if (!a) return null;
+    if (a.state === 'waiting' || a.state === 'detached' || (a.approvals || 0) > 0 || !!(a.waitingFor && a.waitingFor.kind !== 'unseen')) return 'needs';
+    if (a.state === 'working' || a.state === 'running' || a.state === 'elsewhere') return 'working';
+    return 'done'; // idle / open (its turn is over) · sleeping
+  }
+  const liveKey = (a) => `live:${a.type}:${a.dir}:${a.runId || a.pty || a.title}`;
+  /**
+   * o: { active (Active rows), recent (ended sessions of Active – act.recent), runs (history rows: automation runs and
+   * sessions of the project / of All projects' Recent activity), dir (one project; null = all), inboxCount, inboxDirs,
+   * now, doneLimit (6), doneWindowMs (24 h) }.
+   * Each thing lands in one section only (needs > working > done); a history row of a session that is live is dropped.
+   * Returns { needs, working, done, inbox, doneMore } – rows { key, kind: 'live' | 'ended' | 'run', item, at }; inbox:
+   * the Inbox count to show as one row (0: none; on a project: 1 when the project has something in the Inbox).
+   */
+  function sections(o = {}) {
+    const now = o.now ?? Date.now();
+    const dir = o.dir || null;
+    const mine = (x) => !!x && (!dir || x.dir === dir);
+    const limit = o.doneLimit ?? 6;
+    const win = o.doneWindowMs ?? DAY;
+    const needs = [];
+    const working = [];
+    const done = [];
+    const liveRuns = new Set();
+    for (const a of Array.isArray(o.active) ? o.active : []) {
+      if (!mine(a)) continue;
+      if (a.runId) liveRuns.add(`${a.dir}\n${a.runId}`);
+      const at = Math.max(ms(a.lastAt), ms(a.startedAt));
+      const row = { key: liveKey(a), kind: 'live', item: a, at };
+      const s = liveSection(a);
+      (s === 'needs' ? needs : s === 'working' ? working : done).push(row);
+    }
+    const seen = new Set();
+    const ended = [];
+    for (const r of Array.isArray(o.recent) ? o.recent : []) {
+      if (!mine(r) || !r.runId) continue;
+      const k = `${r.dir}\n${r.runId}`;
+      if (liveRuns.has(k) || seen.has(k)) continue;
+      seen.add(k);
+      ended.push({ key: `end:${k}`, kind: 'ended', item: r, at: Math.max(ms(r.finishedAt), ms(r.lastAt), ms(r.startedAt)) });
+    }
+    for (const r of Array.isArray(o.runs) ? o.runs : []) {
+      if (!mine(r) || !r.id) continue;
+      const k = `${r.dir}\n${r.id}`;
+      // live ones are in Active (their state is there); a run still going without an Active row: not done yet
+      // (checking: its result is still being verified; waiting: it waits for an answer – both not done)
+      if (liveRuns.has(k) || seen.has(k) || ['running', 'checking', 'waiting'].includes(r.outcome) || r.status === 'running' || r.active) continue;
+      seen.add(k);
+      ended.push({ key: `end:${k}`, kind: 'run', item: r, at: Math.max(ms(r.finishedAt), ms(r.lastAt), ms(r.startedAt)) });
+    }
+    const fresh = ended.filter((x) => x.at && now - x.at < win);
+    // a live session whose turn ended long ago is not "recent" either – it stays in the lists under More
+    const doneAll = [...done.filter((x) => !x.at || now - x.at < win), ...fresh].sort((a, b) => b.at - a.at);
+    // live rows that need you / work: by their start only – a working terminal's lastAt (its last output) moves all
+    // the time and would swap the rows on every refresh
+    const byStart = (a, b) => ms(b.item.startedAt) - ms(a.item.startedAt);
+    const inbox = dir ? ((o.inboxDirs || []).includes(dir) ? 1 : 0) : Math.max(0, Number(o.inboxCount) || 0);
+    return { needs: needs.sort(byStart), working: working.sort(byStart), done: doneAll.slice(0, limit), doneMore: Math.max(0, doneAll.length - limit), inbox };
+  }
+  root.zbPilot = { sections, liveSection };
+})(typeof window !== 'undefined' ? window : globalThis);

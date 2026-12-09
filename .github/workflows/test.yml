@@ -1,0 +1,58 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Node ${{ matrix.node }} (Ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['18', '20', '22']
+    steps:
+      # 128 (P2-12): actions pinned to a full commit SHA (a moved tag cannot change what runs); bump both together
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - name: npm ci
+        run: npm ci --no-audit --no-fund
+      - name: npm test
+        run: npm test
+        env:
+          DOMEK_NO_DISCOVERY: '1'
+          DOMEK_NO_UPDATE_CHECK: '1'
+          DOMEK_NO_AUTO_DAEMON: '1'
+      # release export (scan must be clean) → npm pack → npm install -g into a temp prefix → domek --version,
+      # serve --help, serve on a free port, skill install. Nothing is published.
+      - name: npm pack + clean install
+        run: node scripts/pack-check.mjs --ref HEAD
+
+  # no compiler in the image: the optional node-pty build must fail quietly and the app must still install and start
+  no-compiler:
+    name: clean install without build tools (node:22-slim)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container: node:22-slim
+    steps:
+      - name: git (for the release export)
+        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends git ca-certificates >/dev/null
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: npm pack + clean install
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          node scripts/pack-check.mjs --ref HEAD

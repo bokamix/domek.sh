@@ -1,0 +1,18 @@
+{
+  "$comment": "domek.sh recipe: a short review of open pull requests every weekday morning. Needs the GitHub CLI (gh) signed in. Copy to <your project>/domek.json (or merge the entry into its \"schedules\").",
+  "defaults": { "permissionMode": "auto" },
+  "schedules": [
+    {
+      "id": "morning-pr-review",
+      "name": "Morning PR review",
+      "schedule": "weekdays 9:00",
+      "model": "sonnet",
+      "prompt": "Review the open pull requests of this repository. Use `gh pr list --state open --json number,title,author,updatedAt,isDraft,reviewDecision` and, for each non-draft PR updated in the last 3 days, `gh pr view <number>` and `gh pr diff <number>`. Do not comment on GitHub, approve, merge or push anything. Write reports/pr-review-YYYY-MM-DD.md (today's date) with one section per PR: what it changes in 1-2 sentences, risks or bugs you noticed (file:line), missing tests, and a verdict: ready / needs changes / needs a human decision. Start the file with a 3-line summary: how many PRs, which one to look at first and why. Submit the file as the output \"report\".",
+      "outputs": [
+        { "name": "report", "type": "file", "description": "reports/pr-review-YYYY-MM-DD.md" }
+      ],
+      "check": "reports/pr-review-<today>.md exists and has a summary plus one section per open non-draft PR (or says there are none)",
+      "timeoutMin": 30
+    }
+  ]
+}

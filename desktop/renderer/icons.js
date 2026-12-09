@@ -1,0 +1,165 @@
+// domek.sh – thin line icons (24 × 24 grid, 1.5 px stroke, currentColor) and the light / dark theme (021 e3).
+// Loaded in <head> (before the page paints): applies the saved theme at once, so there is no flash of the wrong one.
+// The icons are built with the DOM (createElementNS) – never innerHTML, never from data.
+'use strict';
+
+(function () {
+  // a path string, or 'c:cx,cy,r' for a circle
+  const P = {
+    folder: ['M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z'],
+    file: ['M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z', 'M14 3v5h5'],
+    bug: ['M9 8a3 3 0 0 1 6 0', 'M8 9.5h8V14a4 4 0 0 1-8 0z', 'M12 11.5v6', 'M8 12.5H4.5', 'M16 12.5h3.5', 'M8.4 16.5l-2.9 2', 'M15.6 16.5l2.9 2', 'M8.3 9.6 6 7.5', 'M15.7 9.6 18 7.5'], // Report a bug
+    // Feedback (a speech bubble with "!") and Request a feature (a light bulb)
+    feedback: ['M20 11.5a7.5 7.5 0 0 1-10.9 6.7L4.5 19.5l1.2-4A7.5 7.5 0 1 1 20 11.5z', 'M12 8v3.8', 'M12 14.6v.2'],
+    idea: ['M9.5 18h5', 'M10.5 21h3', 'M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2h5c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3z'],
+    chat: ['M20 11.5a7.5 7.5 0 0 1-10.9 6.7L4.5 19.5l1.2-4A7.5 7.5 0 1 1 20 11.5z'],
+    terminal: ['M4.5 5h15A1.5 1.5 0 0 1 21 6.5v11a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5v-11A1.5 1.5 0 0 1 4.5 5z', 'M7 9.5l3 2.5-3 2.5', 'M12.5 15h4'],
+    clock: ['c:12,12,8.5', 'M12 7.5V12l3 2'],
+    webhook: ['M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1', 'M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1'],
+    hand: ['M8 11V5.5a1.5 1.5 0 0 1 3 0V11', 'M11 10V4.5a1.5 1.5 0 0 1 3 0V10', 'M14 10V6a1.5 1.5 0 0 1 3 0v7a7 7 0 0 1-7 7h-.5a6 6 0 0 1-4.6-2.2L3.6 15a1.5 1.5 0 0 1 2.3-1.9L8 15'],
+    edit: ['M4 20l1-4L16 5a2.1 2.1 0 0 1 3 3L8 19z', 'M14.5 6.5l3 3'],
+    copy: ['M9.5 9h9A1.5 1.5 0 0 1 20 10.5v9a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 8 19.5v-9A1.5 1.5 0 0 1 9.5 9z', 'M16 9V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8'],
+    trash: ['M4 7h16', 'M10 11v6', 'M14 11v6', 'M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12', 'M9 7V4.5h6V7'],
+    play: ['M8 5.5v13l10.5-6.5z'],
+    // an agent (task / run created over MCP)
+    robot: ['M6.5 9h11A1.5 1.5 0 0 1 19 10.5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 17.5v-7A1.5 1.5 0 0 1 6.5 9z', 'M12 9V6', 'c:12,4.8,1.2', 'c:9.5,13.5,1', 'c:14.5,13.5,1'],
+    stop: ['M7.5 6.5h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1z'],
+    pause: ['M9 6v12', 'M15 6v12'],
+    // Learn (a graduation cap)
+    learn: ['M2.5 9.5L12 5l9.5 4.5L12 14z', 'M6.5 11.6v4.2c0 1.5 2.5 2.7 5.5 2.7s5.5-1.2 5.5-2.7v-4.2', 'M21.5 9.5v5'],
+    skip: ['M6 6l8 6-8 6z', 'M18 6v12'],
+    settings: ['c:12,12,3.2', 'M12 2.8v2.4M12 18.8v2.4M21.2 12h-2.4M5.2 12H2.8M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7M18.5 18.5l-1.7-1.7M7.2 7.2L5.5 5.5'],
+    inbox: ['M3 13l3-8h12l3 8v5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18z', 'M3 13h5l1.5 2.5h5L16 13h5'],
+    mail: ['M4.5 5.5h15A1.5 1.5 0 0 1 21 7v10a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17V7a1.5 1.5 0 0 1 1.5-1.5z', 'M3.5 7l8.5 6 8.5-6'],
+    paperclip: ['M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9'],
+    download: ['M12 4v11', 'M7 10l5 5 5-5', 'M5 20h14'],
+    // dictation
+    mic: ['M12 3.5a2.5 2.5 0 0 1 2.5 2.5v5.5a2.5 2.5 0 0 1-5 0V6A2.5 2.5 0 0 1 12 3.5z', 'M6.5 11a5.5 5.5 0 0 0 11 0', 'M12 16.5v4', 'M9 20.5h6'],
+    external: ['M14 4h6v6', 'M20 4l-9 9', 'M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5'],
+    // Connect phone, Share (iOS), Add to Home Screen
+    phone: ['M8 3h8a1.5 1.5 0 0 1 1.5 1.5v15A1.5 1.5 0 0 1 16 21H8a1.5 1.5 0 0 1-1.5-1.5v-15A1.5 1.5 0 0 1 8 3z', 'M11 18h2'],
+    share: ['M12 15V4', 'M8 7.5L12 4l4 3.5', 'M8 10H6.5A1.5 1.5 0 0 0 5 11.5v8A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5v-8a1.5 1.5 0 0 0-1.5-1.5H16'],
+    'plus-square': ['M5.5 4h13A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-13A1.5 1.5 0 0 1 5.5 4z', 'M12 8.5v7', 'M8.5 12h7'],
+    'arrow-up': ['M12 19V5', 'M6 11l6-6 6 6'],
+    'arrow-down': ['M12 5v14', 'M6 13l6 6 6-6'],
+    'arrow-left': ['M19 12H5', 'M11 6l-6 6 6 6'],
+    'arrow-right': ['M5 12h14', 'M13 6l6 6-6 6'],
+    enter: ['M19 5v7a2 2 0 0 1-2 2H6', 'M10 10l-4 4 4 4'],
+    check: ['M5 12.5l4.5 4.5L19 7.5'],
+    warning: ['M10.3 4.7L2.9 17.5A2 2 0 0 0 4.6 20.5h14.8a2 2 0 0 0 1.7-3L13.7 4.7a2 2 0 0 0-3.4 0z', 'M12 9.5v4', 'M12 16.8v.2'],
+    error: ['c:12,12,8.5', 'M9 9l6 6', 'M15 9l-6 6'],
+    info: ['c:12,12,8.5', 'M12 11v5', 'M12 7.8v.2'],
+    back: ['M15 5l-7 7 7 7'],
+    'chevron-right': ['M9 5l7 7-7 7'],
+    'chevron-down': ['M5 9l7 7 7-7'],
+    menu: ['M4 7h16', 'M4 12h16', 'M4 17h16'],
+    grid: ['M5 3.5h4A1.5 1.5 0 0 1 10.5 5v4A1.5 1.5 0 0 1 9 10.5H5A1.5 1.5 0 0 1 3.5 9V5A1.5 1.5 0 0 1 5 3.5z', 'M15 3.5h4A1.5 1.5 0 0 1 20.5 5v4a1.5 1.5 0 0 1-1.5 1.5h-4A1.5 1.5 0 0 1 13.5 9V5A1.5 1.5 0 0 1 15 3.5z', 'M5 13.5h4a1.5 1.5 0 0 1 1.5 1.5v4A1.5 1.5 0 0 1 9 20.5H5A1.5 1.5 0 0 1 3.5 19v-4A1.5 1.5 0 0 1 5 13.5z', 'M15 13.5h4a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1-1.5 1.5h-4a1.5 1.5 0 0 1-1.5-1.5v-4a1.5 1.5 0 0 1 1.5-1.5z'],
+    plus: ['M12 5v14', 'M5 12h14'],
+    close: ['M6.5 6.5l11 11', 'M17.5 6.5l-11 11'],
+    refresh: ['M19.5 11a7.5 7.5 0 1 0-2.2 5.8', 'M20 4.5V11h-6.5'],
+    sparkle: ['M12 3.5l1.7 5 5 1.7-5 1.7-1.7 5-1.7-5-5-1.7 5-1.7z', 'M18.5 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z'],
+    more: ['M5.5 12h.01', 'M12 12h.01', 'M18.5 12h.01'],
+    branch: ['c:7,18,2', 'c:7,6,2', 'c:17,6,2', 'M7 8v8', 'M17 8c0 5-10 3-10 8'],
+    panel: ['M4.5 4.5h15A1.5 1.5 0 0 1 21 6v12a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18V6a1.5 1.5 0 0 1 1.5-1.5z', 'M15 4.5v15'],
+    windows: ['M9 8.5h10A1.5 1.5 0 0 1 20.5 10v8a1.5 1.5 0 0 1-1.5 1.5H9A1.5 1.5 0 0 1 7.5 18v-8A1.5 1.5 0 0 1 9 8.5z', 'M4.5 15.5V6A1.5 1.5 0 0 1 6 4.5h10.5'],
+    keyboard: ['M4.5 6h15A1.5 1.5 0 0 1 21 7.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 16.5v-9A1.5 1.5 0 0 1 4.5 6z', 'M7 10h.01M10.5 10h.01M14 10h.01M17 10h.01', 'M8 14h8'],
+    running: ['c:12,12,8.5', 'M12 3.5a8.5 8.5 0 0 1 0 17'],
+    loader: ['M12 3.5v3', 'M12 17.5v3', 'M3.5 12h3', 'M17.5 12h3', 'M6 6l2.1 2.1', 'M15.9 15.9L18 18', 'M6 18l2.1-2.1', 'M15.9 8.1L18 6'],
+    sun: ['c:12,12,4', 'M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4'],
+    moon: ['M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z'],
+    monitor: ['M4.5 4.5h15A1.5 1.5 0 0 1 21 6v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 15V6a1.5 1.5 0 0 1 1.5-1.5z', 'M9 20.5h6', 'M12 16.5v4'],
+    list: ['M5 7h14', 'M5 12h14', 'M5 17h9'],
+    diff: ['M12 4.5v8', 'M8 8.5h8', 'M8 18.5h8'],
+    search: ['c:11,11,6.5', 'M16 16l4 4'],
+    bulb: ['M9 18h6', 'M10 21h4', 'M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z'],
+    pen: ['M4 20l1-4L16 5a2.1 2.1 0 0 1 3 3L8 19z', 'M13 20h7'],
+    upload: ['M12 20V9', 'M7 14l5-5 5 5', 'M5 4h14'],
+    dot: ['c:12,12,4'],
+    image: ['M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z', 'c:9,9,1.5', 'M20 15l-5-5L5 20'], // a picture
+  };
+  const NS = 'http://www.w3.org/2000/svg';
+  /** icon('trash') → <svg class="ico">; opts: size (px), label (makes it an image with a name), cls. */
+  function icon(name, opts) {
+    const o = typeof opts === 'number' ? { size: opts } : opts || {};
+    const size = o.size || 16;
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', String(size));
+    svg.setAttribute('height', String(size));
+    svg.setAttribute('class', `ico ico-${name}${size >= 20 ? ' ico-20' : ''}${o.cls ? ` ${o.cls}` : ''}`);
+    if (o.label) {
+      svg.setAttribute('role', 'img');
+      svg.setAttribute('aria-label', o.label);
+    } else svg.setAttribute('aria-hidden', 'true');
+    for (const d of P[name] || P.dot) {
+      let el;
+      if (d.startsWith('c:')) {
+        const [cx, cy, r] = d.slice(2).split(',');
+        el = document.createElementNS(NS, 'circle');
+        el.setAttribute('cx', cx);
+        el.setAttribute('cy', cy);
+        el.setAttribute('r', r);
+      } else {
+        el = document.createElementNS(NS, 'path');
+        el.setAttribute('d', d);
+      }
+      svg.append(el);
+    }
+    if (name === 'more') svg.style.strokeWidth = '2.6';
+    if (name === 'play' || name === 'stop') svg.style.fill = 'currentColor';
+    return svg;
+  }
+  icon.names = Object.keys(P);
+  /** Static markup: <span data-icon="name"> gets its icon (index.html; once, at startup). */
+  icon.hydrate = (root) => {
+    for (const el of (root || document).querySelectorAll('[data-icon]')) {
+      if (el.querySelector(':scope > svg.ico')) continue;
+      el.prepend(icon(el.dataset.icon, { size: Number(el.dataset.iconSize) || 16 }));
+    }
+  };
+  window.icon = icon;
+
+  // ---------- the theme: auto (the system) · dark · light ----------
+  const KEY = 'zb.theme';
+  const META = { dark: '#0b0c0e', light: '#ffffff' };
+  const media = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  const get = () => {
+    try {
+      const v = localStorage.getItem(KEY);
+      return v === 'light' || v === 'dark' ? v : 'auto';
+    } catch {
+      return 'auto';
+    }
+  };
+  const effective = (m = get()) => (m === 'auto' ? (media && !media.matches ? 'light' : 'dark') : m);
+  const syncMeta = (m) => {
+    // the phone's status bar (PWA): the two media-scoped metas of domek serve follow the system; a forced theme sets both
+    for (const el of document.querySelectorAll('meta[name="theme-color"]')) {
+      if (!el.dataset.orig) el.dataset.orig = el.getAttribute('content') || '';
+      el.setAttribute('content', m === 'auto' ? el.dataset.orig : META[m]);
+    }
+  };
+  function apply(m) {
+    const root = document.documentElement;
+    if (m === 'light' || m === 'dark') root.setAttribute('data-theme', m);
+    else root.removeAttribute('data-theme');
+    syncMeta(m);
+    try {
+      window.ccs?.setTheme?.(m)?.catch?.(() => {}); // the desktop app: nativeTheme + the window background
+    } catch {}
+  }
+  window.zbTheme = {
+    get,
+    effective,
+    set(m) {
+      try {
+        if (m === 'auto') localStorage.removeItem(KEY);
+        else localStorage.setItem(KEY, m);
+      } catch {}
+      apply(m);
+    },
+  };
+  apply(get());
+  // the metas are in <head> after this script in domek serve – sync them once the document is parsed
+  document.addEventListener('DOMContentLoaded', () => syncMeta(get()));
+})();

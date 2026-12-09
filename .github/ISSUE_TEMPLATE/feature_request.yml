@@ -1,0 +1,22 @@
+name: Feature request
+description: An idea for domek.sh – something it should do or do better.
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea! The quickest way is **Feedback → Request a feature** in the app (also ⌘K or the Help
+        menu) or `domek feature` in a terminal. Nothing is sent automatically – you see the issue before you submit it.
+  - type: textarea
+    id: idea
+    attributes:
+      label: The idea
+      description: What would you like the app to do?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it would help
+      description: The problem it solves for you, or how you work around it today.

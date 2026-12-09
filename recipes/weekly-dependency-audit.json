@@ -1,0 +1,19 @@
+{
+  "$comment": "domek.sh recipe: a weekly audit of dependencies (security advisories and outdated packages) – a report only, nothing is upgraded. Copy to <your project>/domek.json (or merge the entry into its \"schedules\").",
+  "defaults": { "permissionMode": "auto" },
+  "schedules": [
+    {
+      "id": "weekly-dependency-audit",
+      "name": "Weekly dependency audit",
+      "schedule": "mon 8:00",
+      "catchUp": true,
+      "model": "sonnet",
+      "prompt": "Audit the dependencies of this project. Use the tools of its package manager, e.g. `npm audit --json` and `npm outdated --json` (or pip-audit / `pip list --outdated`, `cargo audit`, `go list -m -u all`). Do not install, upgrade or remove anything, do not edit lock files and do not commit. Write reports/dependency-audit-YYYY-MM-DD.md (today's date) with: 1) security advisories, most severe first – package, version, advisory, fixed version, whether it is a direct or transitive dependency; 2) outdated direct dependencies – current, wanted, latest, and whether the update is a major one; 3) a short plan: what to upgrade this week and what can wait, with the exact commands. Submit the file as the output \"report\".",
+      "outputs": [
+        { "name": "report", "type": "file", "description": "reports/dependency-audit-YYYY-MM-DD.md" }
+      ],
+      "check": "reports/dependency-audit-<today>.md exists with sections for advisories, outdated packages and a plan; package.json and lock files are unchanged",
+      "timeoutMin": 30
+    }
+  ]
+}

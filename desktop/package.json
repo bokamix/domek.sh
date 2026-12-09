@@ -1,0 +1,22 @@
+{
+  "name": "domek-desktop",
+  "version": "0.0.2",
+  "private": true,
+  "description": "domek.sh desktop app (Electron) – the same projects, tasks and history as the domek TUI",
+  "type": "module",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "postinstall": "node scripts/postinstall.cjs"
+  },
+  "license": "FSL-1.1-ALv2",
+  "devDependencies": {
+    "electron": "^45.5.0"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "node-pty": "^1.1.0"
+  },
+  "productName": "domek.sh"
+}

@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!-- style-src 'unsafe-inline': xterm.js injects <style> elements for its theme and cell sizes;
+         connect-src 'self': fetch + WebSocket to the same server in a browser (domek serve) -->
+    <!-- manifest-src / worker-src: the PWA manifest and service worker of domek serve (the desktop app loads neither) -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'" />
+    <!-- phones (domek serve); the desktop app ignores it -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content" />
+    <title>domek.sh</title>
+    <!-- 021 e3: icons + the saved light / dark theme, applied before the first paint -->
+    <script src="icons.js"></script>
+    <link rel="stylesheet" href="../node_modules/@xterm/xterm/css/xterm.css" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body class="booting">
+    <div id="layout">
+      <!-- the left column (021): domek.sh · Projects · Inbox · Active (every live window) · Recent; a drawer on a phone -->
+      <aside id="sidebar">
+        <div class="side-brand brand"><span class="logo"><svg class="logo-svg" width="22" height="22" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="bg-sm-h1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1e2127"/><stop offset="1" stop-color="#0f1115"/></linearGradient><radialGradient id="gl-sm-h1" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#eea87c" stop-opacity=".28"/><stop offset="1" stop-color="#eea87c" stop-opacity="0"/></radialGradient></defs><rect width="64" height="64" rx="14.5" fill="url(#bg-sm-h1)"/><rect x=".6" y=".6" width="62.8" height="62.8" rx="13.9" fill="none" stroke="#fff" stroke-opacity=".09" stroke-width="1.2"/><ellipse cx="32" cy="42" rx="17" ry="11.5" fill="url(#gl-sm-h1)"/><path d="M11 32 L29.2 16.6 Q32 14.4 34.8 16.6 L53 32" fill="none" stroke="#eeedea" stroke-width="6.4" stroke-linecap="round" stroke-linejoin="round"/><rect x="20.2" y="36.75" width="8.6" height="12.5" rx="4.3" fill="#eea87c"/><rect x="35.2" y="36.75" width="8.6" height="12.5" rx="4.3" fill="#eea87c"/></svg></span> <span class="brand-word">domek<span class="brand-tld">.sh</span></span><span class="spacer"></span><button id="cmdKBtn" type="button" class="btn ghost tiny cmdk-btn" title="Command palette (⌘K)" aria-label="Command palette"><span data-icon="search" data-icon-size="14"></span><kbd>⌘K</kbd></button></div>
+        <!-- 050: the Inbox on top – always there, a counter only when something waits -->
+        <!-- 039 e3: on a phone, "Continue: <the last session>" – one tap back to what was going on (hidden on a desktop) -->
+        <section id="continueSec" class="side-sec side-continue hidden" aria-label="Continue the last session"></section>
+        <section class="side-sec side-inbox"><div id="inboxRow"></div><nav id="needsYou" class="needs-you hidden" aria-label="Sessions needing attention"></nav></section>
+        <section class="side-sec side-projects" id="projSec">
+          <div class="side-title"><button id="projToggle" type="button" class="side-fold" aria-expanded="true" title="Collapse / expand projects"><span data-icon="chevron-down" data-icon-size="12"></span>Projects</button> <span id="pcount" class="dim side-count"></span><span class="spacer"></span><button id="treeCatchupBtn" type="button" class="btn ghost tiny side-act cu-btn tree-cu-btn hidden" title="Catch up – what is going on in every active session" aria-label="Catch up – what is going on in every active session"><span data-icon="sparkle"></span><span class="cu-count"></span></button><button id="rescan" class="btn ghost tiny side-act" title="Search the disk for projects now (f)" aria-label="Search the disk for projects"><span data-icon="refresh"></span></button><button id="addFolder" class="btn ghost tiny side-act" title="Add a project folder (a)" aria-label="Add folder"><span data-icon="plus"></span><span class="sa-label">Add folder</span></button></div>
+          <div id="projFilterWrap" class="proj-filter-wrap hidden"><input id="projFilter" type="search" class="proj-filter" placeholder="Filter projects…" aria-label="Filter projects" autocomplete="off" /></div>
+          <nav id="projects"></nav>
+        </section>
+        <section class="side-sec side-live">
+          <!-- 071: Catch up – what is going on in every active session (shown while something is active) -->
+          <div class="side-title">Active <span id="acount" class="dim side-count"></span><span class="spacer"></span><button id="catchupBtn" type="button" class="btn ghost tiny side-act cu-btn hidden" title="Catch up – what is going on in every active session" aria-label="Catch up – what is going on in every active session"><span data-icon="sparkle"></span><span class="sa-label">Catch up</span><span class="cu-count"></span></button></div>
+          <nav id="active"></nav>
+          <details id="recentSec" class="side-recent" open>
+            <summary class="side-title">Recent</summary>
+            <nav id="recent"></nav>
+          </details>
+        </section>
+        <!-- settings of the app (029: Hermes Agent's subagent limit) -->
+        <div class="side-foot">
+          <!-- 056: one line only when something is wrong (schedules stop with the app, the server is unreachable) -->
+          <div id="sideWarn" class="side-warn"></div>
+          <!-- 099: a computer only (not a phone, not the Home Screen app) – the QR code that opens domek.sh on the phone -->
+          <button id="phoneBtn" class="side-row phone-btn hidden" type="button" title="Connect phone – scan a QR code" aria-label="Connect phone"><span class="ic" data-icon="phone"></span><span class="side-main">Connect phone</span></button>
+          <!-- 130: Learn – short lessons about the app with the progress ring (filled by learnSync in the renderer) -->
+          <button id="learnBtn" class="side-row learn-btn hidden" type="button" title="Learn domek.sh – short lessons" aria-label="Learn"></button>
+          <!-- Feedback: a small menu – Report a bug / Request a feature (both open a GitHub issue the user submits) -->
+          <button id="feedbackBtn" class="side-row feedback-btn" type="button" title="Feedback – report a bug or request a feature" aria-label="Feedback" aria-haspopup="menu" aria-expanded="false"><span class="ic" data-icon="feedback"></span><span class="side-main">Feedback</span></button>
+          <div class="side-foot-row">
+            <button id="settingsBtn" class="side-row settings-btn" type="button" title="Settings" aria-label="Settings"><span class="ic" data-icon="settings"></span><span class="side-main">Settings</span></button>
+            <!-- 056: the status of the schedules – a dot next to Settings, the details in a popover (the full section: Settings) -->
+            <div id="sideStatus" class="side-status"></div>
+          </div>
+        </div>
+      </aside>
+      <div id="sideResize" class="side-resize" role="separator" aria-orientation="vertical" aria-label="Resize the left column" tabindex="0" title="Drag to resize · double click: default width"></div>
+      <div id="scrim"></div>
+      <div id="work">
+        <header id="topbar">
+          <!-- narrow screens only (≤ 600 px, domek serve on a phone): opens the left column as a drawer -->
+          <button id="menuBtn" class="btn ghost menu-btn" title="Projects and active windows" aria-label="Projects and active windows"><span data-icon="menu" data-icon-size="20"></span></button>
+          <div class="brand top-brand"><span class="logo"><svg class="logo-svg" width="22" height="22" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="bg-sm-h2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1e2127"/><stop offset="1" stop-color="#0f1115"/></linearGradient><radialGradient id="gl-sm-h2" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#eea87c" stop-opacity=".28"/><stop offset="1" stop-color="#eea87c" stop-opacity="0"/></radialGradient></defs><rect width="64" height="64" rx="14.5" fill="url(#bg-sm-h2)"/><rect x=".6" y=".6" width="62.8" height="62.8" rx="13.9" fill="none" stroke="#fff" stroke-opacity=".09" stroke-width="1.2"/><ellipse cx="32" cy="42" rx="17" ry="11.5" fill="url(#gl-sm-h2)"/><path d="M11 32 L29.2 16.6 Q32 14.4 34.8 16.6 L53 32" fill="none" stroke="#eeedea" stroke-width="6.4" stroke-linecap="round" stroke-linejoin="round"/><rect x="20.2" y="36.75" width="8.6" height="12.5" rx="4.3" fill="#eea87c"/><rect x="35.2" y="36.75" width="8.6" height="12.5" rx="4.3" fill="#eea87c"/></svg></span> <span class="brand-word">domek<span class="brand-tld">.sh</span></span></div>
+          <!-- 151 e2: the connection to the server (domek serve) – "live" / "offline – reconnecting", filled by renderStatus -->
+          <div id="connMark" class="conn-mark"></div>
+          <!-- "update available" badge + its popover; 056: the phone's place – on a wide screen it moves to the tab bar -->
+          <div id="update" class="upd"></div>
+          <!-- phone only: the open windows (the tab bar of a wide screen) as a list -->
+          <!-- phone only: the side panel (Files · Changes · Automations) as a full-screen view -->
+          <button id="filesBtn" class="btn ghost files-btn" title="Files · Changes · Automations" aria-label="Files and changes"><span data-icon="folder"></span>Files</button>
+          <button id="winBtn" class="btn ghost win-btn" title="Open windows" aria-label="Open windows"></button>
+        </header>
+        <!-- windows in tabs (021): All projects + Overview of the project (pinned icons, 056) + chats, terminals, runs, the Inbox;
+             056: the top element of a wide window – the warning and the update chip only when there is something to say -->
+        <nav id="tabbar" role="tablist" aria-label="Windows">
+          <div id="tabs"></div>
+          <button id="tabNew" class="tab-new" title="New session (t)" aria-label="New session"><span data-icon="plus"></span></button>
+          <button id="tabListBtn" class="tab-new tab-list-btn hidden" title="Open tabs" aria-label="Open tabs"><span data-icon="windows" data-icon-size="15"></span></button>
+          <span class="spacer"></span>
+          <div id="tabNotice" class="tab-notice"></div>
+          <div id="updSlot" class="upd-slot"></div>
+          <button id="rpanelBtn" class="tab-new rpanel-btn" title="Side panel: Files · Changes · Automations" aria-label="Side panel"><span data-icon="panel"></span></button>
+        </nav>
+        <div id="panes">
+          <main id="main"></main>
+          <!-- All projects (026): next runs, per-project tiles, the shared history – the start screen -->
+          <section id="allp" class="hidden"></section>
+          <section id="detail" class="hidden"></section>
+          <section id="inbox" class="hidden"></section>
+          <!-- 071: "What's going on" – one card per active session -->
+          <section id="catchup" class="hidden"></section>
+        <section id="term" class="hidden">
+          <div class="term-head conv-head">
+            <!-- phone only (≤ 600 px): ‹ = hide the panel, like the back swipe (the session keeps running) -->
+            <button id="termBack" type="button" class="back-btn icon-only" title="Back" aria-label="Back"><span class="chev" aria-hidden="true"></span></button>
+            <span class="term-dot"></span>
+            <span id="termTitle" class="term-title"></span>
+            <span id="termState" class="term-state"></span>
+            <span class="spacer"></span>
+            <!-- Terminal | Messages: the same session, as the raw terminal or as chat bubbles (Claude's transcript) -->
+            <!-- 053: light text tabs (underline) on the phone; 101: a compact segmented pill on the desktop -->
+            <div id="termModes" class="mode-tabs" role="tablist" aria-label="View">
+              <button data-mode="terminal" role="tab" title="The terminal itself"><span data-icon="terminal" data-icon-size="14"></span><span class="mt-lbl">Terminal</span></button>
+              <button data-mode="messages" role="tab" title="Only the messages of this session – tool calls folded"><span data-icon="chat" data-icon-size="14"></span><span class="mt-lbl">Messages</span></button>
+            </div>
+            <!-- 053: no × here (the tab's × / Cmd+W closes the window, the phone has ‹ Back); Rename and End session
+                 live in this menu (042: End is not a second Stop – Messages has its own Stop = Esc) -->
+            <button id="termMore" type="button" class="btn ghost icon head-more hidden" title="Session actions" aria-label="Session actions" aria-haspopup="menu"><span data-icon="more"></span></button>
+          </div>
+          <div class="term-stack">
+            <div id="termFind" class="find-bar hidden" role="search"></div>
+            <div id="termWake" class="wake-banner hidden" role="status"><span class="ac-spin"></span><span>Waking session…</span></div>
+            <!-- xterm stays laid out under the Messages view (never display:none – the PTY size comes from it) -->
+            <div id="termBody"></div>
+            <div id="termMsgs" class="chat-log term-msgs hidden"></div>
+            <button id="termJump" type="button" class="jump-bottom hidden" title="Jump to bottom" aria-label="Jump to bottom"><span data-icon="arrow-down" data-icon-size="15"></span><span>Latest</span></button>
+            <!-- 060 / 101: dictation in Terminal mode – a small floating button by the terminal's bottom-right corner
+                 (shown while the bar below is hidden – the bar has its own mic); the text goes where the cursor is -->
+            <button id="termMic" type="button" class="btn ghost icon term-mic mic-btn hidden" aria-label="Dictate"><span data-icon="mic" data-icon-size="16"></span></button>
+            <!-- 060 / 072: dictation's anchor in the terminal (always hidden) – the floating orb is placed over this area -->
+            <div id="termDictBar" class="term-dict-bar hidden" aria-hidden="true"></div>
+          </div>
+          <!-- touch screens (always) and Messages (desktop too): type here, Send = text + Enter to the terminal;
+               the key row only in Terminal (042: #term.msgs .term-keys is hidden) -->
+
+          <form id="termBar" class="term-bar hidden">
+            <div class="term-keys">
+              <button type="button" data-key="esc">Esc</button>
+              <button type="button" data-key="ctrl-mod" id="termCtrlMod" aria-pressed="false" title="Hold Ctrl for next key">Ctrl</button>
+              <button type="button" data-key="ctrlc">Ctrl+C</button>
+              <button type="button" data-key="shifttab" title="Shift+Tab (cycle Claude Code mode)">⇧Tab</button>
+              <button type="button" data-key="tab">Tab</button>
+              <button type="button" data-key="up" aria-label="Up"><span data-icon="arrow-up"></span></button>
+              <button type="button" data-key="down" aria-label="Down"><span data-icon="arrow-down"></span></button>
+              <button type="button" data-key="left" aria-label="Left"><span data-icon="arrow-left"></span></button>
+              <button type="button" data-key="right" aria-label="Right"><span data-icon="arrow-right"></span></button>
+              <button type="button" data-key="ctrll" title="Clear screen (Ctrl+L)">Clear</button>
+              <button type="button" data-key="enter" aria-label="Enter"><span data-icon="enter"></span></button>
+            </div>
+            <!-- 036: files/images pasted / picked for the field – uploaded at once, the field gets the path; × takes it out -->
+            <div id="termAtt" class="chat-att term-att hidden" aria-label="Attachments for the terminal"></div>
+            <div class="chat-form term-form">
+              <button id="termAttach" class="btn ghost attach-btn" type="button" title="Attach image or file (or drop / paste here)" aria-label="Attach file"><span data-icon="paperclip" data-icon-size="18"></span></button>
+              <input id="termFile" type="file" multiple hidden />
+              <textarea id="termInput" rows="1" placeholder="Type for the terminal…" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+              <!-- 063 G: Stop next to Send in both conversation views (shown while the agent works or asks) -->
+              <button id="termStopBtn" class="btn ghost stop-btn hidden" type="button" title="Stop" aria-label="Stop"><span data-icon="stop" data-icon-size="16"></span></button>
+              <button id="termSendBtn" class="btn primary send-btn" type="submit" title="Send (text + Enter)" aria-label="Send"><span data-icon="arrow-up" data-icon-size="18"></span></button>
+            </div>
+          </form>
+        </section>
+        <!-- chat session (claude -p per message): only messages, tool calls folded; outside #main/#detail so
+             refresh() never rebuilds it (the message being typed stays) -->
+        <section id="chat" class="hidden">
+          <!-- 063 G: the same head as a live session's (.conv-head): ‹ · agent avatar + title · state in words · ⋯;
+               Stop sits next to Send in both -->
+          <div class="term-head conv-head chat-head">
+            <button id="chatBack" type="button" class="back-btn icon-only" title="Back" aria-label="Back"><span class="chev" aria-hidden="true"></span></button>
+            <span class="term-dot"></span>
+            <span id="chatTitle" class="term-title"></span>
+            <span id="chatState" class="term-state"></span>
+            <span class="spacer"></span>
+            <!-- 053: Rename · End session in a menu, like the terminal head; closing = the tab's × / Cmd+W / ‹ Back -->
+            <button id="chatMore" type="button" class="btn ghost icon head-more hidden" title="Session actions" aria-label="Session actions" aria-haspopup="menu"><span data-icon="more"></span></button>
+          </div>
+          <div id="chatFind" class="find-bar hidden" role="search"></div>
+          <div class="chat-log-wrap">
+            <div id="chatLog" class="chat-log"></div>
+            <button id="chatJump" type="button" class="jump-bottom hidden" title="Jump to bottom" aria-label="Jump to bottom"><span data-icon="arrow-down" data-icon-size="15"></span><span>Latest</span></button>
+          </div>
+          <!-- 036 e2: a session running in a terminal outside domek.sh – why the field is not its terminal + Take over here -->
+          <div id="chatNotice" class="chat-notice hidden" role="status"></div>
+          <!-- queued follow-up message while agent is busy -->
+          <div id="chatQueue" class="chat-queue hidden" role="status"></div>
+          <!-- files picked for the next message (022 e3): uploaded at once, removable until Send -->
+          <div id="chatAtt" class="chat-att hidden" aria-label="Attached files"></div>
+          <form id="chatForm" class="chat-form">
+            <button id="chatAttach" class="btn ghost attach-btn" type="button" title="Attach files (or drop / paste them here) – max 10 files, 25 MB each" aria-label="Attach files"><span data-icon="paperclip" data-icon-size="18"></span></button>
+            <input id="chatFile" type="file" multiple hidden />
+            <textarea id="chatInput" rows="1" placeholder="Message agent…" autocomplete="off" spellcheck="true"></textarea>
+            <button id="chatStopBtn" class="btn ghost stop-btn hidden" type="button" title="Stop the answer in progress" aria-label="Stop"><span data-icon="stop" data-icon-size="16"></span></button>
+            <button id="chatSendBtn" class="btn primary send-btn" type="submit" title="Send (Enter)" aria-label="Send"><span data-icon="arrow-up" data-icon-size="18"></span></button>
+          </form>
+        </section>
+          <!-- a file's preview / a diff (021 e2b): a window in a tab like the others -->
+          <section id="fview" class="hidden"></section>
+          <!-- right panel (021 e2b): Files · Changes · Automations of the active tab's project; a full-screen view on a phone -->
+          <aside id="rpanel" class="hidden" aria-label="Files, changes and automations of the project">
+            <div id="rpResize" class="rp-resize" role="separator" aria-orientation="vertical" aria-label="Resize the panel" tabindex="0" title="Drag to resize · double click: default width"></div>
+            <div id="rpHead" class="rp-head"></div>
+            <div id="rpSub" class="rp-sub"></div>
+            <div id="rpBody" class="rp-body"></div>
+          </aside>
+        </div>
+        <!-- phone bottom navigation bar (≤ 600 px, hidden while a session/dialog is open) -->
+        <nav id="mobNav" class="mob-nav" aria-label="Quick navigation">
+          <button type="button" class="mob-tab" data-mob="projects"><span data-icon="grid" data-icon-size="19"></span><span>Projects</span></button>
+          <button type="button" class="mob-tab" data-mob="inbox"><span data-icon="inbox" data-icon-size="19"></span><span>Inbox</span><span id="mobInboxBadge" class="mob-badge hidden"></span></button>
+          <button type="button" class="mob-tab" data-mob="active"><span data-icon="windows" data-icon-size="19"></span><span>Active</span><span id="mobActiveBadge" class="mob-badge hidden"></span></button>
+          <button type="button" class="mob-tab mob-new" data-mob="new"><span data-icon="plus" data-icon-size="19"></span><span>New</span></button>
+        </nav>
+      </div>
+    </div>
+    <!-- modals live outside #main/#detail: render() never replaces them -->
+    <div id="modal" class="hidden"></div>
+    <!-- 063 D: the toast stack (toast() in the page script); what it says is read out by the two regions below -->
+    <div id="toast"></div>
+    <!-- 063 B: what a toast says, for screen readers – always in the page (a live region must exist before it changes) -->
+    <div id="toastSay" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+    <div id="toastAlert" class="sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>
+    <script src="../node_modules/@xterm/xterm/lib/xterm.js"></script>
+    <script src="../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+    <!-- browser (domek serve): window.ccs over HTTP + WebSocket; in Electron the preload already defined it -->
+    <script src="offline-store.js"></script>
+    <script src="web-api.js"></script>
+    <script src="diag.js"></script>
+    <script src="term-kit.js"></script>
+    <script src="gestures.js"></script>
+    <script src="viewport.js"></script>
+    <script src="viewer.js"></script>
+    <script src="tab-scope.js"></script>
+    <script src="project-split.js"></script>
+    <script src="msg-out.js"></script>
+    <script src="qr.js"></script>
+    <script src="ux-plus.js"></script>
+    <script src="dictation.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>

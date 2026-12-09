@@ -1,0 +1,21 @@
+{
+  "$comment": "domek.sh recipe: run the test suite every night and explain failures; the verifier checks the report against the files and git. Copy to <your project>/domek.json (or merge the entry into its \"schedules\").",
+  "defaults": { "permissionMode": "auto" },
+  "schedules": [
+    {
+      "id": "nightly-tests",
+      "name": "Nightly tests",
+      "schedule": "daily 2:00",
+      "catchUp": true,
+      "model": "sonnet",
+      "prompt": "Run the full test suite of this project (find the command in package.json, Makefile, pyproject.toml or the README; e.g. `npm test`). Do not change any source or test files, do not commit and do not push. Write reports/nightly-tests.md: the date, the exact command, the numbers passed / failed / skipped, the run time, and for every failing test its name, the error message and your best guess at the cause (file:line, the commit from `git log --since=yesterday` that likely broke it). If a test passes on a second run, list it under \"Flaky\". Submit the file as the output \"report\" and the one-line result (e.g. \"412 passed, 2 failed\") as the output \"summary\".",
+      "outputs": [
+        { "name": "report", "type": "file", "description": "reports/nightly-tests.md" },
+        { "name": "summary", "type": "text", "description": "one line: passed / failed counts" }
+      ],
+      "verify": true,
+      "check": "reports/nightly-tests.md has today's date, the test command and pass/fail counts; no source files were changed and nothing was committed",
+      "timeoutMin": 90
+    }
+  ]
+}

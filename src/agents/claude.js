@@ -1,0 +1,187 @@
+// the Claude Code adapter – everything a session of Claude Code needs from domek.sh, in one place (the registry:
+// ./index.js; the contract every adapter keeps: test/agent-adapters.test.js).
+//
+// Module top level stays free of calls into the modules it imports (session.js / external.js import the registry
+// back – the cycle is fine while nothing is used before every module has loaded).
+import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { defaultCommand } from '../registry.js';
+import { claudeSessionArg, claudeTranscriptPath, fromClaudeTranscript, titlePrompt } from '../session.js';
+import { claudeNameArgs } from '../names.js';
+import { listClaudeExternal, claudeExternalView, claudeImportEvents, UUID_RE } from '../external.js';
+import { claudeRunArgs } from '../runner.js';
+import { claudeReviewArgs } from '../review.js';
+import { CHAT_PERMISSION_MODES, CHAT_DEFAULT_MODE, claudeSessionMessages, claudeSessionSubagentThread, chatEntries } from '../chat.js';
+import { BG_ADAPTERS } from '../bg/index.js';
+
+const livePrompts = new Map(); // sessionId → { key, prompt, path }
+
+export default {
+  id: 'claude',
+  label: 'Claude Code',
+  short: 'Claude',
+  bin: 'claude',
+  /** The CLI of a new session: the project's Claude Code command (an approved domek.json), else the global one. */
+  defaultCommand: () => defaultCommand(),
+  newSessionCommand: (projectCommand) => projectCommand || defaultCommand(),
+  /** The CLI an existing entry continues / wakes with. */
+  sessionCommand: (run, projectCommand) => run.claudeCommand || run.command || projectCommand || defaultCommand(),
+  /** A log file of its own next to the entry (runs/<id>.<ext>) – none for Claude. */
+  logFile: null,
+  /**
+   * argv of a new interactive session. Claude gets its id up front (--session-id), unless the user's own arguments
+   * pick the session (`domek claude --resume <id>` / `-c` / `--session-id <id>`). → { argv, sessionId }
+   */
+  startArgs({ parts, extra }) {
+    const own = claudeSessionArg(extra);
+    const sessionId = own ? own.id : randomUUID();
+    return { argv: [...parts, ...extra, ...(own ? [] : ['--session-id', sessionId])], sessionId };
+  },
+  /** Continue a closed entry: the user's name goes with it (--name, 030). */
+  continueArgs: ({ parts, run }) => [...parts, ...claudeNameArgs(run), '--resume', run.sessionId],
+  /** Wake a sleeping entry (064): --resume when its transcript exists, else the same id again (nothing was said). */
+  wakeArgs({ parts, run }) {
+    if (!run.sessionId) throw new Error('this session has no id – it cannot be resumed');
+    return [...parts, ...claudeNameArgs(run), ...(claudeTranscriptPath(run.sessionId) ? ['--resume', run.sessionId] : ['--session-id', run.sessionId])];
+  },
+  noSessionIdMessage: 'this session has no id – it cannot be continued',
+  /** Extra arguments of a resumed automation run in a terminal (the entry's name). */
+  nameArgs: (run) => claudeNameArgs(run),
+  /** The transcript of an ended session → { t } (t: fromClaudeTranscript shape; no transcript = an empty one). */
+  async readTranscript({ run }) {
+    const p = claudeTranscriptPath(run.sessionId);
+    if (p) {
+      try {
+        return { t: fromClaudeTranscript(fs.readFileSync(p, 'utf8')) };
+      } catch {}
+    }
+    return { t: null };
+  },
+  /** Where its transcript is (journal: the last activity of a live session). */
+  transcriptFile: (sessionId) => claudeTranscriptPath(sessionId),
+  /** The stored conversation as stream-json events (journal: a session without its own copy yet). */
+  storedEvents(sessionId) {
+    const p = claudeTranscriptPath(sessionId);
+    if (!p || fs.statSync(p).size >= 30 * 1024 * 1024) return [];
+    return fromClaudeTranscript(fs.readFileSync(p, 'utf8')).events;
+  },
+  /** The first prompt of a live session (its title while it runs); '' when none yet. Re-read only when the file changed. */
+  liveFirstPrompt(sessionId) {
+    if (!sessionId) return '';
+    const c = livePrompts.get(sessionId) || { key: '', prompt: '', path: null };
+    if (c.prompt) return c.prompt;
+    try {
+      c.path ||= claudeTranscriptPath(sessionId);
+      if (c.path) {
+        const st = fs.statSync(c.path);
+        const key = `${st.size}:${st.mtimeMs}`;
+        if (key !== c.key) {
+          c.key = key;
+          const fd = fs.openSync(c.path, 'r');
+          try {
+            const buf = Buffer.alloc(Math.min(st.size, 512 * 1024)); // the first prompt is near the top
+            fs.readSync(fd, buf, 0, buf.length, 0);
+            c.prompt = titlePrompt(fromClaudeTranscript(buf.toString('utf8')).prompts);
+          } finally {
+            fs.closeSync(fd);
+          }
+        }
+      }
+    } catch {
+      c.path = null;
+    }
+    if (livePrompts.size > 500) livePrompts.clear();
+    livePrompts.set(sessionId, c);
+    return c.prompt;
+  },
+  modelLabel: (model) => model || null,
+  /** Sessions run in the folder outside domek.sh (src/external.js). */
+  external: {
+    idOk: (id) => typeof id === 'string' && UUID_RE.test(id),
+    list: (dir, opts) => listClaudeExternal(dir, opts),
+    view: (dir, id, now) => claudeExternalView(dir, id, now),
+    importEvents: (dir, id) => claudeImportEvents(dir, id),
+    continueAsChat: true,
+  },
+  /** TUI task list: the mark after a task's name (none for the default agent). */
+  tag: '',
+  /** Model names are free text (true) or Claude's aliases / claude-… names, checked (false). */
+  freeModel: false,
+  /** The task form's model field when it is free text ('' = a list of Claude's aliases). */
+  modelPlaceholder: '',
+  /** Only bypassPermissions maps to a flag of its own; the other permission modes are n/a (Hermes). */
+  bypassOnly: false,
+  /** The run details' cost line when a run reported none. */
+  noCostNote: '—',
+  /** Automation runs (runner.js). */
+  run: {
+    /** argv after the command's own words, for a fresh start or a --resume. */
+    args: (o) => claudeRunArgs(o),
+    io: true, // inputs / outputs: the run's MCP tools (and the outbox)
+    promptOnStdin: true,
+    stderrPerLeg: false, // store.finishAgent reads stderr per leg for the other agents
+    noSessionReason: () => 'this run has no session',
+  },
+  /** check domek (review.js): read-only print mode; null = this agent cannot review (Claude Code reviews for it). */
+  review: { args: (run, usageFile, pre) => claudeReviewArgs(run, usageFile, pre), inlineFiles: false, stderrPerLeg: false },
+  /** A chat (chat.js: one headless run per message); null = no chat mode. Getters: chat.js imports this registry back. */
+  chat: {
+    get modes() {
+      return CHAT_PERMISSION_MODES;
+    },
+    get defaultMode() {
+      return CHAT_DEFAULT_MODE;
+    },
+    toolLists: true, // allowed / disallowed tools
+    approvals: true, // mode "ask": questions on the page while a turn runs
+    subagents: true,
+    checkCommandAtStart: false, // the command is checked per message
+  },
+  /** Live state in the built-in terminal (terminal.js, chat.js sessionMessages). */
+  live: {
+    messagesSource: 'claude',
+    needsSessionId: true,
+    messages: (info, since) => claudeSessionMessages(info, since),
+    subagentThread: (info, agentId) => claudeSessionSubagentThread(info, agentId),
+    /** An MCP-started session's first prompt as argv (Hermes: none – typed in once its TUI is up). */
+    firstPromptArgs: (prompt) => (prompt.startsWith('-') ? ['--', prompt] : [prompt]),
+    typeFirstMessage: false,
+    /** Its id shows up only while it runs: a typed-in session ended before that is closed, not slept. */
+    idWhileRunning: false,
+    screenQuestions: false, // asks on its screen only (agy) – parsed from the PTY output
+  },
+  /**
+   * its background work (src/bg) – sub-agents and background commands of one session's entries →
+   * { bg (the pages' Task[]), subagents, shells (older shapes) }; tasks: the model itself (with why…). null = none yet.
+   */
+  bg: {
+    session: (entries, opts) => BG_ADAPTERS.claude.session(entries, opts),
+    tasks: (entries, opts) => BG_ADAPTERS.claude.tasks(entries, opts),
+    /**
+     * 135 e3b (D15): the background tasks of a history entry that has ended (a terminal session, a run) – read from
+     * Claude Code's own transcript of its session id (else from the entry's stream, without notices); never live.
+     */
+    history(run, events = []) {
+      const p = run?.sessionId ? claudeTranscriptPath(run.sessionId) : null;
+      let c = null;
+      try {
+        const st = p ? fs.statSync(p) : null;
+        if (st && st.size < 30 * 1024 * 1024) {
+          const key = `${st.size}:${st.mtimeMs}`;
+          c = historyCache.get(p);
+          if (!c || c.key !== key) {
+            const t = fromClaudeTranscript(fs.readFileSync(p, 'utf8'));
+            c = { key, entries: chatEntries(t.events), signals: t.bgSignals };
+            if (historyCache.size > 20) historyCache.clear();
+            historyCache.set(p, c);
+          }
+        }
+      } catch {
+        c = null;
+      }
+      const entries = c ? c.entries : chatEntries(events || []);
+      return BG_ADAPTERS.claude.session(entries, { transcriptPath: c ? p : null, sessionId: run?.sessionId || null, signals: c ? c.signals : [], live: false }).bg;
+    },
+  },
+};
+const historyCache = new Map(); // transcript → { key, entries, signals } (history entries' cards, e3b D15)
