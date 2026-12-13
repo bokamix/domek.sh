@@ -19,6 +19,7 @@
 // re-pins the approval. Pending cards (what was blocked, Deny) live in ~/.domek/billing.json.
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { homeDir, canon } from './registry.js';
 import { loadConfig, updateConfig, paidApiAllowed } from './config.js';
 
@@ -48,6 +49,36 @@ export function classifySource(src, env = {}) {
     return { apiKeySource: src, kind: 'subscription', label: 'subscription', paid: false };
   }
   return { apiKeySource: src, kind: 'unknown', label: `apiKeySource “${src.slice(0, 40)}”`, paid: false };
+}
+
+/** Codex's home (its auth.json, config.toml, sessions/): $CODEX_HOME, else ~/.codex. */
+export const codexHome = (env = process.env) => (env.CODEX_HOME ? path.resolve(env.CODEX_HOME) : path.join(os.homedir(), '.codex'));
+
+/**
+ * 187: who pays a Codex run – its stream says nothing about it, so: CODEX_API_KEY in the run's environment (docs:
+ * codex exec uses it for that run) → API key; else $CODEX_HOME/auth.json (codex-rs login/src/auth/storage.rs
+ * AuthDotJson: auth_mode, OPENAI_API_KEY, tokens, bedrock_*): ChatGPT sign-in (tokens / auth_mode chatgpt) → the
+ * ChatGPT plan, an API key → billed. Only which fields are present is looked at, never their values. No file (e.g.
+ * credentials in the keychain: cli_auth_credentials_store = keyring) or anything else → null (unknown, not guessed).
+ * → { apiKeySource, kind: subscription|api-key|cloud, label, paid } | null – the shape of classifySource.
+ */
+export function codexBilling(env = process.env) {
+  const rec = (kind, label, src) => ({ apiKeySource: src, kind, label, paid: kind === 'api-key' });
+  if (on(env.CODEX_API_KEY)) return rec('api-key', 'API key (CODEX_API_KEY)', 'CODEX_API_KEY');
+  let a;
+  try {
+    a = JSON.parse(fs.readFileSync(path.join(codexHome(env), 'auth.json'), 'utf8'));
+  } catch {
+    return null;
+  }
+  if (!a || typeof a !== 'object') return null;
+  const mode = typeof a.auth_mode === 'string' ? a.auth_mode.toLowerCase().replace(/[^a-z]/g, '') : '';
+  const hasKey = typeof a.OPENAI_API_KEY === 'string' && a.OPENAI_API_KEY !== '';
+  const hasTokens = !!a.tokens && typeof a.tokens === 'object';
+  if (mode.startsWith('chatgpt') || (!mode && hasTokens && !hasKey)) return rec('subscription', 'ChatGPT plan', 'chatgpt');
+  if (mode === 'apikey' || (!mode && hasKey && !hasTokens)) return rec('api-key', 'API key (codex login)', 'apikey');
+  if (mode.includes('bedrock') || (!mode && (a.bedrock_api_key || a.bedrock_access_keys))) return rec('cloud', 'Amazon Bedrock', 'bedrock');
+  return null;
 }
 
 /** Folds one stream event into a billing record (null start) → the new record (or the same one). */

@@ -90,7 +90,7 @@ disk, add it again (the old history stays in the old `~/.domek/projects/…` fol
 | `prompt` | yes | prompt sent to Claude Code |
 | `id` | no | stable identifier (derived from the name by default); history is tied to the `id`; only `a-z 0-9 . _ -` – anything else marks the task invalid ✗ |
 | `enabled` | no | `false` disables (default `true`) |
-| `agent` | no | `claude` (default, Claude Code), `hermes` ([Hermes Agent](https://hermes-agent.nousresearch.com)) or `antigravity` ([Google Antigravity CLI](https://antigravity.google/docs/cli/headless/), `agy`; automations and live sessions) – see [Agents](#agents); also settable in `"defaults"` |
+| `agent` | no | `claude` (default, Claude Code), `hermes` ([Hermes Agent](https://hermes-agent.nousresearch.com)) `antigravity` ([Google Antigravity CLI](https://antigravity.google/docs/cli/headless/), `agy`; automations and live sessions) – see [Agents](#agents); also settable in `"defaults"` |
 | `permissionMode` | no | `auto` (default), `acceptEdits`, `dontAsk`, `plan`, `default`, `bypassPermissions` (Hermes: n/a, except `bypassPermissions` → `--yolo`; Antigravity: `auto`/`acceptEdits`/`plan` → `--mode auto`/`accept-edits`/`plan`, `bypassPermissions` → `--dangerously-skip-permissions`, `default`/`dontAsk` → agy's own settings) |
 | `model` | no | `haiku`, `sonnet`, `opus`, `fable` or a full `claude-…` name; an unknown name (e.g. the typo `heiku`) marks the task as invalid ✗ and it does not fire. For `hermes`: a provider model name, e.g. `anthropic/claude-sonnet-4.6`; for `antigravity`: a slug from `agy models` (Claude names are skipped) |
 | `effort` | no | `low`, `medium`, `high`, `xhigh` or `max` (Hermes: passed as `--reasoning`; Antigravity: `--effort`) |

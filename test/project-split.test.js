@@ -135,6 +135,34 @@ test('172 order: alphabetical by name (case / accents ignored, Polish letters in
   assert.deepEqual(names(S.split(r, { now: NOW, query: 'a' })), ['Alpha', 'beta', 'Beta', 'chat', 'ćma', 'lato', 'zebra', 'zeta']);
 });
 
+test('188 order: projects with sessions under them first (alphabetical), then the rest (alphabetical); a state change never moves a row', () => {
+  const ps = [P('zeta'), P('Alpha'), P('cc-scheduler'), P('beta'), P('apkadoplanowaniadomu'), P('stream-agent'), P('mid')];
+  const withSessions = new Set(['/u/me/stream-agent', '/u/me/cc-scheduler', '/u/me/apkadoplanowaniadomu']);
+  const want = ['apkadoplanowaniadomu', 'cc-scheduler', 'stream-agent', 'Alpha', 'beta', 'mid', 'zeta'];
+  assert.deepEqual(J(S.order(ps, { withSessions }).map((p) => p.name)), want);
+  assert.deepEqual(J(S.order([...ps].reverse(), { withSessions: [...withSessions] }).map((p) => p.name)), want, 'any iterable; the input order does not matter');
+  assert.deepEqual(J(S.order(ps).map((p) => p.name)), ['Alpha', 'apkadoplanowaniadomu', 'beta', 'cc-scheduler', 'mid', 'stream-agent', 'zeta'], 'no sessions: plain 172 alphabet');
+  // the set is built from the Active rows the tree draws – their state does not enter it, so working / waiting / idle
+  // give the same order; only the first session opening (mid) or the last one closing (stream-agent) moves a project
+  const dirsOf = (active) => new Set(active.filter((a) => !a.home && a.dir).map((a) => a.dir));
+  const act = (st) => [
+    { dir: '/u/me/cc-scheduler', state: st },
+    { dir: '/u/me/stream-agent', state: 'idle' },
+    { dir: '/u/me/apkadoplanowaniadomu', state: 'sleeping' },
+    { dir: '/u/me/zeta', home: true, state: 'working' },
+  ];
+  for (const st of ['working', 'waiting', 'idle']) assert.deepEqual(J(S.order(ps, { withSessions: dirsOf(act(st)) }).map((p) => p.name)), want, `state ${st}`);
+  const after = S.order(ps, { withSessions: ['/u/me/cc-scheduler', '/u/me/apkadoplanowaniadomu', '/u/me/mid'] }).map((p) => p.name);
+  assert.deepEqual(J(after), ['apkadoplanowaniadomu', 'cc-scheduler', 'mid', 'Alpha', 'beta', 'stream-agent', 'zeta']);
+  // 172 stays: the split keeps this order; a project quiet for 7+ days without sessions goes under Show more
+  const ps2 = [P('old', { lastActivity: ago(10 * DAY) }), P('fresh', { lastActivity: ago(1) }), P('busy', { lastActivity: ago(20 * DAY) })];
+  const o2 = S.order(ps2, { withSessions: ['/u/me/busy'] });
+  const cut = S.split(o2, { now: NOW, live: new Set(['/u/me/busy']) });
+  assert.deepEqual(names(cut), ['busy', 'fresh']);
+  assert.equal(cut.more, 1);
+  assert.deepEqual(names(S.split(o2, { now: NOW, live: new Set(['/u/me/busy']), expanded: true })), ['busy', 'fresh', 'old']);
+});
+
 test('119 TUI / `zenoblue projects`: sortByActivity – newest first, a tie / none → folder name', async () => {
   const { sortByActivity } = await import('../src/hub.js');
   const st = [
@@ -186,7 +214,8 @@ test('wiring: script before app.js, served by serve and cached by the PWA; the s
   assert.match(fs.readFileSync(new URL('../desktop/renderer/pwa/sw.js', import.meta.url), 'utf8'), /'project-split\.js'/);
   const app = fs.readFileSync(new URL('../desktop/renderer/app.js', import.meta.url), 'utf8');
   assert.match(app, /zbProjSplit\.split\(/);
-  assert.match(app, /zbProjSplit\.order\(ps\)/, '172: the sidebar is sorted alphabetically');
+  assert.match(app, /zbProjSplit\.order\(ps, \{ withSessions \}\)/, '172 + 188: the sidebar is sorted – with sessions first, then alphabetically');
+  assert.match(app, /const withSessions = new Set\(\(act\?\.active \|\| \[\]\)\.filter\(\(a\) => !a\.home/, '188: the same sessions the tree draws');
   assert.match(app, /setPref\?\.\('projShowAll'/, 'the expanded state is a pref (localStorage)');
   assert.match(app, /Show more \(\$\{cut\.more\}\)/);
 });

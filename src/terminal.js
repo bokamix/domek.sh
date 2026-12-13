@@ -25,7 +25,18 @@ import { waitingState, replyWrites, inboxPollMs } from './inbox-wait.js';
 import { hermesSessionMessages, liveHermesSession } from './hermes-live.js';
 import { envVar, envPair } from './brand.js';
 import { cleanAgentEnv } from './agent-env.js';
-import { cliSessionTitle, noteSessionId, noteSessionChain } from './session.js';
+import { cliSessionTitle, noteSessionId, noteSessionChain, claudeTranscriptPath } from './session.js';
+
+/**
+ * 185 e2: what Messages of a Claude branch needs (chat.js branchSegment) – from its history entry. at = when it was
+ * forked: now while the branch has no transcript of its own (a start / wake forks the parent's present state again),
+ * else its first start.
+ */
+export function branchInfo(run, sessionId, agent = 'claude') {
+  if (agent !== 'claude' || !run?.parentSessionId || !sessionId) return null;
+  const at = claudeTranscriptPath(sessionId) ? run.firstStartedAt || run.startedAt || null : new Date().toISOString();
+  return { sessionId, parentSessionId: run.parentSessionId, parentName: run.parentName || '', at };
+}
 import { syncLiveSession } from './live-session.js';
 import { isAlive as isPidAlive, runFile, readJson, readRun, saveRun as saveRunJson } from './store.js';
 import { logError } from './diag.js';
@@ -33,7 +44,7 @@ import { liveAgyConversation, antigravityLiveTurn, AGY_WAITING_NOTE } from './an
 import { agyQuestion, agyQuestionView, agyAnswerKeys } from './agy-screen.js';
 import { liveTerminalFor, busyChatFor, TERMINAL_BUSY, CHAT_BUSY } from './session-guard.js';
 import { setupPlan, forgetVersions, SETUP_KINDS } from './agents.js';
-import { adapterOf, isAgentId, idList } from './agents/index.js';
+import { adapterOf, isAgentId, idList, sessionAgentOk, ADAPTER_IDS } from './agents/index.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // where the optional modules may live: the CLI install (optionalDependencies) or the desktop app folder
@@ -469,7 +480,7 @@ export function createTerminals(pty, { idleMs = terminalIdleMs, startGraceMs = S
       onWake,
       onSessions: typeof onSessions === 'function' ? onSessions : null,
       // 179: sessionIds / sessionSources – the conversations a Continue'd entry went through before
-      info: { agent, sessionId: spec.sessionId || null, cwd: spec.cwd, approvals: spec.approvals || null, ...(Array.isArray(spec.sessionIds) && spec.sessionIds.length > 1 ? { sessionIds: [...spec.sessionIds] } : {}), ...(spec.sessionSources ? { sessionSources: { ...spec.sessionSources } } : {}), ...(typeof onConversation === 'function' ? { onConversation } : {}) },
+      info: { agent, sessionId: spec.sessionId || null, cwd: spec.cwd, approvals: spec.approvals || null, ...(Array.isArray(spec.sessionIds) && spec.sessionIds.length > 1 ? { sessionIds: [...spec.sessionIds] } : {}), ...(spec.sessionSources ? { sessionSources: { ...spec.sessionSources } } : {}), ...(spec.branch ? { branch: { ...spec.branch } } : {}), ...(typeof onConversation === 'function' ? { onConversation } : {}) },
       meta: { title: spec.title, cwd: spec.cwd, kind: spec.kind, command: spec.argv?.[0] || spec.exec?.file, messages: messagesSource(spec), agent, ...meta },
       cols,
       rows,
@@ -634,6 +645,11 @@ export function createTerminals(pty, { idleMs = terminalIdleMs, startGraceMs = S
     broadcast(s, 'pty:data', id, line);
     s.waking = true;
     s.outAt = 0;
+    // 185 e2: a branch still without its own transcript is forked again now – from the parent as it is now
+    if (s.info?.branch && s.info.branch.sessionId === s.info.sessionId && !claudeTranscriptPath(s.info.branch.sessionId)) {
+      s.info.branch = { ...s.info.branch, at: new Date().toISOString() };
+      if (s.info.branchCache) s.info.branchCache.key = '';
+    }
     try {
       spawnProc(s, { ...spec, kind: s.meta.kind });
     } catch (e) {
@@ -1066,7 +1082,7 @@ export function createTermHost(pty, hub, opts = {}) {
       const ok = terms.adopt({
         id,
         buf,
-        info: { agent, sessionId: run.sessionId || null, cwd: run.cwd || dir, approvals, ...(Array.isArray(run.sessionIds) && run.sessionIds.length > 1 ? { sessionIds: [...run.sessionIds] } : {}), ...(run.sessionSources ? { sessionSources: { ...run.sessionSources } } : {}) },
+        info: { agent, sessionId: run.sessionId || null, cwd: run.cwd || dir, approvals, ...(Array.isArray(run.sessionIds) && run.sessionIds.length > 1 ? { sessionIds: [...run.sessionIds] } : {}), ...(run.sessionSources ? { sessionSources: { ...run.sessionSources } } : {}), ...(branchInfo(run, run.sessionId, agent) ? { branch: branchInfo(run, run.sessionId, agent) } : {}) },
         onSessions: ({ ids, sources }) => (noteSessionChain(dir, run.id, ids, sources) && hub.onChange?.(), true),
         meta: { title: a.title || run.name, cwd: run.cwd || dir, kind: 'session', command: run.command || null, messages: messagesSource(spec), dir, runId: run.id, ...(a.via ? { via: a.via } : {}) },
         last: Date.parse(a.lastAt || a.at) || Date.now(), // its last activity (catch-up: idle since)
@@ -1156,7 +1172,7 @@ export function createTermHost(pty, hub, opts = {}) {
       // "New session" → Terminal (claude | hermes | shell), "Continue" from the history and (081) add / improve with
       // Claude keep a history entry – our live session, writable from Messages on the phone; resuming a run's session does not
       const helper = kind === 'add' || kind === 'improve';
-      const plan = kind === 'takeover' ? data.takeOverPlan(dir, ref) : kind === 'session' ? data.customSessionPlan(hub, dir, ref, extra.args || []) : kind === 'continue' ? data.continueSessionPlan(hub, dir, ref) : kind === 'external' ? data.externalSessionPlan(hub, dir, ref) : helper ? data.helperSessionPlan(hub, dir, kind, ref) : null;
+      const plan = kind === 'takeover' ? data.takeOverPlan(dir, ref) : kind === 'session' ? data.customSessionPlan(hub, dir, ref, extra.args || []) : kind === 'continue' ? data.continueSessionPlan(hub, dir, ref) : kind === 'external' ? data.externalSessionPlan(hub, dir, ref) : kind === 'branch' ? data.branchSessionPlan(hub, dir, ref) : helper ? data.helperSessionPlan(hub, dir, kind, ref) : null;
       if (plan && extra.cwd) plan.cwd = plan.run.cwd = extra.cwd; // domek claude in a subfolder of the project
       // `domek claude` / `domek hermes` – "Terminal · <folder> · 14:32", not "Custom session · Claude Code"
       if (plan && kind === 'session' && extra.via === 'cli' && plan.agent !== 'shell') plan.title = cliSessionTitle(plan.cwd);
@@ -1168,7 +1184,7 @@ export function createTermHost(pty, hub, opts = {}) {
         // the adapter's argv of a first prompt (agy: --prompt-interactive=…; Hermes: none – typed in, startMcp)
         if (isAgentId(plan.agent)) plan.argv.push(...adapterOf(plan.agent).live.firstPromptArgs(extra.mcp.prompt));
       }
-      const spec = plan ? { kind, cwd: plan.cwd, argv: plan.argv, exec: plan.exec || null, title: plan.title, returnFile: !!plan.returnFile, sessionId: plan.run.sessionId, sessionIds: plan.run.sessionIds || null, sessionSources: plan.run.sessionSources || null, agent: plan.agent, holdWhileViewed: !!extra.hold, logPath: plan.logPath || null } : data.sessionSpec(hub, dir, kind, ref);
+      const spec = plan ? { kind, cwd: plan.cwd, argv: plan.argv, exec: plan.exec || null, title: plan.title, returnFile: !!plan.returnFile, sessionId: plan.run.sessionId, sessionIds: plan.run.sessionIds || null, sessionSources: plan.run.sessionSources || null, branch: branchInfo(plan.run, plan.run.sessionId, plan.agent), agent: plan.agent, holdWhileViewed: !!extra.hold, logPath: plan.logPath || null } : data.sessionSpec(hub, dir, kind, ref);
       const runId = plan ? plan.run.id : kind === 'resume' ? ref : null;
       // one engine per session – the same session open here already: that terminal, not a second claude;
       // live in a terminal of another process, or a chat answering on it: refused
@@ -1319,7 +1335,8 @@ export function createTermHost(pty, hub, opts = {}) {
    */
   function startMcp({ dir, agent, prompt, origin = null, depth = 1 } = {}) {
     if (typeof dir !== 'string' || !known(dir)) return notKnown;
-    if (!isAgentId(agent)) return { ok: false, error: `unknown agent "${String(agent).slice(0, 20)}" (allowed: ${idList()})` };
+    // (187 e1: an automations-only agent – Codex – has no live session yet)
+    if (!sessionAgentOk(agent)) return { ok: false, error: `unknown agent "${String(agent).slice(0, 20)}" (allowed: ${idList(ADAPTER_IDS.filter(sessionAgentOk))})` };
     const text = String(prompt ?? '').trim();
     if (!text) return { ok: false, error: 'empty prompt' };
     if (text.length > 50_000) return { ok: false, error: 'the prompt is too long' };

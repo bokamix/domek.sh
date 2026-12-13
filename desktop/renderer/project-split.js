@@ -1,7 +1,9 @@
 // Which projects the left column (and the phone's drawer – the same list) shows at once – pure, no DOM.
 // A classic script like tab-scope.js: the page gets window.zbProjSplit, the tests load it with node:vm.
-// 172: the list is alphabetical (the shown name, case and accents ignored) – a state change or new activity never moves
-// a row; a project only crosses between the top and "Show more" when it passes the ACTIVE_DAYS line.
+// 172 + 188: on top the projects with sessions under them in the tree (open / live sessions and runs), alphabetical;
+// below them the projects without sessions, alphabetical too (the shown name, case and accents ignored). A state
+// change (working / waiting / idle) or new activity never moves a row – only a project's first session opening or
+// its last one closing does; a project only crosses between the top and "Show more" when it passes the ACTIVE_DAYS line.
 //  - Active = something happened in the project in the last ACTIVE_DAYS (7) days: a run (manual, scheduled, webhook),
 //    a session of any agent, a chat turn (snapshot: lastActivity), or a live / recent session the Active list knows.
 //  - Always shown, whatever the time: the selected project, a project with a live / open session or a running
@@ -52,13 +54,17 @@
     return { list: expanded ? ps : ps.filter((p) => short.has(p.dir)), more, expanded, short, filtered: false };
   }
   /**
-   * 172: the display order – alphabetical by the shown name (localeCompare, sensitivity base: case and accents
-   * ignored, Polish letters in place), a tie → by folder. Nothing else (state, activity, ★) moves a row.
+   * 172 + 188: the display order – first the projects with sessions under them (o.withSessions: the dirs the tree
+   * draws sessions / runs under), then the rest; each part alphabetical by the shown name (localeCompare, sensitivity
+   * base: case and accents ignored, Polish letters in place), a tie → by folder. Only having sessions or not moves a
+   * row between the parts – their state (working / waiting / idle), activity and ★ never do.
    */
-  function order(projects) {
+  function order(projects, o = {}) {
     const ps = Array.isArray(projects) ? projects : [];
+    const has = new Set(o.withSessions || []);
     const nm = (p) => String(p.name || p.dir?.split('/').filter(Boolean).pop() || '');
-    return [...ps].sort((a, b) => nm(a).localeCompare(nm(b), undefined, { sensitivity: 'base' }) || (a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0));
+    const grp = (p) => (has.has(p.dir) ? 0 : 1);
+    return [...ps].sort((a, b) => grp(a) - grp(b) || nm(a).localeCompare(nm(b), undefined, { sensitivity: 'base' }) || (a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0));
   }
   /** The newest moment per project from the Active / Recent lists (state.act) – a live chat's turn, an ended session. */
   function seenFromActivity(act) {
@@ -162,6 +168,40 @@
     );
   }
 
+  const BRANCH_DEPTH_MAX = 3; // deeper branches are drawn at this indent (the order still follows the tree)
+  /**
+   * 185: branches under their parents – a list in sortByStart order → the same rows, each branch right below its
+   * parent (its own branches below it, siblings in the list's order), as copies with branchDepth (1, 2, … up to
+   * BRANCH_DEPTH_MAX). A branch whose parent is not in the list keeps its place (no depth – the row says "from: …").
+   * Fixed order (164): a row moves only when its parent opens or closes, never on a state change.
+   */
+  function nestBranches(list) {
+    const items = Array.isArray(list) ? list : [];
+    const byRun = new Map();
+    for (const a of items) if (a && a.runId && !byRun.has(a.runId)) byRun.set(a.runId, a);
+    const kids = new Map();
+    const roots = [];
+    for (const a of items) {
+      const p = a?.parent?.runId;
+      if (p && p !== a.runId && byRun.has(p)) {
+        if (!kids.has(p)) kids.set(p, []);
+        kids.get(p).push(a);
+      } else roots.push(a);
+    }
+    if (!kids.size) return items;
+    const out = [];
+    const seen = new Set();
+    const walk = (a, depth) => {
+      if (seen.has(a)) return;
+      seen.add(a);
+      out.push(depth ? { ...a, branchDepth: Math.min(depth, BRANCH_DEPTH_MAX) } : a);
+      for (const k of (a.runId && kids.get(a.runId)) || []) walk(k, depth + 1);
+    };
+    for (const a of roots) walk(a, 0);
+    for (const a of items) if (!seen.has(a)) walk(a, 0); // a loop of parents (never made, but a file can say so)
+    return out;
+  }
+
   /** Count open, non-sleeping AI agent sessions in a list of same-project items (age does not matter, 164). */
   function countActiveAgents(items) {
     let n = 0;
@@ -194,7 +234,7 @@
     const orphans = [];
 
     for (const [dir, items] of raw.entries()) {
-      const sorted = sortByStart(items);
+      const sorted = nestBranches(sortByStart(items)); // 185: a branch under its parent
       let urgent = 0;
       let working = 0;
 
@@ -406,7 +446,22 @@
     for (const k of [...prev.keys()]) if (!seen.has(k)) prev.delete(k);
   }
 
+  /**
+   * 183: the key of a session's "Mark as unread" – the same for its row in a list (an Active / Recent item) and its
+   * tab, and stable across restarts: "<dir>\n<runId>" (a chat tab keeps its runId in `id`); a terminal without a
+   * history entry (a plain shell): "term:<pty>". Automation runs, files, the Overview: null (nothing to mark).
+   */
+  function markKeyOf(a) {
+    if (!a || typeof a !== 'object') return null;
+    if (a.type !== 'term' && a.type !== 'chat' && a.type !== 'session' && a.type !== 'run') return null;
+    if (a.type === 'run' && a.scheduleId != null) return null; // an automation's run, not a session
+    const id = a.runId || (a.type === 'chat' ? a.id : null);
+    if (a.dir && id) return `${a.dir}\n${id}`;
+    return a.type === 'term' && a.pty ? `term:${a.pty}` : null;
+  }
+
   root.zbSideTree = {
+    markKeyOf,
     trackUnread,
     continuePick,
     STALE_IDLE_MS,
@@ -417,6 +472,7 @@
     autoTabs,
     isStaleIdle,
     sortByStart,
+    nestBranches,
     groupByProject,
     groupCatchup,
     needsYou,

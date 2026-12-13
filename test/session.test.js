@@ -117,7 +117,7 @@ test('Claude transcript → events and user prompts (meta, commands, sidechains 
   const t = fromClaudeTranscript(CLAUDE_LINES.map((l) => JSON.stringify(l)).join('\n'));
   assert.deepEqual(t.prompts, ['fix the bug in a.js', 'thanks, now commit']);
   assert.equal(t.model, 'claude-opus-5-5');
-  assert.deepEqual(t.tokens, { input: 30, output: 12 });
+  assert.deepEqual(t.tokens, { input: 30, output: 12, cacheRead: 0 }); // 184: cacheRead for the usage sheet
   assert.equal(t.events.length, 5);
 });
 

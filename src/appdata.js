@@ -19,7 +19,7 @@ import { cloneSchedule, copyName } from './clone.js';
 import { describeSchedule, formatWhen, nextRun, parseSchedule } from './schedule.js';
 import { transcriptLines } from './transcript.js';
 import { commandParts, resumeCommand, resumeArgv, noSessionReason, stopRun as stopProcess, deferredCall, deferExpired, decideDeferred } from './runner.js';
-import { sessionPlan, newSessionId, defaultSessionAgent, continuePlan, sessionTitleOf, claudeTranscriptPath, fromClaudeTranscript, titlePrompt, finishSession as finishSessionEntry, hostState } from './session.js';
+import { sessionPlan, branchPlan, newSessionId, defaultSessionAgent, continuePlan, sessionTitleOf, claudeTranscriptPath, fromClaudeTranscript, titlePrompt, finishSession as finishSessionEntry, hostState } from './session.js';
 import * as chat from './chat.js';
 import { pendingRequests, decide, readTerminalMeta, terminalApprovals, describe as describeCall } from './approve.js';
 import * as external from './external.js';
@@ -39,6 +39,11 @@ import { billingItems } from './billing.js';
 import * as assistant from './assistant.js';
 import { assistantRaw, assistantDir, isAssistantDir } from './assistant-env.js';
 import { armDraftWatchers } from './assistant-watch.js';
+import { unreadMarks, setUnreadMark } from './unread-marks.js';
+import { usageView } from './usage.js';
+
+/** 184: tokens and cost – today / 7 days / 30 days, by project and by agent (src/usage.js; fresh: skip the memo). */
+export const usageFor = (opts) => usageView({ fresh: !!(opts && typeof opts === 'object' && opts.fresh) });
 export { isAssistantDir } from './assistant-env.js';
 /** 173 e2: the one spelling of the Assistant's folder the automations' data is keyed by. */
 export const homeKey = () => assistantRaw();
@@ -622,6 +627,8 @@ export function reviewActFor(hub, dir, proposalId, action) {
 export function missingRunHint(r) {
   const m = /^failed to start "([^"]+)": .*ENOENT/.exec(String(r?.error || ''));
   if (!m) return null;
+  // 187 e1: an agent of the registry without a setup entry yet (Codex) – never Claude's install hint
+  if (isAgentId(r.agent) && !AGENT_SETUP[r.agent]) return { agent: null, text: `${adapterOf(r.agent).label} ("${m[1]}") was not found on PATH – install it${r.agent === 'codex' ? ' (npm i -g @openai/codex), sign in once with `codex login`,' : ''} and restart domek.sh (the daemon / domek serve) if it was installed meanwhile.` };
   const agent = AGENT_SETUP[r.agent] ? r.agent : 'claude';
   // installed by now (or only off the PATH of the process that ran it): say so instead of "install it"
   const found = findBin(m[1], AGENT_SETUP[agent].bins());
@@ -1337,6 +1344,14 @@ export function externalSessionPlan(hub, dir, ref) {
   return customSessionPlan(hub, dir, a.id, ['--resume', id]);
 }
 
+/** 185: Branch on a terminal session – a new live session that starts as a copy of its conversation (session.js branchPlan). */
+export function branchSessionPlan(hub, dir, runId) {
+  if (!isKnown(hub, dir)) throw new Error('unknown project – add the folder first');
+  if (isPending(hub, dir)) throw new Error('this project waits for approval – approve it first');
+  if (!validRunId(runId)) throw new Error('this session cannot be branched');
+  return branchPlan(dir, runId);
+}
+
 /** "Continue" on a closed terminal session of the history (session.js continuePlan) – the same entry runs again. */
 export function continueSessionPlan(hub, dir, runId) {
   if (!isKnown(hub, dir)) throw new Error('unknown project – add the folder first');
@@ -1384,7 +1399,9 @@ export function subagentThreadFor(dir, kind, ref, agentId) {
 export function chatStartFor(hub, dir, opts) {
   if (isPending(hub, dir)) return { ok: false, error: 'this project waits for approval – approve it first' };
   try {
-    const r = chat.chatStart(dir, opts && typeof opts === 'object' ? opts : {});
+    // 185: { branchOf: <chat id> } – a new chat that starts as a copy of that chat's conversation (its settings too)
+    const o = opts && typeof opts === 'object' ? opts : {};
+    const r = o.branchOf != null ? chat.chatBranch(dir, String(o.branchOf)) : chat.chatStart(dir, o);
     if (r.ok) hub.onChange?.();
     return r.ok ? { ok: true, chatId: r.chatId } : r;
   } catch (e) {
@@ -1754,6 +1771,17 @@ function openChatIds(opts) {
  * A chat has no process between messages, so it is never "idle" like a terminal. External sessions are not scanned
  * here (that is per shown project only).
  */
+/**
+ * 185: what a row of the lists knows of branching – parent: { runId, title } (the left column hangs it under its
+ * parent; "from: <title>" when the parent is not open) and canBranch (its agent can fork the conversation and there
+ * is one). The page shows Branch only where canBranch is true; the server checks again when it is used.
+ */
+function branchInfo(r) {
+  const out = {};
+  if (r.parentRunId && validRunId(r.parentRunId)) out.parent = { runId: r.parentRunId, title: r.parentName || '' };
+  if (r.kind === 'session' && r.agent !== 'shell' && adapterOf(r).branch && r.sessionId && (r.mode !== 'chat' || r.chat?.resumable)) out.canBranch = true;
+  return out;
+}
 export function activeView(hub, liveTerms = [], now = new Date(), opts = {}) {
   const t = now.getTime();
   const inTabs = openChatIds(opts);
@@ -1786,7 +1814,7 @@ export function activeView(hub, liveTerms = [], now = new Date(), opts = {}) {
       if (r.nameLocked && r.name) named.set(`${dir}\n${r.id}`, r.name);
       if (r.kind === 'session') sessRuns.set(`${dir}\n${r.id}`, r);
       // a session (or run) an agent started over MCP – the row shows who; 174: home = a run of the Inbox's automations
-      const base = { dir, project, runId: r.id, agent: r.agent || 'claude', startedAt: r.startedAt || null, named: !!r.nameLocked, ...(r.origin?.by === 'mcp' ? { origin: r.origin } : {}), ...(home ? { home: true } : {}) };
+      const base = { dir, project, runId: r.id, agent: r.agent || 'claude', startedAt: r.startedAt || null, named: !!r.nameLocked, ...(r.origin?.by === 'mcp' ? { origin: r.origin } : {}), ...(home ? { home: true } : {}), ...branchInfo(r) };
       if (r.kind === 'session' && r.mode === 'chat' && r.chat?.open) {
         const asks = chatApprovals(r).length;
         const lastMs = chat.chatLastActivity(dir, r);
@@ -1827,7 +1855,8 @@ export function activeView(hub, liveTerms = [], now = new Date(), opts = {}) {
     const first = sr && !sr.nameLocked && !String(x.title || '').endsWith('(continued)') ? liveSessionPrompt(sr.sessionId, sr.agent) : '';
     const prompted = first ? oneLineTitle(first) : '';
     const origin = x.runId ? sessRuns.get(`${x.dir}\n${x.runId}`)?.origin : null;
-    active.push({ ...(asks ? { approvals: asks } : {}), ...(origin?.by === 'mcp' ? { origin } : {}), type: 'term', pty: x.id, dir: x.dir, project: path.basename(x.dir), runId: x.runId || null, agent: x.agent || 'claude', title: (x.runId && named.get(`${x.dir}\n${x.runId}`)) || prompted || x.title || 'Terminal', named: !!(x.runId && named.has(`${x.dir}\n${x.runId}`)), ...(prompted ? { promptTitle: true } : {}), kind: x.kind || null, startedAt: x.startedAt ? new Date(x.startedAt).toISOString() : null, state: asks || termWaits.has(x.id) ? 'waiting' : x.sleeping ? 'sleeping' : working ? 'working' : 'idle', ...(x.lastAt || x.sleeping ? { lastAt: x.lastAt ? new Date(x.lastAt).toISOString() : null } : {}) });
+    const own = x.runId ? sessRuns.get(`${x.dir}\n${x.runId}`) : null;
+    active.push({ ...(asks ? { approvals: asks } : {}), ...(origin?.by === 'mcp' ? { origin } : {}), ...(own && x.agent !== 'shell' ? branchInfo(own) : {}), type: 'term', pty: x.id, dir: x.dir, project: path.basename(x.dir), runId: x.runId || null, agent: x.agent || 'claude', title: (x.runId && named.get(`${x.dir}\n${x.runId}`)) || prompted || x.title || 'Terminal', named: !!(x.runId && named.has(`${x.dir}\n${x.runId}`)), ...(prompted ? { promptTitle: true } : {}), kind: x.kind || null, startedAt: x.startedAt ? new Date(x.startedAt).toISOString() : null, state: asks || termWaits.has(x.id) ? 'waiting' : x.sleeping ? 'sleeping' : working ? 'working' : 'idle', ...(x.lastAt || x.sleeping ? { lastAt: x.lastAt ? new Date(x.lastAt).toISOString() : null } : {}) });
   }
   active.sort((a, b) => String(b.startedAt || '').localeCompare(String(a.startedAt || '')));
   const when = (a) => String(a.finishedAt || a.lastAt || '');
@@ -1845,7 +1874,21 @@ export function activeView(hub, liveTerms = [], now = new Date(), opts = {}) {
   try {
     asst = assistantChatsView(now, opts);
   } catch {}
-  return { now: now.toISOString(), active, recent: shown, recentMore, inbox, inboxDirs, newOutputs: box.newOutputs, assistantDrafts: box.assistantDrafts, assistant: asst && asst.dir ? { dir: asst.dir, current: asst.current, chats: asst.chats, more: asst.more } : null };
+  // 183: the sessions marked unread by hand (shared by the desktop app and the phone – src/unread-marks.js)
+  let marks = [];
+  try {
+    marks = unreadMarks(t);
+  } catch {}
+  return { now: now.toISOString(), active, recent: shown, recentMore, unreadMarks: marks, inbox, inboxDirs, newOutputs: box.newOutputs, assistantDrafts: box.assistantDrafts, assistant: asst && asst.dir ? { dir: asst.dir, current: asst.current, chats: asst.chats, more: asst.more } : null };
+}
+
+/** 183: Mark as unread / Mark as read (on = false – also when the session is opened). */
+export function setUnreadMarkFor(key, on) {
+  try {
+    return setUnreadMark(key, !!on);
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
 }
 
 /**

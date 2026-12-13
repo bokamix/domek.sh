@@ -21,7 +21,7 @@ import { saveRun, readJson, readRun, runFile, deleteRun, readStream, dataDir, va
 import { loadConfig, defaultHermesCommand } from './config.js';
 import { commandParts, hermesArgs } from './runner.js';
 import { defaultCommand, commandExists, approvedCommand } from './registry.js';
-import { SESSION_NAME, startRecap, claudeTranscriptPath, fromClaudeTranscript, BG_TEXT_RE, monitorOf, cronOf } from './session.js';
+import { SESSION_NAME, branchFields, startRecap, claudeTranscriptPath, fromClaudeTranscript, BG_TEXT_RE, monitorOf, cronOf } from './session.js';
 import { shellView, SHELL_REF_RE } from './shells.js';
 import { claudeSessionBg } from './bg/index.js';
 import { toolArg, short, systemMark } from './transcript.js';
@@ -41,6 +41,8 @@ import { missingAgentMessage, ensureAgentOnPath } from './agents.js';
 import { envPair } from './brand.js';
 import { adapterOf, chatAgentIds, idList } from './agents/index.js';
 import { isAssistantDir, assistantMcpServers } from './assistant-env.js';
+import { sumResultTokens } from './usage.js';
+import { foldEvent, billingLabel } from './billing.js';
 
 /** The agent of a chat entry (one with no chat part – never written by chatStart – reads as Claude's) and its chat part. */
 const chatAgentOf = (run) => (adapterOf(run).chat ? adapterOf(run).id : 'claude');
@@ -152,6 +154,7 @@ function loadChat(dir, id) {
 
 // processes started by this process: chat id → child (exit → settle at once, stop without a pid check)
 const children = new Map();
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i; // 185: a Claude session id (forkFrom)
 
 /** Starts a chat (no process yet – the first message starts one). */
 export function chatStart(dir, { agent = 'claude', permissionMode = null, model = null, allowedTools = null, disallowedTools = null } = {}) {
@@ -198,6 +201,39 @@ export function chatStart(dir, { agent = 'claude', permissionMode = null, model 
   };
   saveRun(dir, run, { launch: true }); // mode, tools, model, command, folder → ~/.domek/runmeta
   fs.writeFileSync(runFile(dir, run.id, 'jsonl'), '');
+  return { ok: true, chatId: run.id, run };
+}
+
+/**
+ * 185: Branch on a chat – a new chat with the parent's settings (agent, mode, model, tools, folder) whose first message
+ * forks the parent's conversation (`--resume <parent> --fork-session --session-id <new>`), so it goes on by itself.
+ * The parent's messages are copied into its stream (the view shows the history it starts from); their cost and
+ * tokens are dropped from the copy (counted once – in the parent) and so are system events (model / billing).
+ */
+export function chatBranch(dir, parentId) {
+  const { run: parent, error } = loadChat(dir, parentId);
+  if (error) return { ok: false, error };
+  const a = adapterOf(chatAgentOf(parent));
+  if (!a.branch) return { ok: false, error: `${a.label} cannot branch a conversation – Branch is for Claude Code sessions` };
+  if (!parent.sessionId || !parent.chat?.resumable) return { ok: false, error: 'nothing to branch yet – send a message first' };
+  const r = chatStart(dir, { agent: chatAgentOf(parent), permissionMode: parent.permissionMode, model: parent.model, allowedTools: parent.allowedTools || null, disallowedTools: parent.disallowedTools || null });
+  if (!r.ok) return r;
+  const run = r.run;
+  Object.assign(run, branchFields(parent));
+  if (parent.cwd) run.cwd = parent.cwd;
+  run.chat = { ...run.chat, forkFrom: parent.sessionId };
+  try {
+    const lines = [];
+    for (const e of readStream(dir, parent.id).events) {
+      if (!e || typeof e !== 'object' || e.type === 'system') continue;
+      if (e.type === 'result') {
+        const { total_cost_usd: _c, usage: _u, modelUsage: _m, ...rest } = e;
+        lines.push(JSON.stringify({ ...rest, branchCopy: true }));
+      } else lines.push(JSON.stringify(e));
+    }
+    if (lines.length) fs.writeFileSync(runFile(dir, run.id, 'jsonl'), lines.join('\n') + '\n');
+  } catch {}
+  saveRun(dir, run, { launch: true });
   return { ok: true, chatId: run.id, run };
 }
 
@@ -335,6 +371,14 @@ export function settleTurn(dir, id, { code = null, signal = null } = {}) {
     }
   }
   if (any) run.costUsd = Math.round(cost * 1e6) / 1e6;
+  if (!hermes) {
+    // 184: tokens and who pays, for the usage summary (src/usage.js) – summed over the turns / the newest init
+    const tk = sumResultTokens(events);
+    if (tk) run.tokens = tk;
+    let b = null;
+    for (const e of events) if (e.type === 'system' && e.subtype === 'init') b = foldEvent(b, e);
+    if (b) run.billing = { ...b, label: billingLabel(b) };
+  }
   if (hermes) addHermesUsage(dir, id, run);
   run.numTurns = events.filter((e) => e.type === 'user' && e.ccsPrompt).length;
   run.status = 'success';
@@ -425,6 +469,8 @@ export function chatSend(dir, id, text, { onChange = null, attachments = null, m
     // a name given by the user (030) is the session's display name in Claude Code too (/resume picker)
     args.push(...claudeNameArgs(run));
     if (resume) args.push('--resume', sessionId);
+    // 185: the first message of a branch – a copy of the parent's conversation under this chat's own new id
+    else if (UUID_RE.test(String(run.chat?.forkFrom || ''))) args.push(...adapterOf(chatAgentOf(run)).branch.args(run.chat.forkFrom), '--session-id', sessionId);
     else args.push('--session-id', sessionId);
   }
 
@@ -591,7 +637,8 @@ export async function chatEnd(dir, id) {
   const { run } = loadChat(dir, id);
   if (!run) return { ok: false, error: 'no such chat' };
   const { events } = readStream(dir, id);
-  if (!events.some((e) => e.type === 'user' && e.ccsPrompt)) {
+  // 185: a branch nobody wrote in has only its parent's messages (copied) – nothing of its own to keep either
+  if (!events.some((e) => e.type === 'user' && e.ccsPrompt) || (run.parentRunId && !run.prompt)) {
     deleteRun(dir, id);
     return { ok: true, deleted: true };
   }
@@ -897,7 +944,9 @@ export function claudeSessionMessages(info, since = 0) {
   readSegment(info, info.sessionId, c);
   // the earlier conversations of this terminal (179) come first, each closed by a "New conversation" separator
   const prev = earlierSegments(info);
-  let all = c.path ? c.entries : [];
+  // 185 e2: a branch – the parent's conversation up to the branch until (or before) the branch's own messages
+  const br = branchSegment(info, info.sessionId, c);
+  let all = br ? br.entries : c.path ? c.entries : [];
   if (prev.length) {
     const head = [];
     for (const p of prev) head.push(...p.entries, conversationMark(p.next));
@@ -919,6 +968,11 @@ export function claudeSessionMessages(info, since = 0) {
   // one builder for the chat, this terminal and an external session – only `live` differs (D16)
   const cur = c.path ? c.entries : [];
   let bg = claudeSessionBg(cur, { transcriptPath: c.path, sessionId: info.sessionId, signals: c.signals, live: true });
+  // the parent's part of a branch: its cards as its own transcript knew them (never "running" here)
+  if (br && br.mode !== 'own' && br.head.path) {
+    const o = claudeSessionBg(br.head.entries, { transcriptPath: br.head.path, sessionId: info.branch.parentSessionId, signals: br.head.signals, live: false });
+    bg = { bg: [...o.bg, ...bg.bg], subagents: [...o.subagents, ...bg.subagents], shells: [...o.shells, ...bg.shells] };
+  }
   // an earlier conversation's cards keep what its own transcript knew (never "running" on a guess)
   for (const p of prev) {
     const o = claudeSessionBg(p.entries, { transcriptPath: p.path, sessionId: p.id, signals: p.signals, live: false });
@@ -926,8 +980,9 @@ export function claudeSessionMessages(info, since = 0) {
   }
   // conv: which conversations, in which order – when it changes, the page reads everything again (a /resume back to
   // an earlier one moves it to the end: what the page kept before `from` is no longer the same)
-  const conv = prev.length ? [...prev.map((p) => p.id), info.sessionId].join(',') : info.sessionId;
-  return { ok: true, source: 'claude', found: !!c.path || prev.length > 0, from, entries: all.slice(from), next, total: all.length, working: moved && turnInProgress(cur), conv, ...bg };
+  // (a branch's mode is part of it: from the parent's part to its own full copy, the entries above change)
+  const conv = (prev.length ? [...prev.map((p) => p.id), info.sessionId].join(',') : info.sessionId) + (br ? `:${br.mode}` : '');
+  return { ok: true, source: 'claude', found: !!c.path || prev.length > 0 || !!br?.entries.length, from, entries: all.slice(from), next, total: all.length, working: moved && turnInProgress(cur), conv, ...bg };
 }
 
 /** One conversation's transcript into its cache { path, key, entries, signals } (re-read when size / mtime change). */
@@ -961,10 +1016,79 @@ function earlierSegments(info) {
   const out = [];
   ids.forEach((id) => {
     const c = readSegment(info, id, (cache[id] ||= { path: null, key: '', entries: [], signals: [] }));
-    if (c.path && c.entries.length) out.push({ id, path: c.path, entries: c.entries, signals: c.signals, next: info.sessionSources?.[order[order.indexOf(id) + 1]] || null });
+    const next = info.sessionSources?.[order[order.indexOf(id) + 1]] || null;
+    // 185 e2: a branch left by /clear – its parent's part stays above it (also before it wrote anything)
+    const br = branchSegment(info, id, c);
+    if (br && br.mode !== 'own' && br.entries.length) out.push({ id, path: c.path || br.head.path, entries: br.entries, signals: c.path ? c.signals : br.head.signals, next });
+    else if (c.path && c.entries.length) out.push({ id, path: c.path, entries: c.entries, signals: c.signals, next });
   });
   return out;
 }
+
+/**
+ * 185 e2: a branch (`--resume <parent> --fork-session --session-id <new>`) – Claude Code writes the new transcript
+ * only with the branch's first message. Until then Messages shows the parent's conversation up to the branch
+ * (its lines with a timestamp ≤ info.branch.at; whatever the parent says later is not shown) and a separator.
+ * Once the branch's own file is there: when it holds the copied history (a line with a parent's uuid or from before
+ * the branch) it alone is shown, else the parent's part + the separator + the new file (spliced).
+ * info.branch = { sessionId, parentSessionId, parentName, at } (terminal.js, from the history entry).
+ * → { entries, mode: 'head' | 'own' | 'splice', head } for the branch's conversation, null for any other.
+ */
+const tsOf = (o) => (typeof o?.timestamp === 'string' ? Date.parse(o.timestamp) : NaN);
+const jsonLines = (text) => {
+  const out = [];
+  for (const l of String(text).split('\n')) {
+    if (!l.trim()) continue;
+    try {
+      out.push({ l, o: JSON.parse(l) });
+    } catch {}
+  }
+  return out;
+};
+export function branchSegment(info, id, c) {
+  const b = info?.branch;
+  if (!b || id !== b.sessionId || !/^[0-9a-f-]{36}$/i.test(String(b.parentSessionId || ''))) return null;
+  const at = Date.parse(b.at || '');
+  const h = (info.branchCache ||= { path: null, key: '', entries: [], signals: [], uuids: new Set(), ownKey: '', copy: false });
+  if (!h.path || !fs.existsSync(h.path)) h.path = claudeTranscriptPath(b.parentSessionId);
+  if (h.path) {
+    try {
+      const st = fs.statSync(h.path);
+      const key = `${st.size}:${st.mtimeMs}`;
+      if (key !== h.key) {
+        // a line without a timestamp (title, summary) stays; a dated one only from before the branch
+        const kept = jsonLines(fs.readFileSync(h.path, 'utf8')).filter(({ o }) => !Number.isFinite(at) || !Number.isFinite(tsOf(o)) || tsOf(o) <= at);
+        const t = fromClaudeTranscript(kept.map((x) => x.l).join('\n'));
+        h.entries = chatEntries(t.events);
+        h.signals = t.bgSignals;
+        h.uuids = new Set(kept.map(({ o }) => o?.uuid).filter((u) => typeof u === 'string'));
+        h.key = key;
+        h.ownKey = ''; // the copy check again (the parent's uuids changed)
+      }
+    } catch {
+      h.path = null;
+    }
+  }
+  const name = String(b.parentName || '').trim() || 'the parent session';
+  if (!c.path) return { entries: h.entries.length ? [...h.entries, branchMark(`Branched from ${name} – new messages go here`)] : [], mode: 'head', head: h };
+  if (c.key !== h.ownKey) {
+    // does the branch's own file carry the parent's history? (by its content, never by the Claude Code version)
+    let copy = false;
+    try {
+      for (const { o } of jsonLines(fs.readFileSync(c.path, 'utf8'))) {
+        if ((typeof o?.uuid === 'string' && h.uuids.has(o.uuid)) || (Number.isFinite(at) && tsOf(o) < at)) {
+          copy = true;
+          break;
+        }
+      }
+    } catch {}
+    h.copy = copy;
+    h.ownKey = c.key;
+  }
+  if (h.copy || !h.entries.length) return { entries: c.entries, mode: 'own', head: h };
+  return { entries: [...h.entries, branchMark(`Branched from ${name}`), ...c.entries], mode: 'splice', head: h };
+}
+const branchMark = (text) => ({ type: 'mark', kind: 'branch', text });
 
 /** one sub-agent of a live terminal session (read-only); `info` from the terminal registry, never the page. */
 export function sessionSubagent(info, agentId) {
@@ -978,16 +1102,20 @@ export function claudeSessionSubagentThread(info, agentId) {
   if (!info.msgCache?.path) sessionMessages(info, 0);
   const c = info.msgCache;
   const prev = earlierSegments(info);
-  if (!c?.path && !prev.length) return { ok: false, error: 'no transcript for this session (yet)' };
   const one = (p, entries, signals, live) => (SHELL_REF_RE.test(String(agentId || '')) ? shellView(entries, agentId, { signals, live }) : subagentThread(p, agentId, { parentEntries: entries, signals, live })); // 133
+  // 185 e2: a card of the parent's part of a branch – read from the parent's transcript
+  const h = info.branch && info.branchCache?.path && info.branchCache.entries.length ? info.branchCache : null;
+  if (!c?.path && !prev.length && !h) return { ok: false, error: 'no transcript for this session (yet)' };
   const r = c?.path ? one(c.path, c.entries, c.signals, true) : null;
   if (r?.ok) return r;
+  const hr = h ? one(h.path, h.entries, h.signals, false) : null;
+  if (hr?.ok) return hr;
   // 179: a card of an earlier conversation of this terminal (before /clear)
   for (const p of prev.reverse()) {
     const o = one(p.path, p.entries, p.signals, false);
     if (o?.ok) return o;
   }
-  return r || { ok: false, error: 'no transcript for this session (yet)' };
+  return r || hr || { ok: false, error: 'no transcript for this session (yet)' };
 }
 
 /**

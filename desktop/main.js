@@ -576,6 +576,8 @@ function wireIpc() {
     const v = data.activeView(hub, [...host.terms.list(), ...(await remote.list())], new Date(), { ...o, onInbox: inboxEvents.observe });
     return { ...v, inboxEvents: inboxEvents.since(o.inboxSince, o.inboxBoot) };
   });
+  handle('ccs:setUnreadMark', (_e, key, on) => data.setUnreadMarkFor(key, on)); // 183: the same file as serve's
+  handle('ccs:usage', (_e, opts) => data.usageFor(opts)); // 184: tokens and cost – the same summary as serve's
   handle('ccs:inbox', async () => data.inboxView(hub, [...host.terms.list(), ...(await remote.list())]));
   // “What's going on?” – this app's own terminals read here, the serve's through its socket (pty:catchup)
   const catchupDeps = async (opts) => {

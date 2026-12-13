@@ -60,5 +60,11 @@ export function envVar(name, env = process.env) {
   return undefined;
 }
 
+/**
+ * 189: OpenAI Codex (187) is hidden until 187 e2 – it exists (registry, task agents, forms, error lists) only with
+ * DOMEK_EXPERIMENTAL_CODEX=1 (or ZENOBLUE_/ZENOBOT_/CCS_). Read once, when src/agents/index.js and src/config.js load.
+ */
+export const experimentalCodex = (env = process.env) => envVar('EXPERIMENTAL_CODEX', env) === '1';
+
 /** All spellings of a variable for a child process (old scripts and skills may still read ZENOBLUE_* / ZENOBOT_* / CCS_*). */
 export const envPair = (name, value) => Object.fromEntries(ENV_PREFIXES.map((p) => [`${p}${name}`, value]));

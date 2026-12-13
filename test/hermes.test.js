@@ -197,7 +197,7 @@ test('a Claude task is unchanged next to a Hermes one (defaults.agent, per-task 
 
 test('agent validation and model rules per agent', () => {
   const n = (s, extra = {}) => normalize({ schedules: [{ name: 'x', schedule: 'daily 9:00', prompt: 'p', ...s }], ...extra })[0];
-  assert.match(n({ agent: 'gpt' }).error, /unknown agent "gpt" \(allowed: claude, hermes, antigravity\)/);
+  assert.match(n({ agent: 'gpt' }).error, /unknown agent "gpt" \(allowed: claude, hermes, antigravity\)/); // (codex only with DOMEK_EXPERIMENTAL_CODEX=1 – 189)
   assert.equal(n({ agent: 'hermes', model: 'openrouter/qwen3' }).error, null);
   assert.match(n({ model: 'openrouter/qwen3' }).error, /unknown model/);
   assert.equal(n({}).agent, 'claude');

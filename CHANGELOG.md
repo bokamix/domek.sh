@@ -5,6 +5,22 @@ and the project uses [Semantic Versioning](https://semver.org/) (while in 0.x: m
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-13
+
+### Added
+- **Mark as unread / Mark as read.** Flag a session to come back to it later – from its row in the left column, its
+  tab, the ⋯ menu or your phone. The flag is shared by the desktop app and the browser/phone view.
+- **Cost and tokens at a glance.** A line at the bottom of the left column shows today's usage; click it for
+  **Usage & cost** – today, 7 and 30 days, per project and per agent, split into subscription plan and paid API. On
+  the phone it lives in Settings.
+- **Branch a Claude session.** Start a new branch of a conversation – chat or terminal – that carries the parent's
+  history; it sits indented under its parent in the left column, and its Messages show the parent's history up to the
+  branch point.
+
+### Changed
+- **Projects with open sessions come first** in the left column (alphabetically), then the rest (alphabetically). A
+  project changes group only when its first session opens or its last one closes, so the list does not jump around.
+
 ## [0.1.0] - 2026-12-13
 
 ### Added
@@ -79,6 +95,7 @@ and the project uses [Semantic Versioning](https://semver.org/) (while in 0.x: m
 - **Report a bug** builds a report locally (secrets and paths masked), lets you review it and opens a GitHub issue –
   nothing is sent by the app. Local diagnostic logs in `~/.domek/logs` (no message content).
 
-[Unreleased]: https://github.com/bokamix/domek.sh/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/bokamix/domek.sh/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/bokamix/domek.sh/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/bokamix/domek.sh/compare/v0.0.2...v0.1.0
 [0.0.2]: https://github.com/bokamix/domek.sh/releases/tag/v0.0.2

@@ -272,6 +272,7 @@ function staticFiles(RENDERER = RENDERER_DEFAULT) {
     '/plain-errors.js': path.join(RENDERER, 'plain-errors.js'), // 181: errors in plain words
     '/timeline.js': path.join(RENDERER, 'timeline.js'), // 169: the project's Timeline view
     '/whats-new.js': path.join(RENDERER, 'whats-new.js'), // 176: What's new (CHANGELOG.md)
+    '/usage.js': path.join(RENDERER, 'usage.js'), // 184: tokens and cost
     '/assistant.js': path.join(RENDERER, 'assistant.js'), // 168: the Assistant's card, drafts and chat strip
     '/msg-out.js': path.join(RENDERER, 'msg-out.js'), // 146: Messages' outgoing messages
     '/dictation.js': path.join(RENDERER, 'dictation.js'),
@@ -584,6 +585,8 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
       if (o.pushId && o.focused) webpush.markActive(o.pushId); // this device shows the Inbox itself – no push now
       return { ...v, inboxEvents: inboxEvents.since(o.inboxSince, o.inboxBoot) };
     },
+    setUnreadMark: (key, on) => data.setUnreadMarkFor(key, on), // 183: Mark as unread / read (unread.json in the home)
+    usage: (opts) => data.usageFor(opts), // 184: tokens and cost (the left column's line and its sheet)
     inbox: () => inboxNow(),
     // Settings → Phone & Remote → ntfy (the access token is never sent back – only hasToken)
     ntfySettings: () => ({ ...ntfySettings(), ...ntfy.status() }),

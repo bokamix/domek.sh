@@ -19,7 +19,7 @@ import { envPair } from './brand.js';
 import { logError } from './diag.js';
 import { recordRunLimits } from './limits.js';
 import { guardBefore, guardAfter } from './guard-files.js';
-import { watchBilling, finishBilling } from './billing.js';
+import { watchBilling, finishBilling, codexBilling } from './billing.js';
 import { runSettingsEnabled, deferEnabled, writeRunSettings, clearRunSettings, readPending, readDecision, writeDecision, claimDeferResume, dropDecision, DEFER_EXPIRE_MS } from './run-settings.js';
 import { prepareRunIO,runIO, inputsDir, ioInstructions, pinnedValue, createRequest, savePrompt, readPrompt, settleIO, undelivered, readAnswer, claimResume, takeAnswers, IO_TOOLS, ASSISTANT_RUN_TOOLS, ASSISTANT_RUN_DENIED } from './io.js';
 
@@ -117,10 +117,53 @@ export function antigravityArgs(run, { prompt, resume = false, addDirs = [] } = 
   return args;
 }
 
-/** Resume argv for a run: claude --resume <id> / hermes --resume <id> / agy --resume <id>. */
+/*
+ * OpenAI Codex CLI adapter (`codex`, 187 e1 – NOT checked against an installed codex: flags from
+ * https://learn.chatgpt.com/docs/non-interactive-mode (developers.openai.com/codex/noninteractive), the CLI reference
+ * https://learn.chatgpt.com/docs/cli/reference and codex-rs/exec/src/{cli.rs,exec_events.rs} on github.com/openai/codex):
+ *  - unattended run: `codex exec [flags] -` – the prompt is read from stdin (the "-" positional forces it: nothing
+ *    shell-interpreted, no trouble with prompts starting with "-"). Flags go between `exec` and `resume` (docs: -C,
+ *    --sandbox, --add-dir "go before resume").
+ *  - output: `--json` (JSONL on stdout, discriminator "type"): thread.started {thread_id} → turn.started →
+ *    item.started / item.updated / item.completed {item:{id, type: agent_message|reasoning|command_execution|
+ *    file_change|mcp_tool_call|web_search|todo_list|collab_tool_call|error, …}} → turn.completed {usage:{input_tokens,
+ *    cached_input_tokens, output_tokens, reasoning_output_tokens}} | turn.failed {error:{message}}; a top-level
+ *    {type:"error", message}. store.readStream() maps it to the Claude shape (a result event at turn.completed/failed).
+ *  - cost: not reported (tokens only → run.tokens). Who pays (ChatGPT plan / API key): from the run's environment
+ *    (CODEX_API_KEY) and $CODEX_HOME/auth.json at the start of each leg – launch() below, src/billing.js codexBilling.
+ *  - resume: `codex exec [flags] resume <thread_id> -` with the thread_id from thread.started; interactive "Open
+ *    session" = `codex resume <id>` in the run's folder (resumeArgv below).
+ *  - model: `-m <model>`; Claude aliases / claude-… names are skipped.
+ *  - effort: `-c model_reasoning_effort="<level>"` (config override); levels vary by model – low/medium/high/xhigh
+ *    pass through, our "max" becomes "xhigh" (Codex has no "max").
+ *  - permissions: exec never asks (no approval UI headless). permissionMode → plan: --sandbox read-only;
+ *    auto / acceptEdits / dontAsk: --sandbox workspace-write (edits and commands inside the workspace, no network –
+ *    exec's own default is read-only, so an automation must not fall back to it); bypassPermissions:
+ *    --dangerously-bypass-approvals-and-sandbox; default: no flag – Codex's own config.toml decides. `--full-auto`
+ *    (removed) and `--approve-for-me` (newer, conflicts with --sandbox) are not used.
+ *  - always --skip-git-repo-check: codex exec refuses a folder that is not a git repository without it.
+ *  - declared outputs: the outbox (and, data outside the project, the run's own folders – outsideDataDirs) with
+ *    --add-dir when outside the run's folder (workspace-write blocks writes outside the workspace). No MCP.
+ */
+export const CODEX_SANDBOX = { plan: 'read-only', auto: 'workspace-write', acceptEdits: 'workspace-write', dontAsk: 'workspace-write' };
+export const codexEffort = (e) => (e === 'max' ? 'xhigh' : e);
+export function codexArgs(run, { resume = false, addDirs = [] } = {}) {
+  const args = ['exec', '--json', '--skip-git-repo-check'];
+  if (run.permissionMode === 'bypassPermissions') args.push('--dangerously-bypass-approvals-and-sandbox');
+  else if (CODEX_SANDBOX[run.permissionMode || 'auto']) args.push('--sandbox', CODEX_SANDBOX[run.permissionMode || 'auto']);
+  if (run.model && !CLAUDE_ONLY_MODELS.has(run.model) && !/^claude-/.test(run.model)) args.push('-m', run.model);
+  if (run.effort) args.push('-c', `model_reasoning_effort="${codexEffort(run.effort)}"`);
+  for (const d of addDirs) args.push('--add-dir', d);
+  if (resume && run.sessionId) args.push('resume', run.sessionId);
+  args.push('-');
+  return args;
+}
+
+/** Resume argv for a run: claude --resume <id> / hermes --resume <id> / agy --resume <id> / codex resume <id>. */
 export function resumeArgv(run) {
   if (!validSessionId(run?.sessionId)) throw new Error('this run has no valid session id');
-  return [...commandParts(run.command), '--resume', run.sessionId];
+  const parts = commandParts(run.command);
+  return adapterOf(run).resumeArgv?.(parts, run.sessionId) || [...parts, '--resume', run.sessionId];
 }
 
 /** The webhook request's file name inside inputs/<runId>/ (data outside the project, see writeInput). */
@@ -298,6 +341,15 @@ export function antigravityRunArgs({ projectDir, run, resume, io, prompt, pre })
   return [...pre, ...antigravityArgs(run, { prompt, resume, addDirs })];
 }
 
+/** OpenAI Codex's argv of a run (adapter src/agents/codex.js; the flags: codexArgs above) – --add-dir as for agy. */
+export function codexRunArgs({ projectDir, run, resume, io, pre }) {
+  const cwd = path.resolve(run.cwd || projectDir);
+  const outbox = io?.outbox ? path.resolve(io.outbox) : null;
+  const addDirs = outbox && outbox !== cwd && !outbox.startsWith(cwd + path.sep) ? [outbox] : [];
+  for (const d of outsideDataDirs(projectDir, run, null)) if (!addDirs.includes(d)) addDirs.push(d);
+  return [...pre, ...codexArgs(run, { resume, addDirs })];
+}
+
 /** Hermes Agent's argv of a run (adapter src/agents/hermes.js; the flags: hermesArgs above). */
 export function hermesRunArgs({ projectDir, run, resume, pre }) {
   const args = [...pre, '--usage-file', runFile(projectDir, run.id, 'usage'), ...hermesArgs({ model: resume ? null : run.model, effort: run.effort, permissionMode: run.permissionMode })];
@@ -362,6 +414,13 @@ function launch(projectDir, run, { prompt, resume, create = false }) {
   run.pid = null;
   guardBefore(projectDir, run); // copies of the agent files, put back after the leg
 
+  const env = cleanAgentEnv(process.env, { CC_SCHEDULER_RUN: run.id, ...envPair('MCP_DEPTH', String(run.mcpDepth || 0)), ...(io?.env || {}) });
+  // 187: who pays a Codex run – not in its stream; its environment and sign-in at the start of each leg (src/billing.js)
+  if (run.agent === 'codex') {
+    const b = codexBilling(env);
+    if (b) run.billing = b;
+    else delete run.billing;
+  }
   let child;
   try {
     child = spawn(bin, args, {
@@ -370,7 +429,7 @@ function launch(projectDir, run, { prompt, resume, create = false }) {
       detached: true,
       // MCP_DEPTH: how deep in agent → domek mcp → run chains this run is (src/control-mcp.js); always set from the
       // run record, so a continuation started by another process (daemon) keeps it and nothing inherits a stale one
-      env: cleanAgentEnv(process.env, { CC_SCHEDULER_RUN: run.id, ...envPair('MCP_DEPTH', String(run.mcpDepth || 0)), ...(io?.env || {}) }),
+      env,
     });
   } catch (e) {
     logError('spawn', e, { runId: run.id, agent: run.agent, project: projectDir }); // 055

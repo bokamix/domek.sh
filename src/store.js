@@ -16,6 +16,7 @@ import { budgetHint } from './hermes-config.js';
 import { settleIO, foldMissing, removeIO } from './io.js';
 import { similarNotes } from './autostate.js';
 import { guardAfter } from './guard-files.js';
+import { claudeTokens } from './usage.js';
 
 /** Cost of a continued run (src/runner.js continueRun) = earlier legs + this one. */
 export function addEarlierCost(run) {
@@ -221,6 +222,7 @@ export function readStream(projectDir, runId) {
   let textEv = null; // Hermes streams text in deltas – consecutive ones become one assistant message
   let lastText = null; // the latest text block of the current turn (Hermes)
   const agy = { steps: new Map(), lastText: null }; // Antigravity: text of each agent_response step (by step_index)
+  const cx = codexState(); // Codex: the thread id, the turn's last answer, usage, errors and declined commands
   for (const line of text.split('\n')) {
     if (!line.trim()) continue;
     let ev;
@@ -239,6 +241,15 @@ export function readStream(projectDir, runId) {
       }
       continue;
     }
+    if (typeof ev.type === 'string' && (CODEX_TYPE.test(ev.type) || (cx.seen && ev.type === 'error' && !('subtype' in ev)))) {
+      // OpenAI Codex `codex exec --json` (src/runner.js codexArgs) → the Claude shape
+      textEv = null;
+      for (const e of fromCodex(ev, cx)) {
+        events.push(e);
+        if (e.type === 'result') result = e;
+      }
+      continue;
+    }
     if (ev.type === 'text') {
       if (textEv) textEv.message.content[0].text += String(ev.text ?? '');
       else events.push((lastText = textEv = { type: 'assistant', message: { content: [{ type: 'text', text: String(ev.text ?? '') }] } }));
@@ -250,6 +261,7 @@ export function readStream(projectDir, runId) {
       result = null;
       agy.steps.clear();
       agy.lastText = null;
+      Object.assign(cx, codexState(), { seen: cx.seen, threadId: cx.threadId });
     }
     ev = fromHermes(ev);
     if (ev.type === 'user' && ev.ccsPrompt) lastText = null;
@@ -420,6 +432,116 @@ function fromAntigravity(ev, st, events) {
   return [];
 }
 
+/** `codex exec --json` event types (thread.started, turn.completed, item.completed …). */
+const CODEX_TYPE = /^(thread|turn|item)\.[a-z_.]+$/;
+const codexState = () => ({ seen: false, threadId: null, lastText: null, usage: null, errors: [], denials: [] });
+const cxText = (v) => (typeof v === 'string' ? v : v == null ? '' : JSON.stringify(v));
+
+/**
+ * Codex's usage of a turn → { input, output, cacheRead } (src/usage.js normalizeTokens reads it as is). input_tokens
+ * already holds the cached ones (cached_input_tokens is a part of it – docs example: 24763 input, 24448 cached);
+ * reasoning_output_tokens is not added to output (not confirmed whether it is a part of output_tokens or extra).
+ */
+export function codexTokens(u) {
+  if (!u || typeof u !== 'object') return null;
+  const n = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
+  const t = { input: n(u.input_tokens), output: n(u.output_tokens), cacheRead: Math.min(n(u.cached_input_tokens), n(u.input_tokens)) };
+  return t.input || t.output ? t : null;
+}
+
+/** One finished Codex item → Claude-shaped events (a tool call: its tool_use and its tool_result). */
+function codexItem(it, st, n) {
+  const id = `cx-${typeof it.id === 'string' && it.id ? it.id : n}`;
+  const tool = (name, input, content, isError) => [
+    { type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input }] } },
+    { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, name, content, is_error: !!isError }] } },
+  ];
+  const status = String(it.status || '');
+  switch (it.type) {
+    case 'agent_message': {
+      if (typeof it.text !== 'string' || !it.text) return [];
+      const ev = { type: 'assistant', message: { content: [{ type: 'text', text: it.text }] } };
+      st.lastText = ev;
+      return [ev];
+    }
+    case 'command_execution': {
+      const out = cxText(it.aggregated_output);
+      if (status === 'declined') st.denials.push({ tool_name: 'shell' });
+      const failed = status === 'failed' || status === 'declined' || (typeof it.exit_code === 'number' && it.exit_code !== 0);
+      const why = status === 'declined' ? 'declined (not allowed by the sandbox / approval policy)' : typeof it.exit_code === 'number' && it.exit_code !== 0 ? `exit code ${it.exit_code}` : '';
+      return tool('shell', { command: cxText(it.command) }, why ? `${why}${out.trim() ? `\n${out}` : ''}` : out, failed);
+    }
+    case 'file_change': {
+      const changes = Array.isArray(it.changes) ? it.changes.filter((c) => c && typeof c === 'object') : [];
+      const lines = changes.map((c) => `${c.kind || 'update'} ${c.path || '?'}`).join('\n');
+      return tool('apply_patch', { changes: changes.map((c) => ({ path: cxText(c.path), kind: cxText(c.kind) })) }, status === 'failed' ? `failed\n${lines}` : lines, status === 'failed');
+    }
+    case 'mcp_tool_call': {
+      const err = it.error && typeof it.error === 'object' ? cxText(it.error.message) || 'error' : null;
+      const content = Array.isArray(it.result?.content) ? it.result.content.map((c) => (c && c.type === 'text' ? cxText(c.text) : cxText(c))).join('\n') : cxText(it.result?.structured_content ?? '');
+      return tool(`mcp__${cxText(it.server) || 'server'}__${cxText(it.tool) || 'tool'}`, it.arguments && typeof it.arguments === 'object' ? it.arguments : {}, err || content, !!err || status === 'failed');
+    }
+    case 'web_search':
+      return tool('web_search', { query: cxText(it.query) }, Array.isArray(it.results) ? `${it.results.length} results` : '', false);
+    case 'todo_list': {
+      const items = Array.isArray(it.items) ? it.items : [];
+      return tool('update_plan', { items: items.map((x) => ({ text: cxText(x?.text), completed: x?.completed === true })) }, items.map((x) => `${x?.completed ? '[x]' : '[ ]'} ${cxText(x?.text)}`).join('\n'), false);
+    }
+    case 'collab_tool_call':
+      return tool(cxText(it.tool) || 'collab', { prompt: cxText(it.prompt), receivers: Array.isArray(it.receiver_thread_ids) ? it.receiver_thread_ids.map(cxText) : [] }, status, status === 'failed');
+    case 'error':
+      if (typeof it.message === 'string' && it.message && it.severity !== 'warning') st.errors.push(it.message);
+      return [];
+    default:
+      return []; // reasoning, tool_call, hook_prompt, sub_agent_activity … – not shown
+  }
+}
+
+/**
+ * OpenAI Codex `codex exec --json` (JSONL, discriminator "type" with a dot – src/runner.js codexArgs) → the Claude
+ * stream-json shape. Only finished items count (item.completed); a result event is made at turn.completed /
+ * turn.failed (never at the end of the file – the stream may still be written): the turn's last agent_message as the
+ * answer, the thread id as the session id, the usage as tokens; declined commands as permission denials.
+ */
+function fromCodex(ev, st) {
+  st.seen = true;
+  if (ev.type === 'thread.started') {
+    if (typeof ev.thread_id === 'string' && ev.thread_id) st.threadId = ev.thread_id;
+    return [{ type: 'system', subtype: 'init', agent: 'codex', session_id: st.threadId }];
+  }
+  if (ev.type === 'item.completed' && ev.item && typeof ev.item === 'object') return codexItem(ev.item, st, st.n = (st.n || 0) + 1);
+  if (ev.type === 'error') {
+    // may be a passing notice (a retried stream) – the turn's end decides the status
+    // kept as a system event (not shown in the transcript) – store.finishCodex uses it when no turn ended
+    if (typeof ev.message === 'string' && ev.message) {
+      st.errors.push(ev.message);
+      return [{ type: 'system', subtype: 'agent_error', agent: 'codex', message: ev.message }];
+    }
+    return [];
+  }
+  if (ev.type === 'turn.completed' || ev.type === 'turn.failed') {
+    const ok = ev.type === 'turn.completed';
+    const u = codexTokens(ev.usage);
+    if (u) st.usage = u; // (one turn per exec; whether it is the turn's or the thread's total on resume: not confirmed)
+    const answer = st.lastText?.message.content[0].text || '';
+    const msg = ok ? null : cxText(ev.error?.message) || st.errors.at(-1) || 'turn failed';
+    const out = {
+      type: 'result',
+      subtype: ok ? 'success' : 'error',
+      is_error: !ok,
+      result: answer,
+      error: msg,
+      session_id: st.threadId,
+      usage: st.usage,
+      permission_denials: [...st.denials],
+      agent: 'codex',
+    };
+    st.lastText = null;
+    return [out];
+  }
+  return [];
+}
+
 /** Fills run metadata from the "result" event. */
 export function applyResult(run, result, exitCode) {
   run.finishedAt = run.finishedAt || new Date().toISOString();
@@ -438,6 +560,10 @@ export function applyResult(run, result, exitCode) {
     // Hermes / Antigravity name their own session – known only from the stream
     if (!run.sessionId && result.session_id) run.sessionId = result.session_id;
     if (other && result.usage) run.tokens = result.usage;
+    else if (!other && result.usage) {
+      const tk = claudeTokens(result.usage); // 184: { input (cache included), output, cacheRead } for src/usage.js
+      if (tk) run.tokens = tk;
+    }
     // a call deferred by the run's hook (src/run-settings.js) – the run waits for the user's approval (not a
     // failure, not verified yet); its card reads the call from ~/.domek, this is only its summary
     delete run.deferred;
@@ -534,9 +660,42 @@ export function finishAntigravity(projectDir, run, events) {
   return run;
 }
 
-/** Agent-specific extras after a run (Hermes, Antigravity); nothing for Claude Code. */
+/** Hint for a run that failed because Codex is not signed in. */
+export const CODEX_LOGIN_HINT = 'Codex is not signed in – run `codex login` once in a terminal (ChatGPT account or an API key), then run the task again';
+
+/**
+ * Codex extras after a run (also for a run closed later from the history):
+ *  - the thread id of this leg – from its result, else its thread.started (a stopped run still gets it, so Continue /
+ *    "Open session" can resume it with `codex exec resume <id>` / `codex resume <id>`);
+ *  - not signed in (in the result or on stderr) → a hint how to sign in;
+ * Codex prints progress on stderr, so (unlike agy) stderr of a successful run is not shown as a note.
+ */
+export function finishCodex(projectDir, run, events) {
+  if (run.agent !== 'codex') return run;
+  const legStart = events.findLastIndex((e) => e.type === 'user' && e.zenobotContinue);
+  const leg = events.slice(legStart + 1);
+  const legId = leg.findLast((e) => e.type === 'result' && e.session_id)?.session_id || leg.find((e) => e.type === 'system' && e.subtype === 'init' && e.session_id)?.session_id || null;
+  if (legId) run.sessionId = legId;
+  else if (!run.sessionId) run.sessionId = null;
+  let legErr = '';
+  try {
+    legErr = fs.readFileSync(runFile(projectDir, run.id, 'err')).subarray(run.errAt || 0).toString('utf8').trim();
+  } catch {}
+  const res = leg.findLast((e) => e.type === 'result');
+  // Codex stopped with an error event and no turn.failed: its message, not the stderr banner
+  const lastErr = res ? null : leg.findLast((e) => e.type === 'system' && e.subtype === 'agent_error')?.message;
+  if (lastErr && run.status === 'error' && !run.timedOut && !String(run.error || '').startsWith('failed to start')) run.error = String(lastErr).slice(0, 1000);
+  if (run.status !== 'success' && /not (signed|logged) in|please (sign|log) ?in|\bcodex login\b|401 Unauthorized|missing (bearer|api key)|no (api key|credentials)/i.test(`${res?.error || lastErr || ''}\n${legErr.slice(-4000)}`)) {
+    run.hint = CODEX_LOGIN_HINT;
+    if (run.status === 'error' && !String(run.error || '').includes(CODEX_LOGIN_HINT)) run.error = run.error ? `${run.error} · ${CODEX_LOGIN_HINT}` : CODEX_LOGIN_HINT;
+  }
+  return run;
+}
+
+/** Agent-specific extras after a run (Hermes, Antigravity, Codex); nothing for Claude Code. */
 export function finishAgent(projectDir, run, events) {
   finishHermes(projectDir, run, events);
+  finishCodex(projectDir, run, events);
   return finishAntigravity(projectDir, run, events);
 }
 
@@ -594,7 +753,7 @@ export function listRuns(projectDir) {
     run.id = id;
     trustRun(projectDir, run, ctx);
     if (readOnly) {
-      if (run.kind === 'session' && run.mode === 'chat' && !run.prompt && run.status !== 'running') continue;
+      if (run.kind === 'session' && run.mode === 'chat' && !run.prompt && !run.parentRunId && run.status !== 'running') continue;
       runs.push(run);
       continue;
     }
@@ -602,7 +761,8 @@ export function listRuns(projectDir) {
       // custom session (session.js): closed by the app that hosts it, summarized in the background
       if (run.mode === 'chat') {
         // a chat nobody wrote in is not listed (it may be open right now); a day later it is dropped
-        if (!run.prompt && run.status !== 'running') {
+        // (185: a branch is listed at once – it holds its parent's conversation; End drops it while it has nothing new)
+        if (!run.prompt && !run.parentRunId && run.status !== 'running') {
           if (Date.now() - Date.parse(run.startedAt) > 24 * 3600e3) deleteRun(projectDir, run.id);
           continue;
         }

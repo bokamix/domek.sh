@@ -1170,6 +1170,9 @@ pre.term-text { margin: 4px 0 0; padding: 0 2px; max-height: none; overflow: vis
 @media (hover: hover) { .chat-compact > summary:hover .cc-label { color: var(--dim); } }
 /* 179: the session went on in another conversation (/clear, /resume) – the same thin line, not foldable */
 .chat-newconv { display: flex; align-items: center; gap: 10px; padding: 6px 0 2px; color: var(--dim); font-weight: 500; }
+/* 185 e2: a branch's separator names its parent – may wrap on a phone (the lines keep a minimum) */
+.chat-branch .cc-label { white-space: normal; text-align: center; min-width: 0; max-width: 80%; overflow-wrap: anywhere; }
+.chat-branch .cc-line { min-width: 16px; }
 .chat-compact .cc-body { margin-top: 8px; padding: 8px 12px; border-left: 2px solid var(--border); color: var(--dim); font-size: 13px; max-height: 50vh; overflow: auto; overflow-wrap: anywhere; }
 .chat-working { align-self: flex-start; color: var(--dim); font-size: 13px; display: flex; align-items: center; gap: 8px; padding: 4px; }
 .dots { display: inline-flex; gap: 3px; }
@@ -4341,6 +4344,11 @@ body.zb-tree .tree-sess-main { display: flex; flex-direction: column; min-width:
 body.zb-tree .tree-sess-title { font-size: 12.5px; font-weight: 500; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 body.zb-tree .tree-sess-meta { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--faint); white-space: nowrap; overflow: hidden; }
 body.zb-tree .tree-sess-proj::before { content: '·'; margin-right: 5px; }
+/* 185: a branch under its parent – indented by its depth, a "↳" before its dot; "from: …" when the parent is closed */
+body.zb-tree #sidebar .tree-sess.tree-branch { padding-left: calc(7px + (var(--bd, 1) - 1) * 14px); }
+body.zb-tree .tree-branch-mark { flex: none; width: 10px; margin-right: -3px; font-size: 11px; line-height: 1; color: var(--faint); text-align: center; }
+body.zb-tree .tree-sess-from { overflow: hidden; text-overflow: ellipsis; max-width: 72px; color: var(--faint); }
+body.zb-tree .tree-sess-meta > .tree-sess-from:not(:first-child)::before { content: '·'; margin-right: 5px; }
 body.zb-tree .tree-sess-meta > .tree-sess-proj:first-child::before { content: none; margin: 0; }
 
 
@@ -5180,3 +5188,43 @@ button.tl-row { cursor: pointer; }
   .wn-old-sum { min-height: 52px; }
   .wn-old-date { display: none; }
 }
+
+/* ---------- 184: tokens and cost – the line above Settings and its sheet ---------- */
+.usage-bar { width: 100%; background: none; border: 0; font: inherit; color: var(--faint); font-size: var(--fs-xs); text-align: left; cursor: pointer; gap: 7px; padding: 5px 8px; margin-bottom: 2px; }
+.usage-bar .ic { color: var(--faint); display: inline-flex; }
+.usage-bar .ub-label { color: var(--dim); font-weight: 600; flex: none; }
+.usage-bar .ub-parts { display: flex; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.usage-bar .ub-parts > span + span::before { content: '·'; margin-right: 6px; color: var(--faint); }
+.usage-bar .ub-api { color: var(--text); font-weight: 600; }
+.usage-bar .ub-plan, .usage-bar .ub-unk { color: var(--faint); }
+@media (hover: hover) {
+  .usage-bar:hover { background: var(--s2, var(--panel2)); color: var(--dim); }
+}
+.usage-bar:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (max-width: 600px) {
+  #sidebar #usageBar { display: none; }
+}
+.usage-dlg { width: min(640px, calc(100vw - 32px)); }
+.us { display: flex; flex-direction: column; gap: 14px; }
+.us-seg { align-self: flex-start; }
+.us-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
+.us-tile { border: 1px solid var(--border); border-radius: var(--r2, 10px); padding: 10px 12px; min-width: 0; }
+.us-tile-label { font-size: var(--fs-xs); color: var(--faint); }
+.us-tile-value { font-size: 20px; font-weight: 650; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.us-tile-sub { font-size: var(--fs-xs); color: var(--faint); margin-top: 2px; }
+.us-t-plan .us-tile-value { color: var(--dim); }
+.us-t-unk .us-tile-value { color: var(--warn); }
+.us-notes { margin: 0; padding-left: 18px; font-size: var(--fs-xs); color: var(--faint); }
+.us-sec-title { font-size: 13px; font-weight: 600; margin: 4px 0 6px; }
+.us-table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.us-table th { text-align: left; font-weight: 500; font-size: var(--fs-xs); color: var(--faint); padding: 4px 6px; border-bottom: 1px solid var(--border); }
+.us-table td { padding: 6px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.us-table .num, .us-table .us-cost { text-align: right; white-space: nowrap; }
+.us-name span:first-child { display: block; overflow-wrap: anywhere; }
+.us-n { display: block; font-size: var(--fs-xs); color: var(--faint); }
+.us-cost > span { display: block; }
+.us-api { font-weight: 600; }
+.us-plan, .us-none { color: var(--faint); }
+.us-unk { color: var(--warn); }
+.us-empty { color: var(--faint); margin: 8px 0; }
+.us-foot { margin: 0; }

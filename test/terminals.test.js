@@ -344,6 +344,36 @@ test('idle: a PTY without input and output sleeps (064), End closes it and its e
   p.ws.close();
 });
 
+test('185 Branch: pty:open "branch" forks a live session under a new id – a new entry with its parent, the parent goes on', { skip }, async () => {
+  const { dir, srv } = await setup();
+  const p = await page(srv);
+  const r = await p.call('pty:open', [dir, 'session', 'claude', { cols: 80, rows: 24 }]);
+  assert.equal(r.ok, true, r.error);
+  await until(() => p.text(r.id).includes('ARGV'), 8000, 'parent started');
+  const parent = await until(() => listRuns(dir).find((y) => y.id === r.runId && y.sessionId), 8000, 'parent entry');
+  const b = await p.call('pty:open', [dir, 'branch', r.runId, { cols: 80, rows: 24 }]);
+  assert.equal(b.ok, true, b.error);
+  assert.notEqual(b.id, r.id);
+  assert.notEqual(b.runId, r.runId);
+  await until(() => p.text(b.id).includes('ARGV'), 8000, 'branch started');
+  const argv = JSON.parse(p.text(b.id).match(/ARGV (\[.*?\])/)[1]);
+  const entry = listRuns(dir).find((y) => y.id === b.runId);
+  const i = argv.indexOf('--resume');
+  assert.deepEqual(argv.slice(i, i + 5), ['--resume', parent.sessionId, '--fork-session', '--session-id', entry.sessionId]);
+  assert.notEqual(entry.sessionId, parent.sessionId);
+  assert.equal(entry.parentRunId, r.runId);
+  assert.equal(entry.status, 'running');
+  assert.match(entry.name, / · branch$/);
+  // closing the parent leaves the branch running
+  p.send({ t: 'pty:write', id: r.id, d: 'q\r' });
+  await until(() => p.exited(r.id), 10000, 'parent exit');
+  assert.ok(!p.exited(b.id));
+  assert.equal(listRuns(dir).find((y) => y.id === b.runId).status, 'running');
+  p.send({ t: 'pty:write', id: b.id, d: 'q\r' });
+  await until(() => p.exited(b.id), 10000, 'branch exit');
+  p.ws.close();
+});
+
 test('attach security: no token → 401, foreign Origin → 403, unknown id → refused, foreign project → refused', { skip }, async () => {
   const { srv } = await setup();
   const status = (headers) =>

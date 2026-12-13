@@ -40,6 +40,8 @@ if (ownPage) contextBridge.exposeInMainWorld('ccs', {
   deleteRun: (dir, runId) => ipcRenderer.invoke('ccs:deleteRun', dir, runId),
   acceptNote: (dir, runId, undo) => ipcRenderer.invoke('ccs:acceptNote', dir, runId, undo),
   renameSession: (dir, ref, name) => ipcRenderer.invoke('ccs:renameSession', dir, ref, name),
+  setUnreadMark: (key, on) => ipcRenderer.invoke('ccs:setUnreadMark', key, on), // 183
+  usage: (opts) => ipcRenderer.invoke('ccs:usage', opts), // 184: tokens and cost
   stopRun: (dir, runId) => ipcRenderer.invoke('ccs:stopRun', dir, runId),
   copyResume: (dir, runId) => ipcRenderer.invoke('ccs:copyResume', dir, runId),
   rescan: () => ipcRenderer.invoke('ccs:rescan'),

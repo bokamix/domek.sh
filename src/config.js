@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { parseSchedule } from './schedule.js';
 import { allowPushEntry } from './guard-commands.js';
 import { defaultCommand, globalConfig, updateGlobalConfig, fileConfig, repinAfterSave } from './registry.js';
-import { envVar, CONFIG_NAME, LEGACY_CONFIG_NAMES } from './brand.js';
+import { envVar, CONFIG_NAME, LEGACY_CONFIG_NAMES, experimentalCodex } from './brand.js';
 import { adapterOf, isAgentId } from './agents/index.js';
 import { projectConfigPath, hasProjectConfig, projectConfigExists, configInProject, inProjectConfigPath, externalConfigPath, ensureExternalProjectDir, migrateProject } from './migrate.js';
 
@@ -21,8 +21,11 @@ export const ID_RE = /^[a-z0-9._-]+$/;
  * Antigravity CLI (`agy`, 052 e2).
  */
 export const AGENTS = ['claude', 'hermes', 'antigravity'];
-/** Agents that can run a task (an automation): all of them. */
-export const TASK_AGENTS = AGENTS;
+/**
+ * Agents that can run a task (an automation): all of them + OpenAI Codex CLI (`codex`, 187 e1 – automations only;
+ * its live sessions, main agent and setup come in e2, as for Antigravity in 052).
+ */
+export const TASK_AGENTS = [...AGENTS, ...(experimentalCodex() ? ['codex'] : [])]; // 189: Codex only with DOMEK_EXPERIMENTAL_CODEX=1
 /**
  * Agents of a chat (chat.js: one headless run per message, files only) – Antigravity has live sessions only. A plain
  * list (this module loads before the registry); test/agent-adapters.test.js checks it against the adapters' chat part.
@@ -33,7 +36,7 @@ export const CHAT_AGENTS = ['claude', 'hermes'];
  * mode verified to block writes and shell in print mode, and no chat – its projects are reviewed by Claude Code.
  */
 export const reviewAgentFor = (main) => (CHAT_AGENTS.includes(main) ? main : 'claude');
-export const AGENT_LABELS = { claude: 'Claude Code', hermes: 'Hermes Agent', antigravity: 'Google Antigravity' };
+export const AGENT_LABELS = { claude: 'Claude Code', hermes: 'Hermes Agent', antigravity: 'Google Antigravity', codex: 'OpenAI Codex' };
 export const DEFAULTS = { agent: 'claude', permissionMode: 'auto', model: null, effort: null, verify: true, verifyModel: 'haiku', timeoutMin: 60 };
 
 // Declared outputs / inputs of an automation: what a run must deliver and what it needs from a human.
@@ -310,6 +313,8 @@ export function normalizeFiles(raw) {
 export const defaultHermesCommand = () => envVar('HERMES_BIN') || 'hermes';
 /** Google Antigravity CLI: DOMEK_AGY_BIN (tests) or "agy" on PATH; a task's own "command" overrides it. */
 export const defaultAntigravityCommand = () => envVar('AGY_BIN') || 'agy';
+/** OpenAI Codex CLI: DOMEK_CODEX_BIN (tests) or "codex" on PATH; a task's own "command" overrides it. */
+export const defaultCodexCommand = () => envVar('CODEX_BIN') || 'codex';
 /** The CLI of a task agent other than Claude Code (whose command is the project's "command"). */
 export const agentCommand = (agent) => (agent !== 'claude' && isAgentId(agent) ? adapterOf(agent).defaultCommand() : null);
 
@@ -400,8 +405,8 @@ export function normalize(config) {
       // started by POST /hooks/… on the daemon (see src/hooks.js); "schedule" is then optional
       webhook: s.webhook === true,
       agent,
-      // the top-level "command" is the Claude Code CLI; a Hermes / Antigravity task uses its own "command" or
-      // "hermes" / "agy"
+      // the top-level "command" is the Claude Code CLI; a Hermes / Antigravity / Codex task uses its own "command"
+      // or "hermes" / "agy" / "codex"
       command: s.command || agentCommand(agent) || claudeCommand,
       // the verifier always runs on Claude Code, whatever agent ran the task
       claudeCommand,
@@ -455,7 +460,7 @@ export function normalize(config) {
     const aaf = s.allowAgentFiles ?? defaults.allowAgentFiles;
     if (aaf !== undefined && typeof aaf !== 'boolean') errs.push(`allowAgentFiles must be true or false, got ${JSON.stringify(aaf)}`);
     if (!TASK_AGENTS.includes(agent)) errs.push(`unknown agent "${agent}" (allowed: ${TASK_AGENTS.join(', ')})`);
-    // Hermes takes provider model names (e.g. "anthropic/claude-sonnet-4.6"), Antigravity its own slugs (`agy models`),
+    // Hermes takes provider model names (e.g. "anthropic/claude-sonnet-4.6"), Antigravity its own slugs (`agy models`), Codex OpenAI's,
     // so only Claude's are checked
     if (adapterOf(agent).freeModel) {
       if (entry.model != null && typeof entry.model !== 'string') errs.push('model must be text (a string)');

@@ -1,4 +1,4 @@
-// the registry of agent adapters – one module per agent (./claude.js, ./hermes.js, ./antigravity.js), listed
+// the registry of agent adapters – one module per agent (./claude.js, ./hermes.js, ./antigravity.js, ./codex.js), listed
 // here. A new agent = a new adapter file + its line below + its AGENT_SETUP entry (src/agents.js: install, sign-in,
 // the Agents screen). test/agent-adapters.test.js checks that every adapter has the fields in ADAPTER_CONTRACT.
 //
@@ -11,6 +11,11 @@
 import claude from './claude.js';
 import hermes from './hermes.js';
 import antigravity from './antigravity.js';
+import codex from './codex.js';
+import { experimentalCodex } from '../brand.js';
+
+// 189: Codex only with DOMEK_EXPERIMENTAL_CODEX=1 – without it "codex" is an unknown agent (as before 187)
+const CODEX_ON = experimentalCodex();
 
 // getters, not values: the adapters import modules that import this one back, so whichever module loads first, an
 // adapter may not be initialised yet while this file runs – it is looked up only when used
@@ -21,10 +26,11 @@ export const ADAPTERS = Object.freeze(
       claude: { get: () => claude, enumerable: true },
       hermes: { get: () => hermes, enumerable: true },
       antigravity: { get: () => antigravity, enumerable: true },
+      ...(CODEX_ON ? { codex: { get: () => codex, enumerable: true } } : {}),
     },
   ),
 );
-export const ADAPTER_IDS = Object.freeze(['claude', 'hermes', 'antigravity']);
+export const ADAPTER_IDS = Object.freeze(['claude', 'hermes', 'antigravity', ...(CODEX_ON ? ['codex'] : [])]);
 
 /** An agent id as given → the registry's id ('claude' for none / unknown / "shell"). */
 export const agentId = (a) => (typeof a === 'string' && Object.prototype.hasOwnProperty.call(ADAPTERS, a) ? a : 'claude');
@@ -46,6 +52,8 @@ export const ADAPTER_CONTRACT = Object.freeze({
   run: { functions: ['args', 'noSessionReason'], booleans: ['io', 'promptOnStdin', 'stderrPerLeg'] },
   // null = not for this agent (Claude Code reviews for it / no chat mode)
   review: { nullable: true, functions: ['args'], booleans: ['inlineFiles', 'stderrPerLeg'] },
+  // 185: Branch – a copy of a session's conversation under a new id; null = the agent has no such thing (hidden)
+  branch: { nullable: true, functions: ['args'] },
   chat: { nullable: true, arrays: ['modes'], strings: ['defaultMode'], booleans: ['toolLists', 'approvals', 'subagents', 'checkCommandAtStart'] },
   live: { strings: ['messagesSource'], booleans: ['needsSessionId', 'typeFirstMessage', 'idWhileRunning', 'screenQuestions'], functions: ['messages', 'subagentThread', 'firstPromptArgs'] },
   // background work (src/bg) – null until the harness has an adapter there (Hermes e4, Antigravity e5)
@@ -53,12 +61,17 @@ export const ADAPTER_CONTRACT = Object.freeze({
   bg: { nullable: true, functions: ['session', 'tasks', 'history'] },
 });
 
+/**
+ * 187 e1: an agent that runs automations only (adapter.taskOnly – Codex until its e2): no live session, no main
+ * agent, no AGENT_SETUP entry. Session paths check sessionAgentOk().
+ */
+export const sessionAgentOk = (a) => typeof a === 'string' && ADAPTER_IDS.includes(a) && !ADAPTERS[a].taskOnly;
 /** An id of the registry as given (no fallback to Claude): checks of what a caller asked for. */
 export const isAgentId = (a) => typeof a === 'string' && ADAPTER_IDS.includes(a);
 /** Agents with a chat mode (chat.js) / that can run check domek, in the registry's order. */
 export const chatAgentIds = () => ADAPTER_IDS.filter((id) => ADAPTERS[id].chat);
 export const reviewAgentIds = () => ADAPTER_IDS.filter((id) => ADAPTERS[id].review);
-/** "claude, hermes, antigravity" – the ids for an error message. */
+/** "claude, hermes, antigravity, codex" – the ids for an error message. */
 export const idList = (ids = ADAPTER_IDS) => ids.join(', ');
 
 /** What the desktop page knows of every agent (it does not import src/ – FORM_OPTIONS.agents). */

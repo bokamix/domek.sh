@@ -679,7 +679,94 @@ function trackBackgroundAttention() {
   });
 }
 /** 151 e2: a live session whose last reply nobody has looked at yet (its window was not on screen). */
-const unreadOf = (a) => !!a && unreadTabs.has(window.zbSideTree?.tabKeyOf(a) || '');
+const unreadOf = (a) => !!a && (unreadTabs.has(window.zbSideTree?.tabKeyOf(a) || '') || isMarkedUnread(a));
+
+// ---------- 183: Mark as unread – by hand, kept by the server (src/unread-marks.js), shared with the phone ----------
+// The server's list comes with every `active` answer (state.act.unreadMarks); a change made here wins until the server
+// has it (marksLocal), so a poll answered before the write does not blink the dot back. Looks = the "unread" state.
+const marksLocal = new Map(); // mark key → true / false (sent, not confirmed yet)
+const markKeyOf = (a) => window.zbSideTree?.markKeyOf?.(a) || null;
+const canMarkUnread = (a) => !!markKeyOf(a) && !!window.ccs?.setUnreadMark && a.type !== 'run';
+function isMarkedUnread(a) {
+  const k = markKeyOf(a);
+  if (!k) return false;
+  return marksLocal.has(k) ? marksLocal.get(k) : (state.act?.unreadMarks || []).includes(k);
+}
+/** on: Mark as unread; off: Mark as read – also what opening the session does (a no-op when it has no mark). */
+function setMarkedUnread(a, on) {
+  const k = markKeyOf(a);
+  if (!k || !window.ccs?.setUnreadMark || isMarkedUnread(a) === !!on) return;
+  marksLocal.set(k, !!on);
+  const repaint = () => (renderTabbar(), renderLive(), renderSidebar());
+  Promise.resolve(window.ccs.setUnreadMark(k, !!on))
+    .then((r) => {
+      if (r?.ok && Array.isArray(r.marks) && state.act) state.act.unreadMarks = r.marks;
+      else if (r && r.ok === false) toast(r.error || 'Could not save the mark', 'err');
+    })
+    .catch(() => toast('Could not save the mark', 'err'))
+    .finally(() => {
+      if (marksLocal.get(k) === !!on) marksLocal.delete(k);
+      repaint();
+    });
+  repaint();
+}
+/** the menu item: Mark as unread / Mark as read (null where there is nothing to mark). */
+function markUnreadItem(a, label = menuItem) {
+  if (!a || !canMarkUnread(a)) return null;
+  const marked = isMarkedUnread(a);
+  return [label === menuItem ? menuItem(marked ? 'Mark as read' : 'Mark as unread', marked ? null : 'Come back to it later – the dot stays until you open it') : label(marked ? 'check' : 'dot', marked ? 'Mark as read' : 'Mark as unread'), () => setMarkedUnread(a, !marked)];
+}
+// ---------- 185: Branch – a new session that starts as a copy of this one's conversation, under it in the left column ----------
+/**
+ * what Branch would fork: { dir, runId, type: 'chat' | 'term', title } of a row / tab / the open terminal, or null.
+ * Only where the server said canBranch (its agent can fork – Claude Code – and there is a conversation); a tab or the
+ * terminal head asks its row in the Active list. Not for the Assistant's conversations.
+ */
+function branchTarget(a) {
+  if (!a || !a.dir || window.zbAssistant?.isDir(a.dir)) return null;
+  const id = a.runId || (a.type === 'chat' ? a.id : null);
+  if (!id) return null;
+  const row = Object.prototype.hasOwnProperty.call(a, 'canBranch') ? a : (state.act?.active || []).find((x) => x.dir === a.dir && x.runId === id) || null;
+  if (!row?.canBranch) return null;
+  return { dir: a.dir, runId: id, type: a.type === 'chat' || row.type === 'chat' ? 'chat' : 'term', title: row.title || a.title || '' };
+}
+/** the parent's title of a branch row – its row now (a rename shows), else the name it had when the branch was made. */
+function branchParentTitle(a) {
+  const p = a?.parent;
+  if (!p) return '';
+  const row = (state.act?.active || []).find((x) => x.dir === a.dir && x.runId === p.runId);
+  return plainTitle(row?.title || p.title || 'another session');
+}
+const branching = new Set(); // dir\nrunId of a Branch on its way – a double click makes one branch
+async function branchSession(b) {
+  if (!b) return;
+  if (offline()) return toast(OFFLINE_TEXT, 'warn');
+  const k = `${b.dir}\n${b.runId}`;
+  if (branching.has(k)) return;
+  branching.add(k);
+  setTimeout(() => branching.delete(k), 1500);
+  if (b.type === 'chat') {
+    let r;
+    try {
+      r = await window.ccs.chatStart(b.dir, { branchOf: b.runId });
+    } catch (e) {
+      r = { ok: false, error: e.message };
+    }
+    if (!r?.ok) return toast(r?.error || 'Could not branch this session', 'err');
+    openChat(b.dir, r.chatId);
+    return refresh();
+  }
+  if (state.dir !== b.dir) selectProject(b.dir); // the terminal opens in the session's project
+  return openTerm('branch', b.runId);
+}
+/** the menu item: Branch (null where the session cannot be branched). */
+function branchItem(a, label = menuItem) {
+  const b = branchTarget(a);
+  if (!b) return null;
+  return [label === menuItem ? menuItem('Branch', 'A new session with this conversation so far – it goes on by itself') : label('branch', 'Branch'), () => branchSession(b)];
+}
+/** every unread mark (automatic and by hand) – part of the lists' signatures. */
+const unreadSig = () => `${[...unreadTabs].join('|')}#${(state.act?.unreadMarks || []).join('|')}#${[...marksLocal].join('|')}`;
 
 // ---------- 091: system notification "<agent> in <project> is waiting for you" ----------
 // The server turns new Inbox items (approval · question · request_input) into events (src/inbox-events.js) and hands
@@ -1425,31 +1512,37 @@ function treeSessionRow(a, { showProject = false, asst = false, home = false } =
   // 160: one line – the dot says the state (151 colours); the word only where you are needed (waiting for you, no
   // terminal), the rest in the tooltip
   const showStateWord = a.state === 'waiting' || a.state === 'detached';
+  // 185: a branch – indented under its parent (zbSideTree.nestBranches); without its parent in the list: "from: …"
+  const depth = a.branchDepth || 0;
+  const from = !depth && a.parent ? branchParentTitle(a) : '';
   const row = h(
     'div',
     {
-      class: `side-row tree-sess st-${a.state}${on ? ' sel' : ''}${endOk ? ' has-end' : ''}${asst ? ' asst-sess' : ''}${home ? ' home-run' : ''}${asst && a.current ? ' asst-current' : ''}`,
+      class: `side-row tree-sess st-${a.state}${on ? ' sel' : ''}${endOk ? ' has-end' : ''}${asst ? ' asst-sess' : ''}${home ? ' home-run' : ''}${asst && a.current ? ' asst-current' : ''}${depth ? ' tree-branch' : ''}${a.parent ? ' is-branch' : ''}`,
+      ...(depth ? { style: `--bd:${depth}`, 'data-depth': String(depth) } : {}),
       ...kbRow(`tsess:${a.type}:${a.dir}:${a.runId || a.pty || a.title}`),
       'data-type': a.type,
       'data-state': a.state,
       ...(asst ? { 'data-chat': a.runId } : {}),
       title: asst ? `${plainTitle(a.title)}\nAssistant · ${a.state === 'ended' ? 'ended – a message continues it' : stLabel}` : `${plainTitle(a.title)}\n${a.project} · ${TYPE_TXT[a.type] || a.type} · ${stLabel}`,
       onclick: () => (asst ? openAssistant({ chatId: a.runId }) : openActive(a)),
-      ...holdToRename(tg, endOk ? rowMenu(a, tg) : null),
+      ...holdToRename(tg, rowMenu(a, tg, endOk), () => sessMenuItems(a, tg, endOk)), // 183: right-click – Mark as unread · Rename · End
     },
+    depth ? h('span', { class: 'tree-branch-mark', 'aria-hidden': 'true' }, '↳') : null,
     stateMark(a.state, { unread, dotOnly: true }),
     asst ? h('span', { class: 'tree-ag agent-asst', title: 'Assistant', 'aria-hidden': 'true' }, I('sparkle', 10)) : treeAgentPill(a),
     h(
       'span',
       { class: 'tree-sess-main' },
       h('span', { class: 'tree-sess-title' }, plainTitle(a.title)),
-      showProject || showStateWord || a.origin
+      showProject || showStateWord || a.origin || from
         ? h(
             'span',
             { class: 'tree-sess-meta' },
             // 160: the short word – the title keeps its room ("waiting for you" whole in the tooltip)
             showStateWord ? h('span', { class: `st-txt ss ${window.zbCalm.sessState(a.state, { unread })?.cls || ''}` }, a.state === 'waiting' ? 'waiting' : stLabel) : null,
             showProject && a.project ? h('span', { class: 'tree-sess-proj' }, a.project) : null,
+            from ? h('span', { class: 'tree-sess-from', title: `Branched from “${from}”` }, `from: ${from}`) : null,
             originTag(a.origin, 'small'),
           )
         : null,
@@ -1457,7 +1550,7 @@ function treeSessionRow(a, { showProject = false, asst = false, home = false } =
     h('span', { class: 'side-time', 'data-since': sinceOf(a) }),
     actsEl,
   );
-  return tickTimes(withSig(row, { ...a, lastAt: null }, on, showProject));
+  return tickTimes(withSig(row, { ...a, lastAt: null }, on, showProject, unread));
 }
 /** 160: the arrow's place in a row without one – every icon and name of the left column in one line. */
 const chevSlot = () => h('span', { class: 'tree-chev slot', 'aria-hidden': 'true' });
@@ -1507,7 +1600,9 @@ function renderSidebar() {
   // 172: alphabetical, the same order collapsed, expanded, filtered – a state change never moves a row
   const act = state.act;
   const seen = window.zbProjSplit?.seenFromActivity(act);
-  const ordered = window.zbProjSplit ? window.zbProjSplit.order(ps) : [...ps].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base' }));
+  // 188: projects with sessions under them (the same rows the tree draws: Active without the home ones) go on top
+  const withSessions = new Set((act?.active || []).filter((a) => !a.home && a.dir).map((a) => a.dir));
+  const ordered = window.zbProjSplit ? window.zbProjSplit.order(ps, { withSessions }) :[...ps].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base' }));
   const cut = window.zbProjSplit
     ? window.zbProjSplit.split(ordered, {
         now: Date.now(),
@@ -2548,6 +2643,8 @@ window.zbWhatsNew?.init({
 });
 $('whatsNewBtn')?.addEventListener('click', () => (setDrawer(false), window.zbWhatsNew?.open()));
 if (!window.ccs.whatsNew) $('whatsNewBtn')?.classList.add('hidden'); // an older server under this page
+// ---------- 184: tokens and cost (desktop/renderer/usage.js) – the line above Settings and its sheet ----------
+window.zbUsage?.init({ h, I, openModal: (d) => openModal(d), closeModal: () => closeModal(), dialogBox: (...a) => dialogBox(...a), isPhone: () => isPhone() });
 // ---------- 168 e2: the Assistant (desktop/renderer/assistant.js) – app.js opens its chat and gives it its helpers ----------
 /** Opens the Assistant's conversation (fresh: a new one – the old one's window closes, it stays in the history). */
 async function openAssistant(opts = {}) {
@@ -4194,6 +4291,7 @@ function activateTab(key) {
   tabs.active = next.key;
   delete next.auto; // looked at – an automatic tab becomes the user's (it no longer leaves by itself)
   unreadTabs.delete(next.key);
+  setMarkedUnread(next, false); // 183: opened – a mark by hand goes too
   setDrawer(false);
   let reload = false;
   // the window's project becomes the selected one (the Overview behind it, the sidebar) – and the bar shows its tabs
@@ -4489,8 +4587,9 @@ const holdLifted = () => {
 };
 document.addEventListener('pointerup', holdLifted, true);
 document.addEventListener('pointercancel', holdLifted, true);
-function holdToRename(tg, onHold = null) {
-  if (!tg && !onHold) return {};
+/** menu (183): a function giving the right-click menu's items (a mouse) – a finger's hold keeps onHold / Rename. */
+function holdToRename(tg, onHold = null, menu = null) {
+  if (!tg && !onHold && !menu) return {};
   let timer = null;
   let x = 0;
   let y = 0;
@@ -4500,7 +4599,7 @@ function holdToRename(tg, onHold = null) {
   };
   return {
     onpointerdown: (e) => {
-      if (e.pointerType !== 'touch') return;
+      if (e.pointerType !== 'touch' || (!tg && !onHold)) return;
       x = e.clientX;
       y = e.clientY;
       stop();
@@ -4517,7 +4616,9 @@ function holdToRename(tg, onHold = null) {
     onpointerup: stop,
     onpointercancel: stop,
     oncontextmenu: (e) => {
-      if (timer || holding()) e.preventDefault();
+      if (timer || holding()) return void e.preventDefault();
+      const items = menu ? menu() : [];
+      if (items.length) ctxMenu(e, items);
     },
   };
 }
@@ -4644,6 +4745,10 @@ function tabContextMenu(e, t) {
   ];
   const rn = renameTarget(t);
   if (rn) items.unshift([menuItem('Rename…'), () => renameDlg(rn)]);
+  const br = (t.type === 'term' || t.type === 'chat') && branchItem(t); // 185
+  if (br) items.unshift(br);
+  const mark = (t.type === 'term' || t.type === 'chat') && markUnreadItem(t); // 183
+  if (mark) items.unshift(mark);
   if (closedStack.size()) items.push([menuItem('Reopen closed tab', null, IS_MAC ? '⌘⇧T' : 'Ctrl+Shift+T'), reopenClosedTab]);
   ctxMenu(e, items);
 }
@@ -4660,7 +4765,7 @@ function renderTabbar() {
   const n = tabs.list.filter((t) => !isPinned(t)).length;
   const shown = barTabs();
   const short = !window.zbTabs.allScope(curTab());
-  const sig = JSON.stringify([shown.map((t) => [t.key, t.title, t.agent, liveStateOf(t), unreadTabs.has(t.key)]), tabs.active, state.dir, state.proj?.name]);
+  const sig = JSON.stringify([shown.map((t) => [t.key, t.title, t.agent, liveStateOf(t), unreadTabs.has(t.key), isMarkedUnread(t)]), tabs.active, state.dir, state.proj?.name]);
   if (sig === renderTabbar.sig) return;
   renderTabbar.sig = sig;
   // a tab that did not change stays the same node (patchKids) – one session changing its state does not rebuild
@@ -4670,7 +4775,7 @@ function renderTabbar() {
     shown.map((t, i) => {
       const st = liveStateOf(t);
       const on = t.key === tabs.active;
-      const unread = !on && unreadTabs.has(t.key);
+      const unread = (!on && unreadTabs.has(t.key)) || isMarkedUnread(t); // 183: a mark by hand shows on the open tab too
       const label = tabLabel(t);
       const pin = isPinned(t);
       const el = h(
@@ -4779,13 +4884,36 @@ function endRow(a) {
   confirmDlg(`End this chat (${a.title})? It is summarized in the history; a new message continues it later.`, 'End session', async () => afterChatEnd(a.dir, a.runId, await window.ccs.chatEnd(a.dir, a.runId), { reopen: false }));
 }
 const endBtn = (a) => (endable(a) ? h('button', { class: 'btn ghost tiny end-btn', title: 'End session', 'aria-label': 'End session', onclick: (e) => (e.stopPropagation(), endRow(a)) }, I('close', 14)) : null);
-/** Phone: holding a row opens its menu (Rename · End session) – a row that cannot be ended renames at once. */
-function rowMenu(a, tg) {
-  if (!endable(a)) return tg ? () => renameDlg(tg) : null;
-  return () =>
+/**
+ * Phone: holding a row opens its menu (183: Mark as unread / read · Rename · End session) – a row with nothing but a
+ * name renames at once.
+ */
+function rowMenu(a, tg, endOk = endable(a)) {
+  const mark = canMarkUnread(a);
+  const br = branchTarget(a); // 185
+  if (!endOk && !mark && !br) return tg ? () => renameDlg(tg) : null;
+  return () => {
+    const marked = isMarkedUnread(a);
     openModal(
-      dialogBox(a.title, h('div', { class: 'row-menu' }, tg ? h('button', { class: 'btn', onclick: () => (closeModal(), renameDlg(tg)) }, I('edit'), 'Rename') : null, h('button', { class: 'btn danger', onclick: () => (closeModal(), endRow(a)) }, I('close'), 'End session')), null, 'small'),
+      dialogBox(
+        a.title,
+        h(
+          'div',
+          { class: 'row-menu' },
+          mark ? h('button', { class: 'btn mark-unread', onclick: () => (closeModal(), setMarkedUnread(a, !marked)) }, I(marked ? 'check' : 'dot'), marked ? 'Mark as read' : 'Mark as unread') : null,
+          br ? h('button', { class: 'btn branch-sess', onclick: () => (closeModal(), branchSession(br)) }, I('branch'), 'Branch') : null,
+          tg ? h('button', { class: 'btn', onclick: () => (closeModal(), renameDlg(tg)) }, I('edit'), 'Rename') : null,
+          endOk ? h('button', { class: 'btn danger', onclick: () => (closeModal(), endRow(a)) }, I('close'), 'End session') : null,
+        ),
+        null,
+        'small',
+      ),
     );
+  };
+}
+/** 183: a session row's right-click menu (desktop) – the same as the phone's hold. */
+function sessMenuItems(a, tg, endOk = endable(a)) {
+  return [markUnreadItem(a), branchItem(a), tg ? [menuItem('Rename…'), () => renameDlg(tg)] : null, endOk ? [menuItem('End session'), () => endRow(a)] : null].filter(Boolean);
 }
 /** The tab of an Active item (141: the same for a click and an automatic tab – one key). */
 function tabForActive(a) {
@@ -4913,7 +5041,7 @@ function renderLive() {
   const homeRuns = (act?.active || []).filter((a) => a.home);
   const kidsN = aChats.length + homeRuns.length;
   const asstShown = !ux.getPref?.('asstSideClosed');
-  const sig = JSON.stringify([treeMode, n, (act?.active || []).map((a) => [a.type, a.dir, a.runId, a.pty, a.state, a.title]), (act?.recent || []).map((a) => [a.runId, a.title, !!a.open]), act?.recentMore || 0, tabs.active, cont ? [cont.from, cont.item.type, cont.item.dir, cont.item.runId, cont.item.pty, cont.item.state] : null, [...unreadTabs].join('|'), asst ? [aChats.map((c) => [c.runId, c.state, c.title, c.current]), asst.more, asstShown] : null]);
+  const sig = JSON.stringify([treeMode, n, (act?.active || []).map((a) => [a.type, a.dir, a.runId, a.pty, a.state, a.title]), (act?.recent || []).map((a) => [a.runId, a.title, !!a.open]), act?.recentMore || 0, tabs.active, cont ? [cont.from, cont.item.type, cont.item.dir, cont.item.runId, cont.item.pty, cont.item.state] : null, unreadSig(), asst ? [aChats.map((c) => [c.runId, c.state, c.title, c.current]), asst.more, asstShown] : null]);
   const ticks = () => tickTimes($('sidebar'));
   if (sig === renderLive.sig) return ticks();
   renderLive.sig = sig;
@@ -5022,7 +5150,7 @@ function renderLive() {
           // no glowing frame – the state is a dot + a word; only "waiting for you" and the open window stand out
           const row = h(
             'div',
-            { class: `side-row act-row st-${a.state}${on ? ' sel' : ''}${endable(a) ? ' has-end' : ''}`, ...kbRow(`act:${a.type}:${a.dir}:${a.runId || a.id || a.title}`), 'data-type': a.type, 'data-state': a.state, title: `${plainTitle(a.title)}\n${a.project} · ${TYPE_TXT[a.type] || a.type} · ${STATE_TXT[a.state] || a.state}`, onclick: () => openActive(a), ...holdToRename(tg, rowMenu(a, tg)) },
+            { class: `side-row act-row st-${a.state}${on ? ' sel' : ''}${endable(a) ? ' has-end' : ''}`, ...kbRow(`act:${a.type}:${a.dir}:${a.runId || a.id || a.title}`), 'data-type': a.type, 'data-state': a.state, title: `${plainTitle(a.title)}\n${a.project} · ${TYPE_TXT[a.type] || a.type} · ${STATE_TXT[a.state] || a.state}`, onclick: () => openActive(a), ...holdToRename(tg, rowMenu(a, tg), () => sessMenuItems(a, tg)) },
             projAvatar(a.project, a.agent, { run: a.type === 'run' }),
             // the title first; the state and the project under it, the type is the icon (and the tooltip)
             h('span', { class: 'side-main' }, h('span', { class: 'side-name' }, plainTitle(a.title)), h('span', { class: 'side-sub' }, stateMark(a.state, { unread }), h('span', { class: 'st-proj' }, a.project), originTag(a.origin, 'small'))),
@@ -5295,7 +5423,7 @@ function setPilotMore(where, on) {
   } catch {}
 }
 /** what the sections show beyond the view's own data – part of a view's signature */
-const pilotSig = () => [liveSig(), (state.act?.recent || []).map((a) => [a.dir, a.runId, a.title, a.finishedAt]), state.act?.inbox || 0, state.act?.inboxDirs, [...unreadTabs].join('|')];
+const pilotSig = () => [liveSig(), (state.act?.recent || []).map((a) => [a.dir, a.runId, a.title, a.finishedAt]), state.act?.inbox || 0, state.act?.inboxDirs, unreadSig()];
 function pilotOpen(x) {
   const it = x.item;
   if (x.kind === 'live') return openActive(it);
@@ -7486,8 +7614,20 @@ async function settingsDlg(initialTab = 'general') {
     h('div', { class: 'settings-sec hermes-settings' }, h('div', { class: 'set-title' }, h('span', { class: 'agent-ic agent-hermes' }, 'H'), 'Hermes Agent'), hermesBox),
   );
 
+  // 184: tokens and cost – the phone has no line under the left column, so the sheet opens from here too
+  const usageSec =
+    window.zbUsage && window.ccs.usage
+      ? h(
+          'div',
+          { class: 'settings-sec usage-settings' },
+          h('div', { class: 'set-title' }, 'Usage'),
+          h('div', { class: 'hs-row' }, h('button', { class: 'btn ghost small usage-open', type: 'button', onclick: () => window.zbUsage.open() }, I('usage', 14), 'Tokens and cost…')),
+          h('div', { class: 'hint' }, 'Today, 7 and 30 days – by project and by agent. Plan usage is shown as its API equivalent.'),
+          h('div', { class: 'set-sep' }),
+        )
+      : null;
   const panes = {
-    general: h('div', { class: 'set-pane' }, look, updatesSec(), notifSec),
+    general: h('div', { class: 'set-pane' }, look, usageSec, updatesSec(), notifSec),
     agents: h('div', { class: 'set-pane' }, agentsSec),
     sessions: h('div', { class: 'set-pane' }, statusSettings(), window.ccs.sessionSettings ? sessionSettingsSec() : null),
     voice: window.zbDictation ? h('div', { class: 'set-pane' }, window.zbDictation.settingsSection(null, { inDialog: true })) : null,
@@ -8801,6 +8941,9 @@ function entryNodes(entries, openTools, dir = null, sub = null) {
     } else if (e.type === 'mark' && e.kind === 'session') {
       // 179: the terminal went on in another conversation (/clear, /resume) – what came before stays above
       nodes.push(h('div', { class: 'chat-compact chat-newconv', role: 'separator', title: 'Claude Code started a new conversation in this terminal – the earlier one is above' }, h('span', { class: 'cc-line', 'aria-hidden': 'true' }), h('span', { class: 'cc-label' }, e.text || 'New conversation'), h('span', { class: 'cc-line', 'aria-hidden': 'true' })));
+    } else if (e.type === 'mark' && e.kind === 'branch') {
+      // 185 e2: a branch – the parent's conversation up to the branch is above; this session's own messages below
+      nodes.push(h('div', { class: 'chat-compact chat-newconv chat-branch', role: 'separator', title: 'This session is a branch – above: its parent’s conversation up to the branch (later messages of the parent are not shown)' }, h('span', { class: 'cc-line', 'aria-hidden': 'true' }), h('span', { class: 'cc-label' }, e.text || 'Branched'), h('span', { class: 'cc-line', 'aria-hidden': 'true' })));
     } else if (e.type === 'mark') nodes.push(h('div', { class: 'chat-meta chat-interrupted', title: e.text }, 'interrupted'));
     else if (e.type === 'note' && e.kind === 'hint') nodes.push(h('div', { class: 'chat-meta hint-note', role: 'note' }, h('span', { class: 'hint-ic', 'aria-hidden': 'true' }, 'i'), h('span', {}, e.text)));
     else if (e.type === 'note') nodes.push(h('div', { class: `chat-meta ${e.kind === 'stopped' ? 'muted' : 'err'}` }, e.kind === 'stopped' ? 'stopped' : e.text));
@@ -9670,11 +9813,14 @@ function afterChatEnd(dir, id, r, { reopen = true } = {}) {
 }
 /** the chat head's "⋯" menu – Rename (a chat with a history entry) and End session (an open chat with messages). */
 function chatMenuItems() {
-  const tg = renameTarget(tabs.list.find((t) => t.chat === chatV));
+  const tab = tabs.list.find((t) => t.chat === chatV);
+  const tg = renameTarget(tab);
   const canEnd = !chatV.ext && chatV.open && chatV.entries.length > 0;
+  const mark = tab ? markUnreadItem(tab, menuLabel) : null; // 183
   // 168 e2: the Assistant – a new conversation instead of a name
-  if (window.zbAssistant?.isDir(chatV.dir)) return [[menuLabel('plus', 'New conversation'), () => openAssistant({ fresh: true })], canEnd ? [menuLabel('close', 'End session'), endChatHead] : null].filter(Boolean);
-  return [tg ? [menuLabel('edit', 'Rename'), () => renameDlg(tg)] : null, canEnd ? [menuLabel('close', 'End session'), endChatHead] : null].filter(Boolean);
+  if (window.zbAssistant?.isDir(chatV.dir)) return [[menuLabel('plus', 'New conversation'), () => openAssistant({ fresh: true })], mark, canEnd ? [menuLabel('close', 'End session'), endChatHead] : null].filter(Boolean);
+  const br = tab ? branchItem(tab, menuLabel) : null; // 185
+  return [mark, br, tg ? [menuLabel('edit', 'Rename'), () => renameDlg(tg)] : null, canEnd ? [menuLabel('close', 'End session'), endChatHead] : null].filter(Boolean);
 }
 /** End session from the chat head – asked first, like the terminal's and Active's End (053). */
 function endChatHead() {
@@ -11075,6 +11221,10 @@ function termMenuItems() {
     [menuLabel('search', 'Find…'), () => openFindBar('term')],
     ...(term.mode === 'terminal' && term.t ? [[menuLabel('trash', 'Clear screen'), () => term.t?.clear()]] : []),
   ];
+  const mark = markUnreadItem({ type: 'term', pty: term.id, dir: term.dir, runId: term.runId }, menuLabel); // 183
+  if (mark) items.push(mark);
+  const br = branchItem({ type: 'term', pty: term.id, dir: term.dir, runId: term.runId }, menuLabel); // 185
+  if (br) items.push(br);
   if (term.runId) {
     const tg = { dir: term.dir, ref: term.runId, title: plainTitle(term.head?.title) };
     items.push([menuLabel('edit', 'Rename'), () => renameDlg(tg)]);
@@ -11116,7 +11266,7 @@ function showTermInfo(inst, r, kind) {
   // when it ends goes to the tooltip. Add / improve with Claude keeps its one-line instruction.
   const shell = inst.agent === 'shell';
   inst.resumed = k === 'continue' || k === 'resume' || /\(continued\)\s*$/.test(r.title || '');
-  const sess = k === 'attach' || k === 'continue' || k === 'resume' || k === 'session';
+  const sess = k === 'attach' || k === 'continue' || k === 'resume' || k === 'session' || k === 'branch';
   inst.stateText = sess ? '' : 'saves → returns here automatically';
   inst.stateTip = !sess ? '' : shell ? (k === 'continue' ? 'Continued – a new shell under the saved output. Kept in the history, not summarized.' : 'Kept in the history, not summarized.') : 'Summarized in the history when it ends – can be continued later.';
   if (inst === term) paintTermHead();
@@ -11172,7 +11322,7 @@ async function openTerm(kind, ref) {
   terms.set(r.id, inst);
   showTermInfo(inst, r, kind);
   // the start view – the one picked last, else the phone Messages, the Mac Terminal
-  if (term === inst && kind === 'session') setTermMode(pickTermMode());
+  if (term === inst && (kind === 'session' || kind === 'branch')) setTermMode(pickTermMode());
   // 069 L (P2-5): "With Claude" (add / improve) – a conversation, so the phone starts in Messages, not the raw terminal;
   // what the project had before, to find the new entry once the skill saved it (onPtyReturned → helperReturned)
   if (kind === 'add' || kind === 'improve') {
@@ -11182,7 +11332,7 @@ async function openTerm(kind, ref) {
   // a program that prints nothing for a while: its (empty) screen rather than a skeleton forever
   inst.loadT = setTimeout(() => termLoaded(inst), 4000);
   openTab({ type: 'term', pty: r.id, dir: dir || null, runId: inst.runId, agent: inst.agent, title: r.title });
-  if (kind === 'session' || kind === 'continue' || kind === 'external' || kind === 'add' || kind === 'improve') refresh(); // add / improve have a history entry too
+  if (kind === 'session' || kind === 'branch' || kind === 'continue' || kind === 'external' || kind === 'add' || kind === 'improve') refresh(); // add / improve have a history entry too
 }
 const START_LABEL = { claude: 'Starting Claude Code', hermes: 'Starting Hermes', antigravity: 'Starting Antigravity', shell: 'Opening shell' };
 function startLabel(kind, ref) {
@@ -11191,6 +11341,7 @@ function startLabel(kind, ref) {
   if (kind === 'agent-connect') return `Connecting domek.sh tools to ${AGENT_NAMES[ref] || ref}`;
   if (kind === 'session') return START_LABEL[ref] || 'Starting the session';
   if (kind === 'continue' || kind === 'resume' || kind === 'external') return 'Resuming the session';
+  if (kind === 'branch') return 'Branching the session';
   if (kind === 'takeover') return 'Taking over the session';
   return 'Starting Claude Code'; // add / improve an automation with Claude
 }

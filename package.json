@@ -1,6 +1,6 @@
 {
   "name": "domek.sh",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "domek.sh – scheduled prompts for Claude Code (terminal UI, desktop app, web UI)",
   "keywords": [
     "claude-code",

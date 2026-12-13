@@ -60,6 +60,7 @@ export default {
   },
   // no file tools in its review: the instruction files go into the prompt
   review: { args: (run, usageFile, pre) => hermesReviewArgs(run, usageFile, pre), inlineFiles: true, stderrPerLeg: true },
+  branch: null, // 185: `hermes --help` has no fork of a session (--resume continues the same one) – Branch is hidden for it
   chat: {
     get modes() {
       return HERMES_CHAT_MODES;

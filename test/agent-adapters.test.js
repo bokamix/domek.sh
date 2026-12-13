@@ -39,12 +39,13 @@ Object.assign(process.env, {
   CLAUDE_CONFIG_DIR: path.join(tmp, 'claude'),
   HERMES_HOME: path.join(tmp, 'hermes'),
   ZENOBLUE_AGY_HOME: agyHome,
+  DOMEK_EXPERIMENTAL_CODEX: '1', // 189: Codex is in the registry only with the flag – the contract covers it too
 });
 
 const { ADAPTERS, ADAPTER_IDS, ADAPTER_CONTRACT, adapterOf, agentOf, chatAgentIds } = await import('../src/agents/index.js');
 const { CHAT_AGENTS, reviewAgentFor } = await import('../src/config.js');
 const { AGENT_SETUP, AGENT_IDS } = await import('../src/agents.js');
-const { AGENTS } = await import('../src/config.js');
+const { AGENTS, TASK_AGENTS } = await import('../src/config.js');
 const { saveConfig } = await import('../src/config.js');
 const { saveRun, dataDir } = await import('../src/store.js');
 const ext = await import('../src/external.js');
@@ -64,13 +65,21 @@ after(() => {
 
 test('contract: every agent of the registry has the required fields and functions, and an AGENT_SETUP entry', () => {
   assert.deepEqual([...ADAPTER_IDS], Object.keys(ADAPTERS));
-  assert.deepEqual([...ADAPTER_IDS].sort(), [...AGENT_IDS()].sort(), 'the registry and AGENT_SETUP list the same agents');
+  // 187 e1: an automations-only agent (taskOnly – Codex until e2) has no session part and no setup entry yet
+  const full = ADAPTER_IDS.filter((id) => !ADAPTERS[id].taskOnly);
+  assert.deepEqual([...full].sort(), [...AGENT_IDS()].sort(), 'the registry and AGENT_SETUP list the same agents');
   for (const id of ADAPTER_IDS) {
     const a = ADAPTERS[id];
     assert.equal(a.id, id);
-    assert.ok(AGENTS.includes(id), `${id} is a session agent in config.js`);
-    assert.ok(AGENT_SETUP[id], `${id} has an AGENT_SETUP entry`);
-    assert.equal(a.label, AGENT_SETUP[id].label, `${id}: one display name`);
+    assert.ok(TASK_AGENTS.includes(id), `${id} runs automations (config.js TASK_AGENTS)`);
+    if (a.taskOnly) {
+      assert.ok(!AGENTS.includes(id), `${id}: automations only – not a session agent yet`);
+      assert.equal(a.label, data.FORM_OPTIONS.agentLabels[id], `${id}: one display name`);
+    } else {
+      assert.ok(AGENTS.includes(id), `${id} is a session agent in config.js`);
+      assert.ok(AGENT_SETUP[id], `${id} has an AGENT_SETUP entry`);
+      assert.equal(a.label, AGENT_SETUP[id].label, `${id}: one display name`);
+    }
     // a section of the contract: strings (non-empty / optional), booleans, functions, arrays
     const check = (obj, spec, where) => {
       for (const k of spec.strings || []) assert.ok(typeof obj[k] === 'string' && obj[k], `${where}${k} is a string`);
@@ -93,7 +102,8 @@ test('contract: every agent of the registry has the required fields and function
     assert.equal(start.argv[0], parts[0]);
     assert.ok(start.argv.includes('--x'));
     const run = { id: 'r', sessionId: id === 'hermes' ? '20261130_100000_aa' : randomUUID(), name: 'n' };
-    assert.deepEqual(a.continueArgs({ parts, run }).slice(-2), ['--resume', run.sessionId]);
+    // (Codex resumes with a subcommand: codex resume <id>)
+    assert.deepEqual(a.continueArgs({ parts, run }).slice(-2), [id === 'codex' ? 'resume' : '--resume', run.sessionId]);
     assert.ok(a.wakeArgs({ parts, run, logPath: '/tmp/l' }).includes(run.sessionId));
     assert.equal(a.liveFirstPrompt(null), '');
   }
@@ -214,12 +224,13 @@ test('108: Antigravity sessions run outside Zeno Blue – listed for their folde
 });
 
 test('108: the sessions of every agent – in Zeno Blue and outside it – show in the project view and in the journal under their own agent', { skip: !sqlite && 'node:sqlite not available' }, async () => {
+  const SESSION_IDS = ADAPTER_IDS.filter((id) => !ADAPTERS[id].taskOnly); // (187 e1: Codex runs automations only)
   _resetJournalThrottle();
   const dir = project();
   const outside = {};
-  for (const id of ADAPTER_IDS) outside[id] = OUTSIDE[id](dir, `outside work of ${id}`);
+  for (const id of SESSION_IDS) outside[id] = OUTSIDE[id](dir, `outside work of ${id}`);
   // a domek.sh session of each agent (closed, summarized)
-  ADAPTER_IDS.forEach((id, i) =>
+  SESSION_IDS.forEach((id, i) =>
     saveRun(dir, { id: `20261207-0900${i}0-session-${id.slice(0, 4)}`, kind: 'session', trigger: 'custom', agent: id, name: `Custom session: zeno work of ${id}`, prompt: `zeno work of ${id}`, startedAt: iso(50), finishedAt: iso(45), status: 'success', recap: { state: 'done', summary: `summary of ${id}`, steps: [], files: [], todo: [] } }),
   );
   // an Antigravity session whose copy of the transcript is missing: the journal reads agy's own transcript
@@ -229,7 +240,7 @@ test('108: the sessions of every agent – in Zeno Blue and outside it – show 
 
   const hub = { dirs: () => [dir], engines: new Map([[dir, { schedules: [], command: 'claude', projectDir: dir }]]) };
   const rows = data.projectView(hub, dir).runs;
-  for (const id of ADAPTER_IDS) {
+  for (const id of SESSION_IDS) {
     assert.ok(rows.some((r) => r.kind === 'session' && r.agent === id && r.title === `zeno work of ${id}`), `Zeno session of ${id} listed`);
     const x = rows.find((r) => r.kind === 'external' && r.agent === id && r.sessionId === outside[id]);
     assert.ok(x, `outside session of ${id} listed`);
@@ -242,7 +253,7 @@ test('108: the sessions of every agent – in Zeno Blue and outside it – show 
   assert.equal(journalTick(dir).action, 'started');
   for (let i = 0; i < 200 && journalTick(dir).action === 'running'; i++) await new Promise((ok) => setTimeout(ok, 25));
   const input = fs.readFileSync(path.join(dir, 'last-input.txt'), 'utf8');
-  for (const id of ADAPTER_IDS) {
+  for (const id of SESSION_IDS) {
     const a = ADAPTERS[id];
     assert.ok(input.includes(`[terminal · ${a.short}] "Custom session: zeno work of ${id}"`), `journal names the Zeno session of ${id} as ${a.short}`);
     assert.ok(input.includes(`[${a.label} session started outside domek.sh] "outside work of ${id}"`), `journal names the outside session of ${id}`);

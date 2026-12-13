@@ -20,6 +20,7 @@ const SHELL = new Set([
   'plain-errors.js',
   'timeline.js',
   'whats-new.js',
+  'usage.js',
   'assistant.js',
   'msg-out.js',
   'dictation.js',

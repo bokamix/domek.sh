@@ -41,6 +41,8 @@
         <div class="side-foot">
           <!-- 056: one line only when something is wrong (schedules stop with the app, the server is unreachable) -->
           <div id="sideWarn" class="side-warn"></div>
+          <!-- 184: tokens and cost today – the sheet (7 / 30 days, by project and agent) on click; not on the phone -->
+          <button id="usageBar" class="side-row usage-bar hidden" type="button" aria-label="Usage and cost"></button>
           <!-- 160: one row of icons (the names in the tooltips) – the list above gets the room -->
           <div class="side-foot-row side-foot-icons">
             <!-- 099: a computer only (not a phone, not the Home Screen app) – the QR code that opens domek.sh on the phone -->
@@ -230,6 +232,7 @@
     <script src="plain-errors.js"></script>
     <script src="timeline.js"></script>
     <script src="whats-new.js"></script>
+    <script src="usage.js"></script>
     <script src="assistant.js"></script>
     <script src="msg-out.js"></script>
     <script src="qr.js"></script>

@@ -107,6 +107,40 @@ export function sessionPlan(dir, agentIn, extraArgs = []) {
   return { agent, argv, cwd: dir, run, title: newSessionTitle(), ...(logPath ? { logPath } : {}) };
 }
 
+/** 185: the default name of a branch – "<the parent's title> · branch" (renamed like any session). */
+export const branchName = (parent) => `${oneLine(sessionTitleOf(parent) || 'Session', 70)} · branch`;
+
+/**
+ * 185: the session a branch is made of – a history entry with a conversation of an agent that can fork one (Claude
+ * Code: `--resume <id> --fork-session`). → { parent, adapter } or throws with a sentence for the user.
+ */
+export function branchParent(dir, runId) {
+  const parent = readRun(dir, runId);
+  if (!parent || parent.agent === 'shell') throw new Error('this session cannot be branched');
+  const a = adapterOf(parent);
+  if (!a.branch) throw new Error(`${a.label} cannot branch a conversation – Branch is for Claude Code sessions`);
+  if (!validSessionId(parent.sessionId)) throw new Error('nothing to branch yet – send a message first');
+  if (a.id === 'claude' && !claudeTranscriptPath(parent.sessionId)) throw new Error('nothing to branch yet – send a message first');
+  return { parent, adapter: a };
+}
+/** the fields a branch keeps of its parent (the tree in the left column; the name for "from: …" once it is gone). */
+export const branchFields = (parent) => ({ name: branchName(parent), nameLocked: true, parentRunId: parent.id, parentSessionId: parent.sessionId, parentName: oneLine(sessionTitleOf(parent), 80) });
+
+/**
+ * 185: "Branch" on a terminal session – a new live session in the parent's folder that starts with the parent's
+ * conversation (a copy under a new id) and goes on by itself. The parent is not touched (it may be live).
+ */
+export function branchPlan(dir, runId) {
+  const { parent, adapter } = branchParent(dir, runId);
+  const p = sessionPlan(dir, adapter.id, adapter.branch.args(parent.sessionId));
+  const cwd = parent.cwd && fs.existsSync(parent.cwd) ? parent.cwd : dir; // the agent finds the conversation by its folder
+  Object.assign(p.run, branchFields(parent), { cwd });
+  p.cwd = cwd;
+  p.argv.push(...adapter.nameArgs(p.run));
+  p.title = p.run.name;
+  return p;
+}
+
 const hhmm = (at) => `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
 /** "New session · 14:32" (035 e3): a live session before its first prompt (was "Custom session · Claude Code"). */
 export const newSessionTitle = (at = new Date()) => `New session · ${hhmm(at)}`;
@@ -543,7 +577,7 @@ export function fromClaudeTranscript(text, { sidechain = false } = {}) {
     bgSignals.push({ type: 'notice', seq, at: info.at, id: n.id, tool: id, taskIds: n.taskIds, ...info });
   };
   let model = null;
-  const tokens = { input: 0, output: 0 };
+  const tokens = { input: 0, output: 0, cacheRead: 0 };
   let lastPrompt = null;
   let systemNotes = 0; // compact summaries and interruption notes – not prompts
   for (const line of String(text || '').split('\n')) {
@@ -649,6 +683,7 @@ export function fromClaudeTranscript(text, { sidechain = false } = {}) {
       if (u) {
         tokens.input += (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
         tokens.output += u.output_tokens || 0;
+        tokens.cacheRead += u.cache_read_input_tokens || 0; // 184: the cache hit rate in the usage sheet
       }
       if (keep.length) events.push({ type: 'assistant', message: { content: keep } });
     }

@@ -475,6 +475,8 @@
     deleteRun: api('deleteRun'),
     acceptNote: api('acceptNote'),
     renameSession: api('renameSession'),
+    setUnreadMark: api('setUnreadMark'), // 183
+    usage: api('usage'), // 184: tokens and cost
     stopRun: api('stopRun'),
     copyResume: async (dir, runId) => {
       const r = await call('copyResume', dir, runId);

@@ -147,6 +147,7 @@ export default {
   },
   // no read-only mode verified to block writes and shell in print mode – Claude Code reviews its projects
   review: null,
+  branch: null, // 185: no fork of a conversation in agy (none in its CLI) – Branch is hidden for it
   chat: null, // live sessions only (a terminal: agy --resume)
   live: {
     messagesSource: 'antigravity',

@@ -245,7 +245,7 @@ test('declared input: needs-input.json → waiting_input → answer → --conver
 });
 
 test('validation: "antigravity" is a task, session and main agent (free model names); no chat; review on Claude', () => {
-  assert.deepEqual(TASK_AGENTS, ['claude', 'hermes', 'antigravity']);
+  assert.deepEqual(TASK_AGENTS, ['claude', 'hermes', 'antigravity']); // (codex: 187, only with DOMEK_EXPERIMENTAL_CODEX=1 – 189)
   assert.ok(AGENTS.includes('antigravity'));
   assert.ok(!CHAT_AGENTS.includes('antigravity'));
   assert.equal(reviewAgentFor('antigravity'), 'claude');

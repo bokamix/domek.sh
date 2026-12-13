@@ -16,6 +16,10 @@ import { BG_ADAPTERS } from '../bg/index.js';
 
 const livePrompts = new Map(); // sessionId → { key, prompt, path }
 
+/** 185: a branch whose own transcript is not written yet (its parent's still is) – it is forked again, not resumed. */
+const unwrittenBranch = (run) => !!(run?.parentSessionId && UUID_RE.test(String(run.parentSessionId)) && !claudeTranscriptPath(run.sessionId) && claudeTranscriptPath(run.parentSessionId));
+const branchArgv = (run) => ['--resume', run.parentSessionId, '--fork-session', '--session-id', run.sessionId];
+
 export default {
   id: 'claude',
   label: 'Claude Code',
@@ -34,16 +38,28 @@ export default {
    */
   startArgs({ parts, extra }) {
     const own = claudeSessionArg(extra);
+    // 185: --resume <id> --fork-session = a copy under a new id – that id is given up front (--session-id, allowed by
+    // Claude Code only together with --fork-session), so Messages and "one engine per session" know it at once
+    if (own && extra.includes('--fork-session')) {
+      const i = extra.indexOf('--session-id');
+      if (i >= 0 && UUID_RE.test(String(extra[i + 1] || ''))) return { argv: [...parts, ...extra], sessionId: extra[i + 1] };
+      const sessionId = randomUUID();
+      return { argv: [...parts, ...extra, '--session-id', sessionId], sessionId };
+    }
     const sessionId = own ? own.id : randomUUID();
     return { argv: [...parts, ...extra, ...(own ? [] : ['--session-id', sessionId])], sessionId };
   },
   /** Continue a closed entry: the user's name goes with it (--name, 030). */
-  continueArgs: ({ parts, run }) => [...parts, ...claudeNameArgs(run), '--resume', run.sessionId],
+  continueArgs: ({ parts, run }) => [...parts, ...claudeNameArgs(run), ...(unwrittenBranch(run) ? branchArgv(run) : ['--resume', run.sessionId])],
   /** Wake a sleeping entry (064): --resume when its transcript exists, else the same id again (nothing was said). */
   wakeArgs({ parts, run }) {
     if (!run.sessionId) throw new Error('this session has no id – it cannot be resumed');
+    // 185: a branch nobody wrote in yet has no transcript of its own – it forks from its parent again (same new id)
+    if (unwrittenBranch(run)) return [...parts, ...claudeNameArgs(run), ...branchArgv(run)];
     return [...parts, ...claudeNameArgs(run), ...(claudeTranscriptPath(run.sessionId) ? ['--resume', run.sessionId] : ['--session-id', run.sessionId])];
   },
+  /** 185: Branch – `--resume <parent> --fork-session` (startArgs adds the new --session-id). */
+  branch: { args: (parentSessionId) => ['--resume', parentSessionId, '--fork-session'] },
   noSessionIdMessage: 'this session has no id – it cannot be continued',
   /** Extra arguments of a resumed automation run in a terminal (the entry's name). */
   nameArgs: (run) => claudeNameArgs(run),
