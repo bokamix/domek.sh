@@ -1,0 +1,66 @@
+// 181: errors in plain words (window.zbErr in desktop/renderer/plain-errors.js – pure, loaded with node:vm) + wiring
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+
+const ctx = {};
+vm.runInNewContext(fs.readFileSync(new URL('../desktop/renderer/plain-errors.js', import.meta.url), 'utf8'), ctx);
+const { explain, plain, short } = ctx.zbErr;
+
+test('known codes → a sentence + what to do, the code kept for Details', () => {
+  const e = explain('error_during_execution');
+  assert.equal(e.text, 'The agent stopped with an error');
+  assert.equal(e.fix, 'the transcript shows its last steps');
+  assert.equal(e.details, 'error_during_execution');
+  assert.equal(plain('error_during_execution'), 'The agent stopped with an error – the transcript shows its last steps');
+  assert.equal(short('error_max_turns'), 'The agent ran out of turns before it finished');
+  assert.equal(short('error_max_budget_usd'), 'The agent reached its spending limit');
+  assert.equal(short('hermes exit code 1'), 'Hermes Agent ended without an answer');
+  assert.equal(short('antigravity status FAILED'), 'Google Antigravity ended without an answer');
+  assert.equal(short('process exited without a result (code 1)'), 'The agent ended without an answer');
+  assert.equal(short('stopped (SIGTERM)'), 'The agent process stopped before it finished');
+  assert.equal(short('failed to start "/usr/local/bin/claude": spawn ENOENT'), 'Claude Code is not installed here');
+  assert.equal(short('failed to start "hermes": spawn EAGAIN'), 'Hermes Agent could not start');
+});
+
+test('cut to one line and inside a longer line', () => {
+  assert.equal(short('process exited without a result (cod…'), 'The agent ended without an answer');
+  assert.equal(short('2× in a row: error_during_execution'), '2× in a row: the agent stopped with an error');
+  assert.equal(short('error_during_execution · log in to it again'), 'The agent stopped with an error · log in to it again');
+  assert.equal(short('✗ error_during_execution'), '✗ The agent stopped with an error');
+  assert.equal(short('2× in a row: hermes exit code 1'), '2× in a row: Hermes Agent ended without an answer'); // a name keeps its capital
+});
+
+test('an unknown code → the general sentence, the code in Details', () => {
+  for (const raw of ['error_something_new', 'EPIPE', 'codex exit code 3', 'error']) {
+    const e = explain(raw);
+    assert.equal(e.text, 'Something went wrong', raw);
+    assert.equal(e.generic, true);
+    assert.equal(e.details, raw);
+  }
+  assert.equal(plain('error_something_new'), 'Something went wrong (error_something_new)');
+});
+
+test('a human text stays as it is (no Details)', () => {
+  for (const raw of ['Ended', 'eslint', 'Excellent', '404', 'git status clean', 'Done – 3 files changed', 'fly deploy failed – npm ERESOLVE could not resolve', 'the agent is logged out – log in to it again', 'timed out after 30 min – stopped', 'stopped by you', '']) {
+    const e = explain(raw);
+    assert.equal(e.text, raw);
+    assert.equal(e.details, null);
+  }
+});
+
+test('the old humanError rules: no server, not installed', () => {
+  assert.equal(plain('✗ Failed to fetch'), '✗ No connection to the server – try again when it is back');
+  assert.equal(plain('"claude" not found in PATH'), 'Claude Code is not installed here – Settings → Agents installs it');
+  assert.equal(plain('Hermes Agent ("hermes") was not found in PATH – it is not installed here'), 'Hermes Agent is not installed here – Settings → Agents installs it');
+});
+
+test('wiring: loaded before app.js, served and cached for the phone', () => {
+  const html = fs.readFileSync(new URL('../desktop/renderer/index.html', import.meta.url), 'utf8');
+  assert.ok(html.indexOf('plain-errors.js') > 0 && html.indexOf('plain-errors.js') < html.indexOf('src="app.js"'));
+  assert.match(fs.readFileSync(new URL('../src/serve.js', import.meta.url), 'utf8'), /'\/plain-errors\.js'/);
+  assert.match(fs.readFileSync(new URL('../desktop/renderer/pwa/sw.js', import.meta.url), 'utf8'), /'plain-errors\.js'/);
+  const app = fs.readFileSync(new URL('../desktop/renderer/app.js', import.meta.url), 'utf8');
+  assert.match(app, /function humanError\(text\) \{\n\s+return window\.zbErr/);
+});

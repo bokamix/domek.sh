@@ -27,43 +27,62 @@ const ago = (h) => new Date(NOW - h * 3600e3).toISOString();
 const P = (name, extra = {}) => ({ dir: `/u/me/${name}`, name, active: 0, ...extra });
 const names = (r) => J(r.list.map((p) => p.name));
 
-test('active in 48 h → shown; the rest behind "Show more (N)" in the same order', () => {
-  const ps = [P('old1', { lastActivity: ago(100) }), P('fresh', { lastActivity: ago(5) }), P('old2', { lastActivity: ago(49) }), P('edge', { lastActivity: ago(47.9) })];
+const DAY = 24;
+
+test('172: active in 7 days → shown; the rest behind "Show more (N)", in the list order', () => {
+  assert.equal(S.ACTIVE_DAYS, 7);
+  assert.equal(S.WINDOW_MS, 7 * 86400e3, 'one constant for the line');
+  const ps = S.order([P('old1', { lastActivity: ago(10 * DAY) }), P('fresh', { lastActivity: ago(5) }), P('old2', { lastActivity: ago(7 * DAY + 0.1) }), P('edge', { lastActivity: ago(7 * DAY - 0.1) }), P('two-days', { lastActivity: ago(49) })]);
   const r = S.split(ps, { now: NOW });
-  assert.deepEqual(names(r), ['fresh', 'edge']);
+  assert.deepEqual(names(r), ['edge', 'fresh', 'two-days'], '48 h is no longer the line – 7 days is');
   assert.equal(r.more, 2);
   assert.equal(r.expanded, false);
   const all = S.split(ps, { now: NOW, expanded: true });
-  assert.deepEqual(names(all), ['old1', 'fresh', 'old2', 'edge'], 'expanded: every project, the list order kept');
+  assert.deepEqual(names(all), ['edge', 'fresh', 'old1', 'old2', 'two-days'], 'expanded: every project, alphabetical');
   assert.equal(all.more, 2, '"Show less" still knows how many are extra');
   assert.equal(all.expanded, true);
 });
 
-test('always shown: selected, live session, running automation, Inbox, pending, pinned, newly added, fresh problem', () => {
+test('172: always shown: selected, live / open session (10 days old), running automation, Inbox, pending, pinned, newly added', () => {
   const ps = [
     P('sel', { lastActivity: ago(500) }),
-    P('live', { lastActivity: ago(500) }),
+    P('live', { lastActivity: ago(10 * DAY) }),
     P('running', { active: 1 }),
     P('inbox'),
     P('pending', { pending: true }),
     P('pin'),
-    P('added', { addedAt: ago(3) }),
-    P('problem', { lastProblem: { status: 'error', startedAt: ago(10) } }),
-    P('oldproblem', { lastProblem: { status: 'warning', startedAt: ago(72) }, recent: { warning: 1, error: 0 } }),
-    P('oldadded', { addedAt: ago(200) }),
+    P('added', { addedAt: ago(3 * DAY) }),
+    P('oldproblem', { lastProblem: { status: 'warning', startedAt: ago(8 * DAY) }, recent: { warning: 1, error: 0 } }),
+    P('oldadded', { addedAt: ago(8 * DAY) }),
     P('nothing'),
   ];
   const o = { now: NOW, selected: '/u/me/sel', live: new Set(['/u/me/live']), inbox: new Set(['/u/me/inbox']), pinned: new Set(['/u/me/pin']) };
-  const r = S.split(ps, o);
-  assert.deepEqual(names(r), ['sel', 'live', 'running', 'inbox', 'pending', 'pin', 'added', 'problem']);
+  const r = S.split(S.order(ps), o);
+  assert.deepEqual(names(r), ['added', 'inbox', 'live', 'pending', 'pin', 'running', 'sel']);
   assert.equal(r.more, 3, 'an old warning, an old folder and an idle project are under Show more');
   assert.equal(S.reason(ps[0], o, NOW), 'selected');
-  assert.equal(S.reason(ps[8], o, NOW), null, 'a warning older than 48 h does not keep the project on top');
+  assert.equal(S.reason(ps[1], o, NOW), 'live');
+  assert.equal(S.reason(ps[3], o, NOW), 'inbox');
+  assert.equal(S.reason(ps[7], o, NOW), null, 'a warning older than 7 days does not keep the project on top');
+});
+
+test('172: a state change or new activity never reorders; only crossing the 7-day line moves a project between the parts', () => {
+  const base = [P('Zeta', { lastActivity: ago(1) }), P('alpha', { lastActivity: ago(3 * DAY) }), P('Mid', { lastActivity: ago(6 * DAY) }), P('beta', { lastActivity: ago(9 * DAY) })];
+  const before = S.split(S.order(base), { now: NOW });
+  assert.deepEqual(names(before), ['alpha', 'Mid', 'Zeta']);
+  // beta gets a live session, Mid a fresh turn, Zeta goes quiet (but still inside 7 days): same rows, same order
+  const after = [P('Zeta', { lastActivity: ago(5 * DAY) }), P('alpha', { lastActivity: ago(3 * DAY) }), P('Mid', { lastActivity: ago(0.01) }), P('beta', { lastActivity: ago(9 * DAY) })];
+  const r = S.split(S.order(after), { now: NOW, live: new Set(['/u/me/beta']), selected: '/u/me/Zeta' });
+  assert.deepEqual(names(r), ['alpha', 'beta', 'Mid', 'Zeta'], 'beta joins in its alphabetical place, nobody else moves');
+  // a day and a half later Mid (6 days) is past the line and goes under Show more
+  const later = S.split(S.order(base), { now: NOW + 1.5 * 86400e3 });
+  assert.deepEqual(names(later), ['alpha', 'Zeta']);
+  assert.equal(later.more, 2);
 });
 
 test('activity seen only in the Active / Recent lists counts too (chat turn, ended session)', () => {
   const ps = [P('a', { lastActivity: ago(300) }), P('b', { lastActivity: ago(300) }), P('c')];
-  const seen = S.seenFromActivity({ active: [{ dir: '/u/me/a', lastAt: ago(1) }], recent: [{ dir: '/u/me/b', finishedAt: ago(60) }, { dir: '/u/me/c', startedAt: ago(2) }] });
+  const seen = S.seenFromActivity({ active: [{ dir: '/u/me/a', lastAt: ago(1) }], recent: [{ dir: '/u/me/b', finishedAt: ago(8 * DAY) }, { dir: '/u/me/c', startedAt: ago(2) }] });
   const r = S.split(ps, { now: NOW, seen });
   assert.deepEqual(names(r), ['a', 'c']);
   // the last run of the snapshot is a fallback for a project without lastActivity
@@ -71,7 +90,7 @@ test('activity seen only in the Active / Recent lists counts too (chat turn, end
 });
 
 test('nothing active → the 3 most recent projects, never an empty list', () => {
-  const ps = [P('p1', { lastActivity: ago(400) }), P('p2', { lastActivity: ago(100) }), P('p3'), P('p4', { lastActivity: ago(200) }), P('p5', { lastActivity: ago(300) })];
+  const ps = [P('p1', { lastActivity: ago(400) }), P('p2', { lastActivity: ago(200) }), P('p3'), P('p4', { lastActivity: ago(250) }), P('p5', { lastActivity: ago(300) })];
   const r = S.split(ps, { now: NOW });
   assert.deepEqual(names(r), ['p2', 'p4', 'p5'], 'the 3 newest, in list order');
   assert.equal(r.more, 2);
@@ -89,29 +108,31 @@ test('a filter text searches every project (name and path), the split ignored', 
   assert.deepEqual(names(S.split(ps, { now: NOW, query: 'zzz' })), []);
 });
 
-test('119 order: ★ first (by activity too), then the newest activity first, a tie / none → by name; stable', () => {
+test('172 order: alphabetical by name (case / accents ignored, Polish letters in place), a tie → folder; stable', () => {
   const ps = [
-    P('zeta'),
+    P('zeta', { lastActivity: ago(1) }),
+    P('Łódź'),
     P('old', { lastActivity: ago(200) }),
     P('chat', { lastActivity: ago(1) }),
-    P('alpha'),
-    P('run', { last: { startedAt: ago(5), finishedAt: ago(3) } }),
-    P('pinOld', { lastActivity: ago(500) }),
-    P('pinNew', { lastActivity: ago(10) }),
-    P('same2', { lastActivity: ago(50) }),
-    P('Same1', { lastActivity: ago(50) }),
-    P('ext'),
+    P('Alpha'),
+    P('lato'),
+    P('ćma'),
+    P('Cyrk'),
+    P('beta'),
+    { dir: '/x/beta', name: 'Beta' },
+    P('zebra'),
   ];
-  const o = { pinned: new Set(['/u/me/pinOld', '/u/me/pinNew']), seen: new Map([['/u/me/ext', NOW - 2 * 3600e3]]) };
-  const r = S.order(ps, o);
-  assert.deepEqual(J(r.map((p) => p.name)), ['pinNew', 'pinOld', 'chat', 'ext', 'run', 'Same1', 'same2', 'old', 'alpha', 'zeta']);
-  assert.deepEqual(J(S.order([...ps].reverse(), o).map((p) => p.dir)), J(r.map((p) => p.dir)), 'the input order does not matter – no jumping rows');
+  const r = S.order(ps);
+  // beta / Beta: a tie (base) → by folder, /u/… before /x/…
+  const want = ['Alpha', 'beta', 'Beta', 'chat', 'ćma', 'Cyrk', 'lato', 'Łódź', 'old', 'zebra', 'zeta'];
+  assert.deepEqual(J(r.map((p) => p.name)), want);
+  assert.deepEqual(J(S.order([...ps].reverse()).map((p) => p.dir)), J(r.map((p) => p.dir)), 'the input order does not matter – no jumping rows');
   assert.equal(ps[0].name, 'zeta', 'the input is not sorted in place');
   // the split keeps the order (collapsed, expanded, filtered); the selected one is not moved up
-  const cut = S.split(r, { now: NOW, selected: '/u/me/zeta', pinned: o.pinned, seen: o.seen });
-  assert.deepEqual(names(cut), ['pinNew', 'pinOld', 'chat', 'ext', 'run', 'zeta']);
-  assert.deepEqual(names(S.split(r, { now: NOW, pinned: o.pinned, seen: o.seen, expanded: true })), J(r.map((p) => p.name)));
-  assert.deepEqual(names(S.split(r, { now: NOW, query: 'a' })), ['chat', 'Same1', 'same2', 'alpha', 'zeta']);
+  const cut = S.split(r, { now: NOW, selected: '/u/me/zeta', pinned: new Set(['/u/me/old']) });
+  assert.deepEqual(names(cut), ['chat', 'old', 'zeta'], 'neither ★ nor the selection moves a row');
+  assert.deepEqual(names(S.split(r, { now: NOW, expanded: true })), want);
+  assert.deepEqual(names(S.split(r, { now: NOW, query: 'a' })), ['Alpha', 'beta', 'Beta', 'chat', 'ćma', 'lato', 'zebra', 'zeta']);
 });
 
 test('119 TUI / `zenoblue projects`: sortByActivity – newest first, a tie / none → folder name', async () => {
@@ -129,6 +150,35 @@ test('119 TUI / `zenoblue projects`: sortByActivity – newest first, a tie / no
   assert.match(fs.readFileSync(new URL('../bin/domek.js', import.meta.url), 'utf8'), /sortByActivity\(dirs\.map/, '`zenoblue projects` is sorted');
 });
 
+test('164: sessions under a project keep a fixed order (start time) – state and lastAt never move a row; no older-idle fold', () => {
+  const T = ctx.window.zbSideTree;
+  const sess = (id, startedH, extra = {}) => ({ type: 'term', pty: id, runId: id, dir: '/u/me/app', project: 'app', agent: 'claude', title: `S ${id}`, state: 'idle', startedAt: ago(startedH), ...extra });
+  const ids = (list) => J(T.groupByProject(list, { now: NOW, visibleDirs: ['/u/me/app'] }).byDir.get('/u/me/app').items.map((x) => x.runId));
+  const base = [sess('old', 30), sess('mid', 3), sess('new', 0.2), sess('day', 24)];
+  const want = ['new', 'mid', 'day', 'old'];
+  assert.deepEqual(ids(base), want, 'the newest started on top');
+  // every state change and a fresh turn (lastAt) on the old ones: the same order
+  const moved = [
+    sess('old', 30, { state: 'waiting', lastAt: ago(0.01) }),
+    sess('mid', 3, { state: 'sleeping' }),
+    sess('new', 0.2, { state: 'idle', lastAt: ago(0.1) }),
+    sess('day', 24, { state: 'working', lastAt: ago(0) }),
+  ];
+  assert.deepEqual(ids(moved), want, 'state / lastAt do not reorder');
+  assert.deepEqual(ids([...moved].reverse()), want, 'the input order does not matter');
+  // a tie on start → title, then key; `since` (catch-up items) counts as the start too
+  const tie = [sess('b', 1, { title: 'Same' }), sess('a', 1, { title: 'Same' }), sess('z', 1, { title: 'Alpha' }), { ...sess('s', 0), startedAt: undefined, since: ago(0.5) }];
+  assert.deepEqual(ids(tie), ['s', 'z', 'a', 'b']);
+  // no fold: a project of only 30 h idle sessions shows them all and stays open
+  const g = T.groupByProject([sess('x', 30), sess('y', 40)], { now: NOW, visibleDirs: ['/u/me/app'] }).byDir.get('/u/me/app');
+  assert.equal(g.items.length, 2);
+  assert.equal(g.expanded, true);
+  assert.equal(g.staleItems, undefined);
+  assert.equal(g.freshItems, undefined);
+  const app = fs.readFileSync(new URL('../desktop/renderer/app.js', import.meta.url), 'utf8');
+  assert.equal(/older idle'|tree-idle-fold|sideTreeIdleOpen|freshItems|staleItems/.test(app), false, 'the sidebar has no older-idle fold');
+});
+
 test('wiring: script before app.js, served by serve and cached by the PWA; the sidebar uses it and remembers Show more', () => {
   const html = fs.readFileSync(new URL('../desktop/renderer/index.html', import.meta.url), 'utf8');
   assert.ok(html.indexOf('project-split.js') > 0 && html.indexOf('project-split.js') < html.indexOf('src="app.js"'));
@@ -136,7 +186,7 @@ test('wiring: script before app.js, served by serve and cached by the PWA; the s
   assert.match(fs.readFileSync(new URL('../desktop/renderer/pwa/sw.js', import.meta.url), 'utf8'), /'project-split\.js'/);
   const app = fs.readFileSync(new URL('../desktop/renderer/app.js', import.meta.url), 'utf8');
   assert.match(app, /zbProjSplit\.split\(/);
-  assert.match(app, /zbProjSplit\.order\(ps/, '119: the sidebar is sorted by activity');
+  assert.match(app, /zbProjSplit\.order\(ps\)/, '172: the sidebar is sorted alphabetically');
   assert.match(app, /setPref\?\.\('projShowAll'/, 'the expanded state is a pref (localStorage)');
   assert.match(app, /Show more \(\$\{cut\.more\}\)/);
 });

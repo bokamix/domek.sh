@@ -222,13 +222,15 @@ export function removeApprovals(chatId) {
  * The --mcp-config file for one chat (rewritten before every message: the right node binary for this server – the
  * desktop app runs on Electron, hence ELECTRON_RUN_AS_NODE – and nothing the session could have changed).
  */
-export function writeMcpConfig(chatId, { execPath = process.execPath } = {}) {
+export function writeMcpConfig(chatId, { execPath = process.execPath, extra = null } = {}) {
   const file = path.join(approvalDir(chatId, true), 'mcp.json');
   const env = { ELECTRON_RUN_AS_NODE: '1', DOMEK_APPROVE_CHAT: chatId };
   // the MCP server must use the same per-user folder as this process (also when it is the default ~/.domek)
   env.DOMEK_HOME = envVar('HOME') || homeDir();
   if (envVar('APPROVE_TIMEOUT_MS')) env.DOMEK_APPROVE_TIMEOUT_MS = envVar('APPROVE_TIMEOUT_MS');
-  writeAtomic(file, { mcpServers: { [APPROVE_SERVER]: { type: 'stdio', command: execPath, args: [APPROVE_SCRIPT, '--chat', chatId], env } } });
+  // extra: more servers of this chat (168: domek-control of the Assistant) – never under the approve server's name
+  const more = extra && typeof extra === 'object' ? Object.fromEntries(Object.entries(extra).filter(([k]) => k !== APPROVE_SERVER)) : {};
+  writeAtomic(file, { mcpServers: { ...more, [APPROVE_SERVER]: { type: 'stdio', command: execPath, args: [APPROVE_SCRIPT, '--chat', chatId], env } } });
   return file;
 }
 
@@ -408,7 +410,12 @@ export function writeTerminalHooks(key, meta = {}, { execPath = process.execPath
   // PreToolUse --guard protects ~/.domek (approvals/config/tokens) and blocks catastrophic commands even in interactive sessions.
   const idle = [{ matcher: 'idle_prompt', hooks: [{ type: 'command', command: `${cmd} --done`, timeout: 15 }] }];
   const guard = [{ matcher: '*', hooks: [{ type: 'command', command: `${cmd} --guard`, timeout: 10 }] }];
-  const settings = { hooks: { PreToolUse: guard, PermissionRequest: [{ matcher: '*', hooks: [{ type: 'command', command: cmd, timeout: wait }] }], Stop: done, UserPromptSubmit: done, Notification: idle } };
+  // SessionStart (every source: startup / resume / clear / compact / fork) = which conversation this terminal is in
+  // now – /clear and /resume start another transcript file with another id (179, session.json below). async: claude
+  // sends the user's prompt only after the synchronous SessionStart hooks – this one never holds it up (and its
+  // stdout, which would go into the context, is ignored)
+  const started = [{ hooks: [{ type: 'command', command: `${cmd} --session`, timeout: 10, async: true }] }];
+  const settings = { hooks: { PreToolUse: guard, PermissionRequest: [{ matcher: '*', hooks: [{ type: 'command', command: cmd, timeout: wait }] }], Stop: done, UserPromptSubmit: done, Notification: idle, SessionStart: started } };
   const file = path.join(dir, 'settings.json');
   writeAtomic(file, settings);
   return file;
@@ -426,6 +433,39 @@ export function clearTurn(key) {
   try {
     fs.unlinkSync(turnFile(key));
   } catch {}
+}
+
+// 179: the conversation a live claude is in now – { sessionId, transcript, source, at, chain: [{ sessionId, source, at }] }.
+// Claude starts with --session-id, but /clear, /resume inside the session (and an older compaction) go on in another
+// transcript file with another id: every hook event that carries session_id says which one is current (written by
+// approve-hook.js; read by src/live-session.js for Messages, the history entry, sleep / wake).
+const SESSION_ID_RE = /^[0-9a-f-]{36}$/i;
+const SESSION_SOURCES = new Set(['startup', 'resume', 'clear', 'compact']);
+const termSessionFile = (key) => path.join(approvalDir(key), 'session.json');
+export const readTermSession = (key) => (TERM_KEY_RE.test(String(key)) ? readJson(termSessionFile(key)) : null);
+/** One hook event (its stdin JSON) → session.json, written only when something changed. → the record, or null. */
+export function noteTermSession(key, ev) {
+  if (!TERM_KEY_RE.test(String(key)) || !ev || typeof ev !== 'object') return null;
+  const sid = String(ev.session_id || '');
+  if (!SESSION_ID_RE.test(sid)) return null;
+  // a sub-agent / teammate (agent_id) is not the terminal's conversation; "fork" may be a background copy (/fork)
+  // that the terminal does not show – its next prompt / Stop says where the terminal really is
+  if (ev.agent_id || (ev.hook_event_name === 'SessionStart' && ev.source === 'fork')) return null;
+  const tp = typeof ev.transcript_path === 'string' && path.isAbsolute(ev.transcript_path) && path.basename(ev.transcript_path) === `${sid}.jsonl` ? ev.transcript_path : null;
+  const source = ev.hook_event_name === 'SessionStart' && SESSION_SOURCES.has(String(ev.source)) ? String(ev.source) : null;
+  const cur = readJson(termSessionFile(key));
+  const same = cur?.sessionId === sid;
+  if (same && (cur.transcript || null) === (tp || cur.transcript || null)) return cur;
+  const at = new Date().toISOString();
+  const chain = (Array.isArray(cur?.chain) ? cur.chain : []).filter((c) => c && SESSION_ID_RE.test(String(c.sessionId))).slice(-49);
+  if (!same) chain.push({ sessionId: sid, source, at });
+  const rec = { sessionId: sid, transcript: tp || (same ? cur.transcript || null : null), source: same ? cur.source ?? source : source, at, chain };
+  try {
+    writeAtomic(termSessionFile(key), rec);
+  } catch {
+    return null; // the terminal ended (its folder removed) – nothing to keep
+  }
+  return rec;
 }
 
 /** More about the terminal once it runs (its PTY id – the Inbox opens it). */

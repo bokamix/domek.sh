@@ -197,6 +197,30 @@ export function projectAddedAt() {
   return m;
 }
 
+/*
+ * 173 e2: the Assistant's folder (~/.domek/assistant – src/assistant-env.js, not imported: cycle) runs automations
+ * like a project (the Inbox), but it is never a registered project. Its domek.json has its own approval pin
+ * (assistant-approval.json in the domek home): the Assistant's chat works in that folder, and a domek.json written
+ * there by an agent must not run (with domek-control --all) until the user approves it.
+ */
+const realOf = (p) => {
+  try {
+    return fs.realpathSync.native(p);
+  } catch {
+    return path.resolve(p);
+  }
+};
+export const isAssistantFolder = (dir) => typeof dir === 'string' && !!dir && realOf(dir) === realOf(path.join(resolveHome(), 'assistant'));
+const assistantPinFile = () => path.join(homeDir(), 'assistant-approval.json');
+const assistantPin = () => readJson(assistantPinFile(), {})?.sig || null;
+const setAssistantPin = (sig) => writeJson(assistantPinFile(), { sig, at: new Date().toISOString() }, 0o600);
+/** The Assistant folder's config may run: no tasks (trivial), or exactly what domek.sh wrote / the user approved. */
+export function assistantApproval(cfg) {
+  if (cfg == null || (typeof cfg === 'object' && isTrivialConfig(cfg))) return { approved: true, reason: null };
+  const sig = typeof cfg === 'string' ? cfg : commandSignature(cfg);
+  return sig && sig === assistantPin() ? { approved: true, reason: null } : { approved: false, reason: 'command-changed' };
+}
+
 /** Folders hidden by the user – discovery does not add them back. */
 export function ignoredProjects() {
   return readJson(projectsFile(), {}).ignored || [];
@@ -420,11 +444,20 @@ export const shownSignature = (dir, config) => `${commandSignature(config)}+${ag
  * history=true – a folder found in the agents' history (discovery, src/discover.js): never taken off the ignore
  * list (like explicit=false), but checked like an explicit add – with no config and no agent files (hooks, MCP servers)
  * it is a project right away (nothing runs without a config), with either it waits for approval. Its entry has
- * source "history" and no addedAt (an old folder is not "newly added" – the left column's 48 h rule, 105).
+ * source "history" and no addedAt (an old folder is not "newly added" – the left column's 7-day rule, 105 / 172).
  * → true when the entry was added.
  */
 export function registerProject(dir, { explicit = true, approve = false, sig = null, history = false } = {}) {
   const abs = canon(dir);
+  if (isAssistantFolder(abs)) {
+    // 173 e2: never a project – approving it pins its domek.json
+    if (approve) {
+      const cur = commandSignature(fileConfig(abs).config || {});
+      if (sig != null && sig !== cur && !String(sig).startsWith(`${cur}+`)) throw new Error('the Assistant\'s domek.json changed since it was shown – review it again');
+      setAssistantPin(cur);
+    }
+    return false;
+  }
   if (history) return registerHistoryProjects([abs]).length > 0;
   // the files are read before the lock; under it only the entry is merged into the current list
   const fc = explicit ? fileConfig(abs) : { exists: true, config: null };
@@ -474,7 +507,7 @@ export function registerHistoryProjects(dirs) {
   const skip = new Set([...(snap.projects || []).map((p) => p?.path || p), ...(snap.ignored || [])]);
   const entries = [];
   for (const abs of new Set(dirs.map(canon))) {
-    if (skip.has(abs)) continue;
+    if (skip.has(abs) || isAssistantFolder(abs)) continue;
     const fc = fileConfig(abs);
     const eff = fc.exists ? fc.config : {};
     const agent = agentState(abs, eff);
@@ -580,7 +613,7 @@ function configApproval(dir, cfg) {
   const abs = canon(dir);
   const data = readJson(projectsFile(), { projects: [] });
   const i = findEntry(data, abs);
-  if (i < 0) return { approved: true, reason: null }; // not on the list: used explicitly (domek run, --dir)
+  if (i < 0) return isAssistantFolder(abs) ? assistantApproval(cfg) : { approved: true, reason: null }; // not on the list: used explicitly (domek run, --dir)
   const p = asEntry(data.projects[i]);
   if (p.approved === false) return { approved: false, reason: 'new' };
   const isCfg = cfg && typeof cfg === 'object';
@@ -660,6 +693,13 @@ export function repinAfterSave(dir, before, after) {
   const abs = canon(dir);
   const data = readJson(projectsFile(), { projects: [] });
   const i = findEntry(data, abs);
+  if (i < 0 && isAssistantFolder(abs)) {
+    // 173 e2: domek.sh wrote the Assistant's domek.json – the pin follows only from approved content
+    const next = commandSignature(after);
+    if (next == null || !assistantApproval(before ?? {}).approved) return false;
+    setAssistantPin(next);
+    return true;
+  }
   if (i < 0) return false;
   const p = asEntry(data.projects[i]);
   if (p.approved === false) return false;

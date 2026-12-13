@@ -242,6 +242,8 @@ export function knownSessionIds(runs) {
   for (const r of runs || []) {
     if (r?.sessionId) s.add(String(r.sessionId));
     if (r?.resumedFrom) s.add(String(r.resumedFrom));
+    // 179: every conversation a terminal session went through (/clear, /resume) is its own, never "external"
+    if (Array.isArray(r?.sessionIds)) for (const id of r.sessionIds) if (id) s.add(String(id));
   }
   return s;
 }

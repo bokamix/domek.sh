@@ -47,6 +47,8 @@
             <button id="phoneBtn" class="side-row phone-btn hidden" type="button" title="Connect phone – scan a QR code" aria-label="Connect phone"><span class="ic" data-icon="phone"></span><span class="side-main">Connect phone</span></button>
             <!-- 130: Learn – short lessons about the app with the progress ring (filled by learnSync in the renderer) -->
             <button id="learnBtn" class="side-row learn-btn hidden" type="button" title="Learn domek.sh – short lessons" aria-label="Learn"></button>
+            <!-- 176: What's new – the release notes (CHANGELOG.md); a dot until this version's notes were opened here -->
+            <button id="whatsNewBtn" class="side-row whatsnew-btn" type="button" title="What's new" aria-label="What's new"><span class="ic" data-icon="gift"></span><span class="side-main">What's new</span></button>
             <!-- Feedback: a small menu – Report a bug / Request a feature (both open a GitHub issue the user submits) -->
             <button id="feedbackBtn" class="side-row feedback-btn" type="button" title="Feedback – report a bug or request a feature" aria-label="Feedback" aria-haspopup="menu" aria-expanded="false"><span class="ic" data-icon="feedback"></span><span class="side-main">Feedback</span></button>
             <button id="settingsBtn" class="side-row settings-btn" type="button" title="Settings" aria-label="Settings"><span class="ic" data-icon="settings"></span><span class="side-main">Settings</span></button>
@@ -165,12 +167,16 @@
             <button id="chatMore" type="button" class="btn ghost icon head-more hidden" title="Session actions" aria-label="Session actions" aria-haspopup="menu"><span data-icon="more"></span></button>
           </div>
           <div id="chatFind" class="find-bar hidden" role="search"></div>
+          <!-- 168 e2: the Assistant's chat – what it is, New conversation (desktop/renderer/assistant.js) -->
+          <div id="asstTop" class="asst-top hidden"></div>
           <div class="chat-log-wrap">
             <div id="chatLog" class="chat-log"></div>
             <button id="chatJump" type="button" class="jump-bottom hidden" title="Jump to bottom" aria-label="Jump to bottom"><span data-icon="arrow-down" data-icon-size="15"></span><span>Latest</span></button>
           </div>
           <!-- 036 e2: a session running in a terminal outside domek.sh – why the field is not its terminal + Take over here -->
           <div id="chatNotice" class="chat-notice hidden" role="status"></div>
+          <!-- 168 e2: the Assistant's drafts – Send / Edit / Cancel before anything reaches a session -->
+          <div id="asstDrafts" class="asst-drafts in-chat hidden" aria-label="Drafts of the Assistant"></div>
           <!-- queued follow-up message while agent is busy -->
           <div id="chatQueue" class="chat-queue hidden" role="status"></div>
           <!-- files picked for the next message (022 e3): uploaded at once, removable until Send -->
@@ -221,6 +227,10 @@
     <script src="viewer.js"></script>
     <script src="tab-scope.js"></script>
     <script src="project-split.js"></script>
+    <script src="plain-errors.js"></script>
+    <script src="timeline.js"></script>
+    <script src="whats-new.js"></script>
+    <script src="assistant.js"></script>
     <script src="msg-out.js"></script>
     <script src="qr.js"></script>
     <script src="ux-plus.js"></script>

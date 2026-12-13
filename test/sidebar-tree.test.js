@@ -25,7 +25,7 @@ const S = (id, dir, extra = {}) => ({
   ...extra,
 });
 
-test('groupByProject: nests by dir, elevates waiting/detached to needsYou, sorts by priority', () => {
+test('groupByProject: nests by dir, elevates waiting/detached to needsYou, sessions by start (newest on top)', () => {
   const active = [
     S('idleOld', '/p/a', { state: 'idle', startedAt: ago(5) }),
     S('work', '/p/a', { state: 'working', startedAt: ago(0.2) }),
@@ -38,17 +38,17 @@ test('groupByProject: nests by dir, elevates waiting/detached to needsYou, sorts
   const ga = r.byDir.get('/p/a');
   assert.deepEqual(
     J(ga.items.map((x) => x.runId)),
-    ['wait', 'work', 'idleOld'],
+    ['work', 'wait', 'idleOld'],
+    '164: by start time, not by state',
   );
   assert.equal(ga.urgent, 1);
   assert.equal(ga.working, 1);
-  assert.equal(ga.fresh, 2);
-  assert.equal(ga.stale, 1);
+  assert.equal('fresh' in ga || 'staleItems' in ga || 'freshItems' in ga, false, '164: no older-idle split');
   assert.equal(ga.expanded, true);
   assert.equal(r.orphans.length, 0);
 });
 
-test('stale idle (>= 2 h): folded by default unless project is selected or explicitly expanded', () => {
+test('164: a project with only long-idle sessions is open by default; selected / the user fold as before', () => {
   const active = [
     S('newsIdle', '/p/news', { state: 'idle', startedAt: ago(4) }),
     S('shopIdle', '/p/shop', { state: 'idle', startedAt: ago(18) }),
@@ -59,9 +59,9 @@ test('stale idle (>= 2 h): folded by default unless project is selected or expli
     selected: '/p/shop',
     visibleDirs: ['/p/news', '/p/shop', '/p/app'],
   });
-  assert.equal(r.byDir.get('/p/news').expanded, false, 'stale-only unselected project stays collapsed');
+  assert.equal(r.byDir.get('/p/news').expanded, true, 'its age does not fold a project');
   assert.deepEqual(J(T.summaryPill(r.byDir.get('/p/news'))), { cls: 'idle', text: '1 idle', count: 1 });
-  assert.equal(r.byDir.get('/p/shop').expanded, true, 'selected project expands even if only stale idle');
+  assert.equal(r.byDir.get('/p/shop').expanded, true);
   assert.equal(r.byDir.get('/p/app').expanded, true, 'recent lastAt keeps session fresh and expanded');
 
   const r2 = T.groupByProject(active, {
@@ -74,7 +74,7 @@ test('stale idle (>= 2 h): folded by default unless project is selected or expli
   assert.equal(r2.byDir.get('/p/shop').expanded, false);
 });
 
-test('shared folder collision warning: fires for 2+ active AI agents, ignores shells, sleeping and stale idle', () => {
+test('shared folder collision warning: fires for 2+ open AI agents, ignores shells and sleeping (age does not matter, 164)', () => {
   const active = [
     S('a1', '/p/main', { agent: 'claude', state: 'working', startedAt: ago(0.1) }),
     S('a2', '/p/main', { agent: 'hermes', state: 'waiting', startedAt: ago(0.5) }),
@@ -89,8 +89,8 @@ test('shared folder collision warning: fires for 2+ active AI agents, ignores sh
   assert.equal(r.byDir.get('/p/main').activeAgents, 2);
   assert.equal(r.byDir.get('/p/safe').sharedWarning, false);
   assert.equal(r.byDir.get('/p/safe').activeAgents, 1);
-  assert.equal(r.byDir.get('/p/calm').sharedWarning, false);
-  assert.equal(r.byDir.get('/p/calm').activeAgents, 1);
+  assert.equal(r.byDir.get('/p/calm').sharedWarning, true, 'an 18 h idle agent still has the folder open');
+  assert.equal(r.byDir.get('/p/calm').activeAgents, 2);
 });
 
 test('groupCatchup (mobile Active & desktop Catch up): Needs you on top, projects grouped with collision warning, stale idle folded', () => {

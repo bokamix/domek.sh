@@ -17,6 +17,11 @@ import { serveStdio } from './mcp-stdio.js';
 import { needsVerify } from './verify.js';
 import { sessionTools, createSessions } from './session-mcp.js';
 import { backupFile } from './skill.js';
+import { searchSessions, sessionSummary, projectTimeline } from './history-search.js';
+import { assistantFromEnv, assistantRaw, isAssistantDir } from './assistant-env.js';
+import { DRAFT_TOOLS, createDraft, draftView, waitDraft, readDraft } from './assistant.js';
+import { readRun } from './store.js';
+import { sessionTitleOf } from './session.js';
 
 /** Not "domek": that name belongs to the run's own tools (io-mcp) and the chat approvals (approve-mcp). */
 export const CONTROL_SERVER = 'domek-control';
@@ -38,7 +43,7 @@ export const maxDepth = (flag) => int(flag) ?? int(envVar('MCP_MAX_DEPTH')) ?? M
 
 const projectProp = { project: { type: 'string', description: 'Project folder path or name (from list_projects). Optional when only one project has the task.' } };
 
-export function controlTools({ all = false } = {}) {
+export function controlTools({ all = false, assistant = false } = {}) {
   const p = all ? projectProp : {};
   const obj = (properties, required = []) => ({ type: 'object', properties: { ...properties, ...p }, ...(required.length ? { required } : {}) });
   return [
@@ -72,7 +77,35 @@ export function controlTools({ all = false } = {}) {
       description: `Waits for a run to finish (at most ${WAIT_MAX_SEC} s) and returns its result, or {"status":"running"} – then call it again.`,
       inputSchema: obj({ run_id: { type: 'string' }, timeoutSec: { type: 'number', description: `Seconds to wait, default ${WAIT_DEFAULT_SEC}, max ${WAIT_MAX_SEC}; 0 = just check once` } }, ['run_id']),
     },
-    ...sessionTools(p),
+    ...sessionTools(p).map((t) => (assistant && DRAFT_TOOLS.has(t.name) ? { ...t, description: `${t.description} In the domek.sh Assistant this only saves a draft: the user approves, edits or cancels it in domek.sh (see draft_status).` } : t)),
+    ...historyTools(all).filter((t) => assistant || t.name !== 'draft_status'),
+  ];
+}
+
+/** 168: reading the history across projects (src/history-search.js) and the Assistant's drafts. */
+function historyTools(all) {
+  const p = all ? { project: { type: 'string', description: 'Project folder path or name (from list_projects). Optional: all projects.' } } : {};
+  return [
+    {
+      name: 'search_sessions',
+      description: `Full-text search in the history of agent sessions, chats and automation runs${all ? ' of every project (or one)' : ''} – also sessions started outside domek.sh. Returns session_id, project, title, time and a snippet around the hit, newest first. Then session_summary(session_id).`,
+      inputSchema: { type: 'object', properties: { query: { type: 'string', description: 'Words to look for (all of them must occur)' }, ...p, days: { type: 'number', description: 'Only the last N days (default 30; 0 = all)' }, limit: { type: 'number', description: 'Results, default 10, max 30' } }, required: ['query'] },
+    },
+    {
+      name: 'session_summary',
+      description: 'What one session (or run) was about: its summary when it has one, otherwise its newest messages (shortened). session_id from search_sessions or list_sessions.',
+      inputSchema: { type: 'object', properties: { session_id: { type: 'string' }, ...p }, required: ['session_id'] },
+    },
+    {
+      name: 'project_timeline',
+      description: "The project's journal: what happened in it, entry by entry (summaries of conversations, runs and changes), newest first.",
+      inputSchema: { type: 'object', properties: { ...(all ? { project: { type: 'string', description: 'Project folder path or name (from list_projects)' } } : {}), since: { type: 'string', description: 'A date (2026-12-01) or a number of days' }, limit: { type: 'number', description: 'Entries, default 10, max 50' } }, ...(all ? { required: ['project'] } : {}) },
+    },
+    {
+      name: 'draft_status',
+      description: 'The domek.sh Assistant only: the state of a draft made by send_message / answer / start_session – pending (waits for the user), sent (with session_id), rejected. timeoutSec: wait while it is pending (max 300).',
+      inputSchema: { type: 'object', properties: { draft_id: { type: 'string' }, timeoutSec: { type: 'number' } }, required: ['draft_id'] },
+    },
   ];
 }
 
@@ -158,18 +191,22 @@ export function runView(dir, r, { full = true } = {}) {
  * The tools over a scope: one project (projectDir) or all registered ones (all). Returns { tools, call }.
  * depth / limit: the recursion guard (see currentDepth / maxDepth).
  */
-export function createControl({ projectDir, all = false, depth = currentDepth(), limit = maxDepth(), pollMs = 500, parent: parentOpt, sessionOpts = {} } = {}) {
+export function createControl({ projectDir, all = false, depth = currentDepth(), limit = maxDepth(), pollMs = 500, parent: parentOpt, sessionOpts = {}, assistant = assistantFromEnv(), origin: originOpt = null } = {}) {
   const dirs = () => (all ? listProjects().filter((d) => projectConfigExists(d)) : [canon(projectDir)]);
   const everyDir = () => [...new Set([...dirs(), ...listProjects()])];
 
-  // the run whose agent started this server (found once, by process ancestry) – its depth and the origin of new work
+  // the run whose agent started this server (found once, by process ancestry) – its depth and the origin of new work;
+  // 168: the Assistant's folder is searched too (a domek-control from the user's own config, without the env marker)
   let parentFound;
   const parent = () => {
-    if (parentFound === undefined) parentFound = parentOpt !== undefined ? parentOpt : findParentRun(everyDir());
+    if (parentFound === undefined) parentFound = parentOpt !== undefined ? parentOpt : findParentRun([...everyDir(), ...(fs.existsSync(assistantRaw()) ? [assistantRaw()] : [])]);
     return parentFound;
   };
+  /** 168: in the Assistant, send_message / answer / start_session only save a draft for the user. */
+  const draftMode = () => assistant || isAssistantDir(parent()?.dir);
   const myDepth = () => Math.max(depth, parent()?.run.mcpDepth || 0);
   const originOf = (client, extra = {}) => {
+    if (originOpt) return { ...originOpt, ...(client ? { client } : {}), ...extra }; // 168: an approved draft of the Assistant
     const p = parent();
     return { by: 'mcp', ...(client ? { client } : {}), ...(p ? { run: p.run.id, task: p.run.scheduleId || null, ...(p.dir !== canon(projectDir || '') ? { project: p.dir } : {}) } : {}), ...extra };
   };
@@ -267,6 +304,54 @@ export function createControl({ projectDir, all = false, depth = currentDepth(),
   // finished = no verdict will come any more: the run ended and the verifier is done / not wanted / not started in time
   const finished = (r) => r.status !== 'running' && r.verify?.state !== 'checking' && !(verifyPending(r) && Date.now() - Date.parse(r.finishedAt || 0) < VERIFY_GRACE_MS);
 
+  /** 168: send_message / answer / start_session in the Assistant → a draft (checked now, run when the user approves). */
+  function makeDraft(name, a) {
+    let args, target;
+    if (name === 'start_session') {
+      const prompt = typeof a.prompt === 'string' ? a.prompt.trim() : '';
+      if (!prompt) throw new UserError('Pass "prompt" (the first message).');
+      if (prompt.length > 50_000) throw new UserError('the prompt is too long (max 50000 characters)');
+      if (a.agent != null && !['claude', 'hermes', 'antigravity'].includes(a.agent)) throw new UserError('agent must be "claude", "hermes" or "antigravity"');
+      const dir = pickProject(a.project);
+      args = { prompt, project: dir, ...(a.agent ? { agent: a.agent } : {}) };
+      target = { project: dir, title: 'New session' };
+    } else {
+      if (typeof a.session_id !== 'string' || !validRunId(a.session_id)) throw new UserError('invalid session_id');
+      const list = all && a.project ? [pickProject(a.project)] : all ? dirs() : [pickProject()];
+      let found = null;
+      for (const d of list) {
+        const r = readRun(d, a.session_id);
+        if (r) {
+          found = { dir: d, run: r };
+          break;
+        }
+      }
+      if (!found || found.run.kind !== 'session') throw new UserError(`no session "${a.session_id}" (list_sessions / search_sessions; a session started outside domek.sh cannot be written to)`);
+      if (parent() && parent().run.id === a.session_id) throw new UserError('this is your own session');
+      target = { project: found.dir, session_id: a.session_id, title: sessionTitleOf(found.run) };
+      if (name === 'send_message') {
+        const text = typeof a.text === 'string' ? a.text.trim() : '';
+        if (!text) throw new UserError('Pass "text".');
+        if (text.length > 50_000) throw new UserError('the message is too long (max 50000 characters)');
+        args = { session_id: a.session_id, project: found.dir, text };
+      } else {
+        if (a.decision != null) throw new UserError('Refused: permission questions of sessions are answered by the user in domek.sh, not by the Assistant.');
+        if (!Array.isArray(a.answers) || !a.answers.length) throw new UserError('Pass "answers" (one per question).');
+        args = { session_id: a.session_id, project: found.dir, answers: a.answers.map((x) => (Array.isArray(x) ? x.map(String) : String(x ?? ''))) };
+      }
+    }
+    const p = parent();
+    const d = createDraft({ kind: name, args, target, chatId: p && isAssistantDir(p.dir) ? p.run.id : null });
+    return {
+      draft_id: d.id,
+      state: 'pending',
+      kind: name,
+      project: d.project,
+      ...(d.session_id ? { session_id: d.session_id } : {}),
+      note: 'Nothing was sent yet: the draft waits for the user’s approval in domek.sh (they may edit or cancel it). Tell the user, then check draft_status(draft_id).',
+    };
+  }
+
   async function call(name, a, { isClosed = () => false, client = null } = {}) {
     try {
       if (name === 'list_projects') {
@@ -343,6 +428,28 @@ export function createControl({ projectDir, all = false, depth = currentDepth(),
         if (run.status === 'running') return json({ run_id: run.id, project: dir, status: 'running', startedAt: run.startedAt, next: 'call wait_run again' });
         return json(runView(dir, run));
       }
+      // 168: the history across projects
+      const scope = () => (all && a.project ? [pickProject(a.project)] : all ? dirs() : [pickProject()]);
+      if (name === 'search_sessions') {
+        const r = await searchSessions(scope(), { query: a.query, days: a.days ?? undefined, limit: a.limit });
+        return r.error ? errText(r.error) : json(r);
+      }
+      if (name === 'session_summary') {
+        const r = await sessionSummary(scope(), a.session_id);
+        return r.error ? errText(r.error) : json(r);
+      }
+      if (name === 'project_timeline') {
+        const r = projectTimeline(pickProject(a.project), { since: a.since, limit: a.limit });
+        return r.error ? errText(r.error) : json(r);
+      }
+      if (name === 'draft_status') {
+        if (!readDraft(a.draft_id)) return errText(`no draft "${a.draft_id ?? ''}"`);
+        const d = await waitDraft(a.draft_id, { timeoutSec: a.timeoutSec, pollMs, isClosed });
+        const v = draftView(d);
+        const next = d.state === 'sent' ? (d.session_id ? 'call wait_reply with this session_id' : 'done') : d.state === 'pending' ? 'still waiting for the user – check again later' : null;
+        return json({ draft_id: v.id, state: v.state, kind: v.kind, project: v.project, ...(v.session_id ? { session_id: v.session_id } : {}), text: v.text, ...(v.edited ? { edited: true } : {}), ...(v.lastError ? { lastError: v.lastError } : {}), ...(next ? { next } : {}) });
+      }
+      if (DRAFT_TOOLS.has(name) && draftMode()) return json(makeDraft(name, a));
       if (sessions.names.has(name)) {
         const r = await sessions.call(name, a, { isClosed, client });
         return r?.error ? errText(r.error) : json(r);
@@ -355,7 +462,7 @@ export function createControl({ projectDir, all = false, depth = currentDepth(),
   }
 
   const sessions = createSessions({ pickProject, dirs, guard: () => guard('runs or sessions'), originOf, depth: myDepth, parent }, { pollMs, ...sessionOpts });
-  return { tools: controlTools({ all }), call, close: () => sessions.close() };
+  return { tools: controlTools({ all, assistant }), call, close: () => sessions.close() };
 }
 
 export function serveControl({ input = process.stdin, output = process.stdout, version = '0', ...opts } = {}) {

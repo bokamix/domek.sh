@@ -25,13 +25,14 @@ import { waitingState, replyWrites, inboxPollMs } from './inbox-wait.js';
 import { hermesSessionMessages, liveHermesSession } from './hermes-live.js';
 import { envVar, envPair } from './brand.js';
 import { cleanAgentEnv } from './agent-env.js';
-import { cliSessionTitle, noteSessionId } from './session.js';
+import { cliSessionTitle, noteSessionId, noteSessionChain } from './session.js';
+import { syncLiveSession } from './live-session.js';
 import { isAlive as isPidAlive, runFile, readJson, readRun, saveRun as saveRunJson } from './store.js';
 import { logError } from './diag.js';
 import { liveAgyConversation, antigravityLiveTurn, AGY_WAITING_NOTE } from './antigravity-live.js';
 import { agyQuestion, agyQuestionView, agyAnswerKeys } from './agy-screen.js';
 import { liveTerminalFor, busyChatFor, TERMINAL_BUSY, CHAT_BUSY } from './session-guard.js';
-import { setupPlan, forgetVersions } from './agents.js';
+import { setupPlan, forgetVersions, SETUP_KINDS } from './agents.js';
 import { adapterOf, isAgentId, idList } from './agents/index.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -200,6 +201,23 @@ export function createTerminals(pty, { idleMs = terminalIdleMs, startGraceMs = S
     const done = r.moved && !r.working && !s.question && last?.role === 'assistant';
     if (!done) s.hermesTurn = null;
     else if (!s.hermesTurn || s.hermesTurn.sig !== r.total) s.hermesTurn = { at: Date.now(), text: last.text, sig: r.total };
+  }
+  /**
+   * 179: a live claude with hooks went on in another conversation (/clear, /resume) – its info follows it
+   * (src/live-session.js) and its host hears the chain once (onSessions → the history entry). The callback returns
+   * null when it cannot keep it yet (no entry) – asked again next time.
+   */
+  function syncClaude(s) {
+    if (s.info?.agent !== 'claude' || !s.info.approvals) return;
+    syncLiveSession(s.info);
+    const ids = s.info.sessionIds?.length ? s.info.sessionIds : s.info.sessionId ? [s.info.sessionId] : [];
+    const sig = `${s.info.sessionId}|${ids.join(',')}|${JSON.stringify(s.info.sessionSources || {})}`;
+    if (sig === s.sessSig || !s.onSessions) return;
+    let r = null;
+    try {
+      r = s.onSessions({ ids, sources: s.info.sessionSources || null });
+    } catch {}
+    if (r !== null) s.sessSig = sig;
   }
   /** The last ended turn of a session: Claude – its Stop hook's file; a watched agent – what its poll saw. */
   const turnOf = (s) => (s.info.agent === 'claude' && s.info.approvals ? toTurn(readTurn(s.info.approvals)) : watcherOf(s)?.turn(s) || null);
@@ -412,6 +430,7 @@ export function createTerminals(pty, { idleMs = terminalIdleMs, startGraceMs = S
   /** A real end: the session leaves the list, its host closes the history entry, the pages hear "pty:exit". */
   function endSession(s, { exitCode = null, signal = null, idle = false } = {}) {
     if (s.ended) return;
+    syncClaude(s); // the history entry gets every conversation before its hook files are removed (179)
     s.ended = true;
     s.sleeping = false;
     clearInterval(s.poll);
@@ -429,7 +448,7 @@ export function createTerminals(pty, { idleMs = terminalIdleMs, startGraceMs = S
     s.viewers.clear();
   }
 
-  function openSession(spec, { cols, rows, onReturn, onExit, onConversation, onSleep, onWake, respawn, seed = '', meta = {} } = {}) {
+  function openSession(spec, { cols, rows, onReturn, onExit, onConversation, onSessions, onSleep, onWake, respawn, seed = '', meta = {} } = {}) {
     const activeCount = [...sessions.values()].filter((s) => !s.ended && !s.sleeping).length;
     if (activeCount >= maxActive) throw new Error(`too many open terminal sessions (limit ${maxActive}) – close an unused terminal first`);
     if (sessions.size >= maxTracked) throw new Error(`too many tracked terminal sessions (limit ${maxTracked}) – close an unused terminal first`);
@@ -448,7 +467,9 @@ export function createTerminals(pty, { idleMs = terminalIdleMs, startGraceMs = S
       respawn: typeof respawn === 'function' ? respawn : null,
       onSleep,
       onWake,
-      info: { agent, sessionId: spec.sessionId || null, cwd: spec.cwd, approvals: spec.approvals || null, ...(typeof onConversation === 'function' ? { onConversation } : {}) },
+      onSessions: typeof onSessions === 'function' ? onSessions : null,
+      // 179: sessionIds / sessionSources – the conversations a Continue'd entry went through before
+      info: { agent, sessionId: spec.sessionId || null, cwd: spec.cwd, approvals: spec.approvals || null, ...(Array.isArray(spec.sessionIds) && spec.sessionIds.length > 1 ? { sessionIds: [...spec.sessionIds] } : {}), ...(spec.sessionSources ? { sessionSources: { ...spec.sessionSources } } : {}), ...(typeof onConversation === 'function' ? { onConversation } : {}) },
       meta: { title: spec.title, cwd: spec.cwd, kind: spec.kind, command: spec.argv?.[0] || spec.exec?.file, messages: messagesSource(spec), agent, ...meta },
       cols,
       rows,
@@ -528,6 +549,7 @@ export function createTerminals(pty, { idleMs = terminalIdleMs, startGraceMs = S
       onSleep: rec.onSleep,
       onWake: rec.onWake,
       onExit: rec.onExit,
+      onSessions: typeof rec.onSessions === 'function' ? rec.onSessions : null,
       info: { ...rec.info, agent },
       meta: { ...rec.meta, agent },
       sleeping: true,
@@ -581,6 +603,7 @@ export function createTerminals(pty, { idleMs = terminalIdleMs, startGraceMs = S
     s.agyTurn = null;
     s.agyBusy = null;
     pollAll();
+    syncClaude(s); // wakes in the conversation it was in (179)
     try {
       s.onSleep?.({ output: trimOutput(s.buf), total: s.total, sessionId: s.info.sessionId || null, last: s.last });
     } catch {}
@@ -808,6 +831,7 @@ export function createTerminals(pty, { idleMs = terminalIdleMs, startGraceMs = S
       }
       if (s.respawn && !s.endReq && !(liveOf(s)?.idWhileRunning && !s.info.sessionId && s.typed)) {
         if (s.proc) {
+          syncClaude(s);
           try {
             s.onSleep?.({ output: trimOutput(s.buf), total: s.total, sessionId: s.info.sessionId || null, last: s.last });
           } catch {}
@@ -824,6 +848,7 @@ export function createTerminals(pty, { idleMs = terminalIdleMs, startGraceMs = S
   // waiting = { since, text } when it finished a turn nobody has seen for inboxWaitMs; question = Hermes's open clarify
   const list = () => {
     const now = Date.now();
+    for (const s of sessions.values()) if (!s.ended && s.proc) syncClaude(s); // 179: /clear, /resume
     // busy – Antigravity's working / idle from its transcript (the PTY's output says nothing: its screen redraws)
     return [...sessions.values()].filter((s) => !s.ended).map((s) => ({ id: s.id, ...s.meta, startedAt: s.startedAt, lastAt: s.last, viewers: s.viewers.size, waiting: waitingOf(s, now), question: s.question, ...(s.proc && typeof s.agyBusy === 'boolean' ? { busy: s.agyBusy } : {}), ...(s.sleeping ? { sleeping: true } : {}), ...(s.waking ? { waking: true } : {}) }));
   };
@@ -1041,7 +1066,8 @@ export function createTermHost(pty, hub, opts = {}) {
       const ok = terms.adopt({
         id,
         buf,
-        info: { agent, sessionId: run.sessionId || null, cwd: run.cwd || dir, approvals },
+        info: { agent, sessionId: run.sessionId || null, cwd: run.cwd || dir, approvals, ...(Array.isArray(run.sessionIds) && run.sessionIds.length > 1 ? { sessionIds: [...run.sessionIds] } : {}), ...(run.sessionSources ? { sessionSources: { ...run.sessionSources } } : {}) },
+        onSessions: ({ ids, sources }) => (noteSessionChain(dir, run.id, ids, sources) && hub.onChange?.(), true),
         meta: { title: a.title || run.name, cwd: run.cwd || dir, kind: 'session', command: run.command || null, messages: messagesSource(spec), dir, runId: run.id, ...(a.via ? { via: a.via } : {}) },
         last: Date.parse(a.lastAt || a.at) || Date.now(), // its last activity (catch-up: idle since)
         startedAt: Date.parse(run.startedAt) || Date.now(),
@@ -1119,7 +1145,7 @@ export function createTermHost(pty, hub, opts = {}) {
 
   function open(viewer, send, dir, kind, ref, size, extra = {}) {
     if (kind === 'takeover' && !extra.claimed) return takeOver(viewer, send, dir, ref, size);
-    if (kind === 'agent-install' || kind === 'agent-login') return openSetup(viewer, send, dir, kind, ref, size);
+    if (Object.hasOwn(SETUP_KINDS, kind)) return openSetup(viewer, send, dir, kind, ref, size);
     if (!known(dir)) return notKnown;
     if (kind === 'continue') {
       const live = terms.list().find((t) => t.dir === dir && t.runId === ref);
@@ -1142,7 +1168,7 @@ export function createTermHost(pty, hub, opts = {}) {
         // the adapter's argv of a first prompt (agy: --prompt-interactive=…; Hermes: none – typed in, startMcp)
         if (isAgentId(plan.agent)) plan.argv.push(...adapterOf(plan.agent).live.firstPromptArgs(extra.mcp.prompt));
       }
-      const spec = plan ? { kind, cwd: plan.cwd, argv: plan.argv, exec: plan.exec || null, title: plan.title, returnFile: !!plan.returnFile, sessionId: plan.run.sessionId, agent: plan.agent, holdWhileViewed: !!extra.hold, logPath: plan.logPath || null } : data.sessionSpec(hub, dir, kind, ref);
+      const spec = plan ? { kind, cwd: plan.cwd, argv: plan.argv, exec: plan.exec || null, title: plan.title, returnFile: !!plan.returnFile, sessionId: plan.run.sessionId, sessionIds: plan.run.sessionIds || null, sessionSources: plan.run.sessionSources || null, agent: plan.agent, holdWhileViewed: !!extra.hold, logPath: plan.logPath || null } : data.sessionSpec(hub, dir, kind, ref);
       const runId = plan ? plan.run.id : kind === 'resume' ? ref : null;
       // one engine per session – the same session open here already: that terminal, not a second claude;
       // live in a terminal of another process, or a chat answering on it: refused
@@ -1191,10 +1217,12 @@ export function createTermHost(pty, hub, opts = {}) {
       try {
         // the conversation a live agy learned → its history entry (the live title, one engine per session)
         const onConversation = plan ? (sid) => entry && noteSessionId(dir, entry.id, sid) && hub.onChange?.() : null;
+        // 179: claude went on in another conversation (/clear, /resume) – the entry follows (null: no entry yet)
+        const onSessions = plan ? ({ ids, sources }) => (entry ? (noteSessionChain(dir, entry.id, ids, sources) && hub.onChange?.(), true) : null) : null;
         // a session kept in the history sleeps after terminalIdleMinutes instead of ending (opts.sleep: false = ends)
         // add / improve never sleep – a woken process would lose DOMEK_RETURN_FILE (it ends after the idle limit)
         const hooks = plan && !helper && opts.sleep !== false ? sleepHooks(dir, plan.run.id, () => opened?.id, { approvals: spec.approvals || null, settings: spec.approvals ? spec.argv[spec.argv.indexOf('--settings') + 1] : null, via: extra.via || null }) : {};
-        opened = terms.openSession(spec, { cols: sz.cols, rows: sz.rows, onReturn, onExit, onConversation, seed: plan?.seed || '', meta: { dir, runId, ...(extra.via ? { via: extra.via } : {}), ...(plan?.helper?.task ? { helperTask: plan.helper.task } : {}) }, ...hooks });
+        opened = terms.openSession(spec, { cols: sz.cols, rows: sz.rows, onReturn, onExit, onConversation, onSessions, seed: plan?.seed || '', meta: { dir, runId, ...(extra.via ? { via: extra.via } : {}), ...(plan?.helper?.task ? { helperTask: plan.helper.task } : {}) }, ...hooks });
       } catch (e) {
         endApprovals();
         throw e;
@@ -1221,7 +1249,7 @@ export function createTermHost(pty, hub, opts = {}) {
    */
   function openSetup(viewer, send, dir, kind, ref, size) {
     try {
-      const spec = setupPlan(kind === 'agent-install' ? 'install' : 'login', String(ref ?? ''));
+      const spec = setupPlan(SETUP_KINDS[kind], String(ref ?? ''));
       const sz = size && typeof size === 'object' ? size : {};
       const { id } = terms.openSession(spec, { cols: sz.cols, rows: sz.rows, onExit: () => forgetVersions(), meta: { dir: known(dir) ? dir : null, setup: spec.agentId } });
       const a = terms.attach(id, viewer, send);
@@ -1356,13 +1384,16 @@ export function createTermHost(pty, hub, opts = {}) {
     return { ok: true, ...a };
   }
 
-  /** `domek attach` without an id: the live terminals of registered projects (newest first). */
+  /**
+   * `domek attach` without an id: the live terminals of registered projects (newest first). 166: sleeping / waking go
+   * along – the desktop app's Active (remote-terms list) showed a sleeping session of the serve as working / idle.
+   */
   const list = () =>
     terms
       .list()
       .filter((t) => known(t.dir))
       .sort((a, b) => b.startedAt - a.startedAt)
-      .map((t) => ({ id: t.id, dir: t.dir, runId: t.runId || null, title: t.title, agent: t.agent, kind: t.kind, messages: t.messages ?? null, via: t.via || null, startedAt: t.startedAt, lastAt: t.lastAt, ...(typeof t.busy === 'boolean' ? { busy: t.busy } : {}), viewers: t.viewers, waiting: t.waiting || null, question: t.question || null, approvalKey: terms.info(t.id)?.approvals || null }));
+      .map((t) => ({ id: t.id, dir: t.dir, runId: t.runId || null, title: t.title, agent: t.agent, kind: t.kind, messages: t.messages ?? null, via: t.via || null, startedAt: t.startedAt, lastAt: t.lastAt, ...(typeof t.busy === 'boolean' ? { busy: t.busy } : {}), viewers: t.viewers, waiting: t.waiting || null, question: t.question || null, approvalKey: terms.info(t.id)?.approvals || null, ...(t.sleeping ? { sleeping: true } : {}), ...(t.waking ? { waking: true } : {}) }));
 
   /** Inbox actions on a live terminal of a registered project – no attached page needed (the Inbox is not one). */
   const ofKnown = (id, fn) => {

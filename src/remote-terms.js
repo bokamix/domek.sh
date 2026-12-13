@@ -141,6 +141,23 @@ export function createRemoteTerms({ find = findServer, listMaxAgeMs = 1500 } = {
       pages.get(key).ids.delete(id);
     },
     kill: (key, id) => owns(key, id) && fwd(key, 'pty:kill', { id }),
+    /**
+     * 166: End session on a terminal of the serve this page is not attached to (any more) – its connection to the
+     * serve was lost meanwhile (a restart of serve, the Mac asleep), or it ends a row of Active without opening it.
+     * The serve ends only a terminal the page is attached to, so it attaches first – with `from` given, so a sleeping
+     * session is not woken by it – then the kill goes out. Before this a kill of such a page went nowhere, the page said
+     * "ended" and the session was back on the next refresh. → { ok } | { ok: false, gone, error }
+     */
+    async end(key, send, id) {
+      if (!owns(key, id)) {
+        const r = await call(key, send, 'pty:attach', [id, null, 0]);
+        if (!r?.ok) return { ok: false, gone: !!r?.gone, error: r?.error || 'this terminal has ended' };
+      }
+      const p = pages.get(key);
+      if (!p || p.conn.ws.readyState !== 1) return { ok: false, error: 'no connection to domek serve' };
+      p.conn.send('pty:kill', { id });
+      return { ok: true };
+    },
     async messages(key, id, since) {
       const p = pages.get(key);
       if (!p || !p.ids.has(id)) return null;

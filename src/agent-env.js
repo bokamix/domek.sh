@@ -5,7 +5,8 @@
 // (~/.claude/projects/<cwd>/<id>.jsonl) – the Messages view then stays empty (041). Kept: CLAUDE_CONFIG_DIR,
 // ANTHROPIC_*, MCP_TOOL_TIMEOUT and everything else the user or domek set on purpose.
 
-const DROP = new Set(['CLAUDECODE', 'CLAUDE_PID', 'CLAUDE_EFFORT']);
+// 168: the Assistant's marker belongs to its own domek-control only – never to a run or chat that server starts
+const DROP = new Set(['CLAUDECODE', 'CLAUDE_PID', 'CLAUDE_EFFORT', 'DOMEK_ASSISTANT', 'ZENOBLUE_ASSISTANT', 'ZENOBOT_ASSISTANT', 'CCS_ASSISTANT']);
 
 /** Whether a variable belongs to the parent Claude Code session (and must not reach a process domek starts). */
 // CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`) is the user's own sign-in for unattended runs – kept

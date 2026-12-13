@@ -35,3 +35,5 @@ rozmowy/
 SHA256SUMS
 *.mp4
 *.mov
+# the landing page's own video (site/ is deployed as is)
+!site/video/*.mp4

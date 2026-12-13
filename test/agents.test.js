@@ -58,6 +58,12 @@ test('Claude Code: on PATH, signed out → signed in by ~/.claude.json, credenti
   assert.equal(s.state, 'signed-out');
   assert.equal(s.path, path.join(bin, 'claude'));
   assert.equal(s.signIn.command, 'claude auth login');
+  // 181: the app's dialog gets its own words (no "press c" of the terminal); the terminal keeps the CLI's keys
+  assert.match(s.signIn.appHint, /^Opens Claude Code’s sign-in in your browser/);
+  assert.doesNotMatch(s.signIn.appHint, /press c/);
+  assert.match(s.signIn.hint, /press c to copy the link/);
+  assert.doesNotMatch(s.signIn.hint, /signs in in/i); // the old typo
+  for (const id of ag.AGENT_IDS()) assert.ok(ag.agentState(id, { env }).signIn.appHint, id);
   fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress: 'a@b.c' } }));
   s = ag.agentState('claude', { env });
   assert.equal(s.state, 'ready');
@@ -126,6 +132,12 @@ test('setupPlan: the official command in bash -lc, the sign-in of the binary fou
   const l = ag.setupPlan('login', 'hermes');
   assert.equal(l.kind, 'agent-login');
   assert.match(l.exec.args[1], new RegExp(`exec ${path.join(home, '.local', 'bin', 'hermes').replace(/[.]/g, '\\.')} setup$`));
+  // 181: Connect domek.sh tools – this domek.sh's own bin/domek.js (the command may not be on PATH), shown as `domek …`
+  const c = ag.setupPlan('connect', 'claude');
+  assert.equal(c.kind, 'agent-connect');
+  assert.equal(c.command, 'domek skill install --agent claude && domek mcp install --agent claude --global');
+  assert.match(c.exec.args[1], /ELECTRON_RUN_AS_NODE=1 .*bin\/domek\.js'? skill install --agent claude && .*mcp install --agent claude --global/);
+  assert.deepEqual(ag.SETUP_KINDS, { 'agent-install': 'install', 'agent-login': 'login', 'agent-connect': 'connect' });
   assert.throws(() => ag.setupPlan('install', 'rm -rf'), /unknown agent/);
   assert.throws(() => ag.setupPlan('uninstall', 'claude'), /unknown action/);
 });

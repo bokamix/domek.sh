@@ -3,7 +3,8 @@
 
 const OUT = {
   done: { icon: 'check', label: 'done', cls: 'ok' },
-  warning: { icon: 'warning', label: 'warning', cls: 'warn' },
+  // 180: done, but the verifier has a remark – ⚠ everywhere (never a green ✓)
+  warning: { icon: 'warning', label: 'done – check this', cls: 'warn' },
   error: { icon: 'error', label: 'error', cls: 'err' },
   running: { icon: 'running', label: 'running', cls: 'run' },
   checking: { icon: 'loader', label: 'checking', cls: 'check' },
@@ -45,11 +46,10 @@ document.addEventListener('selectionchange', () => {
   deferredRender.clear();
   for (const fn of run) try { fn(); } catch {}
 });
-// sessions layout – "By project" (the default: sessions nested under their project, Needs you on top, 2 h+ idle
-// folded, grouped Catch up / phone Active) or "Classic" (the flat Active list). Settings → Appearance; the pref
+// sessions layout – "By project" (the default: sessions nested under their project in a fixed order, Needs you on
+// top, grouped Catch up / phone Active) or "Classic" (the flat Active list). Settings → Appearance; the pref
 // `sessionsLayout` is 'project' | 'classic' (the experiment's old `sidebarTree` key is ignored).
 const sideTreeOpen = Object.create(null); // dir -> the user's own open / closed for a project's sessions
-const sideTreeIdleOpen = Object.create(null); // dir -> its folded 2 h+ idle sessions shown
 function isByProject() {
   return !!window.zbSideTree && ux.getPref?.('sessionsLayout') !== 'classic';
 }
@@ -472,19 +472,24 @@ function toast(text, kind = 'info', opts = {}) {
 const OFFLINE_TEXT = 'No connection to the server – this works again once it is back';
 /** The page lost its server (domek serve, 056 onConn): server actions wait – they would only fail. */
 const offline = () => !!(state.web && state.connLost);
-/** A raw error (browser, Node, a CLI) in plain words; anything already human stays as it is. */
+/** A raw error (browser, Node, a CLI, an agent's code) in plain words + what to do; anything already human stays as it is (plain-errors.js). */
 function humanError(text) {
-  const s = String(text ?? '');
-  const lead = /^([✓✗⚠▶■↻⧉↑])\s*/u.exec(s)?.[0] || '';
-  const body = s.slice(lead.length);
-  if (/failed to fetch|networkerror|load failed|network request failed|connection to the server lost|no connection to the server/i.test(body)) return `${lead}No connection to the server – try again when it is back`;
-  const nf = /(?:command )?"([^"]+)"(?: of task "[^"]+")? (?:was )?not found in PATH|\(?"([^"]+)"\)? was not found in PATH/i.exec(body);
-  if (nf) {
-    const bin = (nf[1] || nf[2] || '').split('/').pop();
-    const who = { claude: 'Claude Code', hermes: 'Hermes Agent', agy: 'Google Antigravity' }[bin] || `"${bin}"`;
-    return `${lead}${who} is not installed here – Settings → Agents installs it`;
-  }
-  return s;
+  return window.zbErr ? window.zbErr.plain(text) : String(text ?? '');
+}
+/** Only the sentence of a raw error – for a short line (a row, a tooltip). */
+const errShort = (text) => (text && window.zbErr ? window.zbErr.short(text) : text);
+/**
+ * 181: an error for a box – the sentence and what to do, the raw text folded under "Details" when the sentence
+ * replaced it (the code stays one click away, never the first thing to read).
+ */
+function errBlock(raw, cls = '') {
+  const e = window.zbErr ? window.zbErr.explain(raw) : { text: String(raw ?? ''), fix: '', details: null };
+  return h(
+    'div',
+    { class: `err-plain ${cls}`.trim() },
+    h('div', { class: 'err-say' }, e.text, e.fix ? h('span', { class: 'err-fix' }, ` – ${e.fix}`) : null),
+    e.details ? h('details', { class: 'err-details' }, h('summary', {}, 'Details'), h('pre', { class: 'answer err' }, e.details)) : null,
+  );
 }
 /** Actions in progress: key → true. A key is "<what>:<which>" (e.g. run:<dir>:<task id>). */
 const acting = new Map();
@@ -574,12 +579,19 @@ async function refresh() {
     if (state.dir !== asked) return void (state.again = true);
     state.proj = proj;
     if (state.task && !state.proj?.schedules.some((s) => s.id === state.task)) state.task = null;
-    state.run = state.dir && state.runId ? await window.ccs.run(state.dir, state.runId) : null;
+    // 173 e2: the Inbox's automations (the Assistant's folder) while one of its windows is shown (174: the Inbox tab
+    // itself reads them in inboxPoll, only when its homeSig moved)
+    const hd = state.snap.homeDir;
+    const ct0 = curTab();
+    if (hd && ct0?.dir === hd) state.home = (await window.ccs.project(hd).catch(() => null)) || state.home;
+    state.runDir = ct0?.type === 'run' && ct0.dir ? ct0.dir : state.dir;
+    state.run = state.runDir && state.runId ? await window.ccs.run(state.runDir, state.runId) : null;
     // the run's window (tab) is open but the entry is gone (deleted): back to the Overview
     if (!state.run && state.runId && curTab().type === 'run') closeTab(curTab().key);
     if (!state.run) state.runId = null;
     // 069 J: the automation's window, its automation gone from domek.json
-    if (curTab().type === 'task' && curTab().dir === state.dir && state.proj && !state.proj.missing && !state.proj.schedules.some((s) => s.id === curTab().id)) closeTab(curTab().key);
+    const tp = curTab().type === 'task' ? projOf(curTab().dir) : null;
+    if (tp && !tp.missing && !tp.schedules.some((s) => s.id === curTab().id)) closeTab(curTab().key);
     // the left column: live windows of every project + the Inbox count (one call, 021)
     let actFresh = false;
     try {
@@ -593,7 +605,7 @@ async function refresh() {
       } else if (!window.ccs.active) state.act = null;
     } catch {
       // a failed call keeps the last answer – null would drop the projects only live sessions / the Inbox keep on
-      // the short (48 h) list for one refresh (the list blinked); its Inbox events were taken already
+      // the short (7 days) list for one refresh (the list blinked); its Inbox events were taken already
     }
     trackBackgroundAttention();
     if (actFresh) takeInboxEvents(state.act?.inboxEvents);
@@ -674,10 +686,12 @@ const unreadOf = (a) => !!a && unreadTabs.has(window.zbSideTree?.tabKeyOf(a) || 
 // them back with every `active` call after the cursor sent with it. A click opens exactly that session / run.
 const inboxEv = { since: null, boot: null };
 let recentLimit = 8; // 146 e2: ended sessions in Recent – "Show more" adds 20
+let assistantLimit = 3; // 170: the Assistant's older conversations under the Inbox – "Show more" adds 20
 function activeOpts() {
   // an automatic tab nobody opened does not keep its chat "open" (it would never leave Active then)
   const o = { openChats: tabs.list.filter((t) => t.type === 'chat' && t.id && !t.auto).map((t) => t.id), inboxSince: inboxEv.since, inboxBoot: inboxEv.boot };
   if (recentLimit > 8) o.recentLimit = recentLimit; // 146 e2: Recent → "Show more"
+  if (assistantLimit > 3) o.assistantLimit = assistantLimit; // 170: the Assistant's conversations → "Show more"
   // this device gets Web Push – while Zeno is on screen and focused here, the server does not push to it
   const pushId = window.ccs.webPush?.id?.();
   if (pushId) Object.assign(o, { pushId, focused: !document.hidden && document.hasFocus() });
@@ -747,7 +761,7 @@ function selectProject(dir) {
   const same = dir === state.dir;
   // the project comes back to its last window (wide screen); the selected project clicked again = its Overview;
   // the phone always goes to the Overview (windows are layers there)
-  const back = same && !window.zbTabs.isGlobal(curTab()) ? 'overview' : isPhone() ? 'overview' : window.zbTabs.lastTab(tabs.list, tabs.last, dir);
+  const back = same && !window.zbTabs.isGlobal(curTab(), homeDir()) ? 'overview' : isPhone() ? 'overview' : window.zbTabs.lastTab(tabs.list, tabs.last, dir);
   if (!same) {
     // the project first: the Overview tab then shows it (and the sidebar marks it) right away
     state.dir = dir;
@@ -772,8 +786,11 @@ function selectRun(id, dir = state.dir) {
 }
 
 const runKey = (dir, id) => `run:${dir}:${id}`;
-async function runNow(s) {
-  const dir = state.dir;
+/** 173 e2: the view of a folder – the selected project, or the Inbox's automations (the Assistant's folder, state.home). */
+const projOf = (dir) => (dir && dir === state.dir ? state.proj : dir && state.home?.dir === dir ? state.home : null);
+/** the folder of the run shown (a run of the Inbox's automations is not of the selected project). */
+const curDir = () => (state.runId && state.runDir) || state.dir;
+async function runNow(s, dir = state.dir) {
   // once per click (button, r, the right panel) – the server refuses a second run of a running task as well
   const r = await act(runKey(dir, s.id), () => window.ccs.runNow(dir, s.id));
   if (!r) return;
@@ -782,6 +799,7 @@ async function runNow(s) {
   else if (r.running) toast(`"${s.name}" is already running`, 'info', r.runId ? { action: { label: 'Open', run: () => selectRun(r.runId, dir) } } : {});
   else toast(`✗ ${r.error}`, 'err');
   refresh();
+  if (projOf(dir)?.home) inboxPoll(); // 173 e2
 }
 async function toggle(s, { undo = true, dir = state.dir } = {}) {
   if (offline()) {
@@ -796,6 +814,7 @@ async function toggle(s, { undo = true, dir = state.dir } = {}) {
   // turning an automation off is one click – and one click back
   else if (!on && undo) toast(`Paused "${s.name}" – it will not run on its schedule`, 'info', { action: { label: 'Undo', run: () => toggle({ ...s, enabled: false }, { undo: false, dir }) } });
   refresh();
+  if (projOf(dir)?.home) inboxPoll(); // 173 e2
 }
 
 // ---------- header ----------
@@ -1061,7 +1080,8 @@ function renderUpdate() {
       ];
     else if (restart.kind === 'command') how = [h('p', { class: 'dim' }, 'Restart the service on the server:'), h('pre', { class: 'upd-cmd' }, restart.command)];
     else how = [h('p', { class: 'dim' }, 'Restart domek to use the new version.')];
-    body = [h('div', { class: 'upd-title' }, `Updated to ${upd.done.version}`), ...how, ...oldServeWarning(upd.done.risky, btn), logBox(upd.done.log)];
+    const wn = window.zbWhatsNew && window.ccs.whatsNew ? h('div', { class: 'upd-actions' }, btn('ghost', "See what's new", () => ((upd.open = false), renderUpdate(), window.zbWhatsNew.open()), 'the release notes of domek.sh')) : null; // 176
+    body = [h('div', { class: 'upd-title' }, `Updated to ${upd.done.version}`), ...how, wn, ...oldServeWarning(upd.done.risky, btn), logBox(upd.done.log)];
   } else if (upd.fail) {
     chip = ['err', null, 'update failed'];
     body = [
@@ -1190,7 +1210,9 @@ function updatesSec() {
       upd.status = s;
     } catch {}
     const a = s?.auto;
-    const ver = a?.runs ? h('div', { class: 'hint' }, `This is domek.sh ${a.runs}.`) : null;
+    // 176: the release notes from here too
+    const wnLink = window.zbWhatsNew && window.ccs.whatsNew ? h('button', { type: 'button', class: 'linkish wn-set-link', onclick: () => (closeModal(), window.zbWhatsNew.open()) }, "What's new") : null;
+    const ver = a?.runs ? h('div', { class: 'hint' }, `This is domek.sh ${a.runs}. `, wnLink) : null;
     if (!a) return fill(body, h('div', { class: 'hint' }, 'Update settings are not available here.'));
     if (!a.eligible) {
       const why =
@@ -1232,7 +1254,7 @@ function renderCodeUpdate() {
   if (!cu || upd.done || codeUpd.hidden === cu.version) return void bar?.remove();
   if (!bar) {
     bar = h('div', { id: 'codeBar', class: 'code-bar', role: 'status' });
-    document.body.prepend(bar);
+    document.body.append(bar);
   }
   const k = cu.restart?.kind || 'none';
   // 127 (P2-6): a phone may take the restart that brings the app back by itself (sessions sleep and wake); stopping
@@ -1262,7 +1284,7 @@ function renderOldServer(old) {
   if (!oldSrv.on || oldSrv.hidden) return void bar?.remove();
   if (!bar) {
     bar = h('div', { id: 'oldSrvBar', class: 'code-bar old-srv', role: 'status' });
-    document.body.prepend(bar);
+    document.body.append(bar);
   }
   fill(
     bar,
@@ -1388,11 +1410,15 @@ function treeAgentPill(a) {
 function isActiveSelected(a) {
   return curTab().key === tabKey({ ...a, id: a.runId }) || (a.type === 'run' && curTab().key === `run:${a.dir}:${a.runId}`);
 }
-function treeSessionRow(a, { showProject = false, stale = false } = {}) {
+function treeSessionRow(a, { showProject = false, asst = false, home = false } = {}) {
   const on = isActiveSelected(a);
-  const tg = a.runId ? { dir: a.dir, ref: a.runId, title: plainTitle(a.title) } : null;
+  // 170 (asst): a conversation of the Assistant under the Inbox – it opens through openAssistant (its strip, its
+  // drafts), no rename (renameSession takes projects only); 177: End like a project's session (the list holds open
+  // conversations only – an ended one leaves it)
+  const tg = a.runId && !asst && !home ? { dir: a.dir, ref: a.runId, title: plainTitle(a.title) } : null;
+  const endOk = endable(a) && (!asst || a.open !== false);
   const r = renameBtn(tg, 'side-ren');
-  const e = endBtn(a);
+  const e = endOk ? endBtn(a) : null;
   const actsEl = r || e ? h('span', { class: 'row-acts' }, r, e) : null;
   const unread = unreadOf(a);
   const stLabel = window.zbCalm.sessState(a.state, { unread })?.label || a.state;
@@ -1402,16 +1428,17 @@ function treeSessionRow(a, { showProject = false, stale = false } = {}) {
   const row = h(
     'div',
     {
-      class: `side-row tree-sess st-${a.state}${on ? ' sel' : ''}${stale ? ' is-stale' : ''}${endable(a) ? ' has-end' : ''}`,
+      class: `side-row tree-sess st-${a.state}${on ? ' sel' : ''}${endOk ? ' has-end' : ''}${asst ? ' asst-sess' : ''}${home ? ' home-run' : ''}${asst && a.current ? ' asst-current' : ''}`,
       ...kbRow(`tsess:${a.type}:${a.dir}:${a.runId || a.pty || a.title}`),
       'data-type': a.type,
       'data-state': a.state,
-      title: `${plainTitle(a.title)}\n${a.project} · ${TYPE_TXT[a.type] || a.type} · ${stLabel}`,
-      onclick: () => openActive(a),
-      ...holdToRename(tg, rowMenu(a, tg)),
+      ...(asst ? { 'data-chat': a.runId } : {}),
+      title: asst ? `${plainTitle(a.title)}\nAssistant · ${a.state === 'ended' ? 'ended – a message continues it' : stLabel}` : `${plainTitle(a.title)}\n${a.project} · ${TYPE_TXT[a.type] || a.type} · ${stLabel}`,
+      onclick: () => (asst ? openAssistant({ chatId: a.runId }) : openActive(a)),
+      ...holdToRename(tg, endOk ? rowMenu(a, tg) : null),
     },
     stateMark(a.state, { unread, dotOnly: true }),
-    treeAgentPill(a),
+    asst ? h('span', { class: 'tree-ag agent-asst', title: 'Assistant', 'aria-hidden': 'true' }, I('sparkle', 10)) : treeAgentPill(a),
     h(
       'span',
       { class: 'tree-sess-main' },
@@ -1430,7 +1457,7 @@ function treeSessionRow(a, { showProject = false, stale = false } = {}) {
     h('span', { class: 'side-time', 'data-since': sinceOf(a) }),
     actsEl,
   );
-  return tickTimes(withSig(row, { ...a, lastAt: null }, on, showProject, stale));
+  return tickTimes(withSig(row, { ...a, lastAt: null }, on, showProject));
 }
 /** 160: the arrow's place in a row without one – every icon and name of the left column in one line. */
 const chevSlot = () => h('span', { class: 'tree-chev slot', 'aria-hidden': 'true' });
@@ -1475,12 +1502,12 @@ function renderSidebar() {
   if (projCollapsed) return fill($('projects'));
   const pinned = new Set(ux.getPref?.('pinnedProjects') || []);
   const q = projFilterText.trim().toLowerCase();
-  // the projects active in the last 48 h (+ the selected one, live sessions, the Inbox, fresh problems…); the rest
+  // the projects active in the last 7 days (+ the selected one, live / open sessions, the Inbox, ★…); the rest
   // under "Show more (N)" – a filter text searches all of them (desktop/renderer/project-split.js)
-  // ★ first, then the most recent chat / run / agent session first (the same order collapsed, expanded, filtered)
+  // 172: alphabetical, the same order collapsed, expanded, filtered – a state change never moves a row
   const act = state.act;
   const seen = window.zbProjSplit?.seenFromActivity(act);
-  const ordered = window.zbProjSplit ? window.zbProjSplit.order(ps, { pinned, seen }) : [...ps].sort((a, b) => (pinned.has(b.dir) ? 1 : 0) - (pinned.has(a.dir) ? 1 : 0));
+  const ordered = window.zbProjSplit ? window.zbProjSplit.order(ps) : [...ps].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base' }));
   const cut = window.zbProjSplit
     ? window.zbProjSplit.split(ordered, {
         now: Date.now(),
@@ -1498,7 +1525,7 @@ function renderSidebar() {
   const list = projC.map((x) => x.item);
   const treeMode = isByProject();
   const tree = treeMode
-    ? window.zbSideTree.groupByProject(act?.active || [], {
+    ? window.zbSideTree.groupByProject((act?.active || []).filter((a) => !a.home), {
         now: Date.now(),
         selected: state.dir,
         expandedMap: sideTreeOpen,
@@ -1513,7 +1540,7 @@ function renderSidebar() {
             class: 'proj proj-more-row',
             ...kbRow('proj:more'),
             'aria-expanded': cut.expanded ? 'true' : 'false',
-            title: cut.expanded ? 'Show only the projects active in the last 2 days' : 'Projects with no activity in the last 2 days',
+            title: cut.expanded ? 'Show only the projects active in the last 7 days' : 'Projects with no activity in the last 7 days',
             onclick: () => {
               ux.setPref?.('projShowAll', !cut.expanded);
               state.sig = null;
@@ -1558,7 +1585,7 @@ function renderSidebar() {
           const tally = [wn && `${wn} with warnings`, en && `${en} failed`].filter(Boolean).join(', ');
           const lp = p.lastProblem;
           // 160: what the counts said lives in the row's tooltip; the row shows one sign at most (projSignal)
-          const runsTip = [p.active ? `${p.active} running now` : '', tally ? `Automation runs in the last 7 days: ${tally}` : '', lp ? `Latest – ${lp.name}${lp.startedAt ? ` (${relTime(lp.startedAt)})` : ''}: ${lp.summary || (lp.status === 'error' ? 'failed' : 'finished with a warning')}` : ''].filter(Boolean).join('\n');
+          const runsTip = [p.active ? `${p.active} running now` : '', tally ? `Automation runs in the last 7 days: ${tally}` : '', lp ? `Latest – ${lp.name}${lp.startedAt ? ` (${relTime(lp.startedAt)})` : ''}: ${errShort(lp.summary) || (lp.status === 'error' ? 'failed' : 'finished with a warning')}` : ''].filter(Boolean).join('\n');
           if (p.pending) {
             return withSig(
               h(
@@ -1623,7 +1650,7 @@ function renderSidebar() {
           const row = h(
             'div',
             {
-              class: `proj${isPin ? ' pinned' : ''}${bad ? ' is-bad' : ''}${p.dir === state.dir && tabs.active !== 'all' ? ' sel' : ''}${hasSessions ? ' has-tree' : ''}${isExpanded ? ' tree-open' : ''}`,
+              class: `proj${isPin ? ' pinned' : ''}${bad ? ' is-bad' : ''}${p.dir === state.dir && sideProjSel() ? ' sel' : ''}${hasSessions ? ' has-tree' : ''}${isExpanded ? ' tree-open' : ''}`,
               ...kbRow(`proj:${p.dir}`),
               'data-dir': p.dir,
               title: [
@@ -1667,37 +1694,13 @@ function renderSidebar() {
           const signedRow = tickTimes(withSig(row, p, isPin, isExpanded, pill));
           if (!isExpanded || !hasSessions) return calmLists.delete(`side:tree:${p.dir}`), signedRow; // opened again: its rows as they are
 
-          const idleExpanded = !!sideTreeIdleOpen[p.dir];
-          const showStaleInline = !g.freshItems.length || idleExpanded;
-          const visibleItems = showStaleInline ? g.items : g.freshItems;
-          const staleFoldRow =
-            g.freshItems.length && g.staleItems.length
-              ? withSig(
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      class: `tree-idle-fold${idleExpanded ? ' open' : ''}`,
-                      ...kbRow(`tidle:${p.dir}`),
-                      onclick: () => {
-                        sideTreeIdleOpen[p.dir] = !idleExpanded;
-                        renderSidebar();
-                      },
-                    },
-                    I('chevron-down', 10),
-                    idleExpanded ? 'Hide older idle' : `${g.staleItems.length} older idle`,
-                  ),
-                  idleExpanded,
-                  g.staleItems.length,
-                )
-              : null;
+          // 164: every open session of the project, in its fixed order (newest started on top) – no "older idle" fold
           return [
             signedRow,
             h(
               'div',
               { class: 'proj-tree-kids', 'data-patch': `tree:${p.dir}` },
-              calmRows(`side:tree:${p.dir}`, $('sidebar'), String(showStaleInline), visibleItems, (a) => `${a.type}:${a.runId || a.pty || a.title}`).map((x) => calmGone(treeSessionRow(x.item, { stale: g.staleItems.includes(x.item) }), x.gone)),
-              staleFoldRow,
+              calmRows(`side:tree:${p.dir}`, $('sidebar'), '', g.items, (a) => `${a.type}:${a.runId || a.pty || a.title}`).map((x) => calmGone(treeSessionRow(x.item), x.gone)),
             ),
           ];
         })
@@ -1712,12 +1715,18 @@ function renderSidebar() {
 /** A "⋯" menu item: its name (+ key) and one line of what it does. */
 const menuItem = (title, sub, key) => h('span', { class: 'mi' }, h('span', { class: 'mi-title' }, title, key ? h('kbd', {}, key) : null), sub ? h('span', { class: 'mi-sub' }, sub) : null);
 /** 063 E: the "⋯" menu of an automation row (and its right click) – the keys act on the selected one, as before. */
-function taskMenuItems(s) {
+function taskMenuItems(s, dir = state.dir) {
+  // 173 e2: the Inbox's automations – no Improve (a session in a project) and no Duplicate (into a project)
+  const home = !!projOf(dir)?.home;
   return [
-    [menuItem('Edit…', 'Name, schedule, prompt, agent', 'e'), () => taskDialog(s.id)],
-    [menuItem('Improve with Claude…', 'A session that reads its recent runs and errors', 'i'), () => improveTask(s)],
-    [menuItem('Duplicate…', 'A disabled copy, here or in another project', 'D'), () => taskDialog(s.id, { clone: true })],
-    [h('span', { class: 'mi danger' }, h('span', { class: 'mi-title' }, 'Delete…', h('kbd', {}, 'd')), h('span', { class: 'mi-sub' }, 'From domek.json – its history stays')), () => deleteTaskDlg(s)],
+    [menuItem('Edit…', 'Name, schedule, prompt, agent', 'e'), () => taskDialog(s.id, { dir })],
+    ...(home
+      ? []
+      : [
+          [menuItem('Improve with Claude…', 'A session that reads its recent runs and errors', 'i'), () => improveTask(s)],
+          [menuItem('Duplicate…', 'A disabled copy, here or in another project', 'D'), () => taskDialog(s.id, { clone: true })],
+        ]),
+    [h('span', { class: 'mi danger' }, h('span', { class: 'mi-title' }, 'Delete…', h('kbd', {}, 'd')), h('span', { class: 'mi-sub' }, 'From domek.json – its history stays')), () => deleteTaskDlg(s, dir)],
   ];
 }
 function projMoreBtn(p) {
@@ -1732,6 +1741,8 @@ function projMoreBtn(p) {
       onclick: (e) =>
         ctxMenu(e, [
           [item('Project settings…', `Runs use “${p.command}” · where automations are kept`, 'c'), () => projectDialog({ edit: true, dir: p.dir, command: p.command })],
+          // 169: the project's Timeline – the lower part of the Overview: scrolls to it
+          ...(window.zbTimeline ? [[item('Timeline', 'Scroll to what happened here – conversations, runs and commits, day by day'), () => openTimeline(p.dir)]] : []),
           // the main agent – check domek, Apply and Discuss run on it
           ...mainAgentItems(p, item),
           // the project folder in Finder (desktop, and the web page on the server machine)
@@ -2297,66 +2308,7 @@ function renderMain() {
   const banner = p.configError ? keep(h('div', { class: 'banner err' }, h('b', {}, mark('error', 'domek.json cannot be read')), h('div', { class: 'mono small' }, p.configError), h('div', { class: 'small dim' }, p.schedules.length ? 'Showing the last valid version of the file.' : 'Fix the file – the list will reload automatically.')), 'banner') : null;
 
   // ----- Automations: what the scheduler runs, each with its own last runs as dots -----
-  const runsOf = (id) => p.runs.filter((r) => r.kind === 'run' && r.scheduleId === id);
-  const tasks = h(
-    'div',
-    { class: 'card automations', 'data-patch': 'automations' },
-    keep(h('div', { class: 'card-title' }, I('clock'), 'Automations', p.schedules.length ? h('span', { class: 'dim' }, ` ${p.schedules.length}`) : null, h('span', { class: 'spacer' }), p.schedules.length ? h('button', { class: 'btn ghost', id: 'newTask', title: 'New automation (n)', onclick: () => newMenu() }, I('plus'), 'New automation') : null), 'title'),
-    // an empty project explains what an automation is and offers one way in (the menu: by hand or with Claude)
-    p.schedules.length
-      ? null
-      : keep(h(
-          'div',
-          { class: 'card-empty' },
-          h('div', { class: 'ce-ic' }, I('clock', 22)),
-          h('div', { class: 'ce-body' }, h('div', { class: 'ce-title' }, 'No automations yet'), h('div', { class: 'ce-text' }, 'Run a prompt in this folder on a schedule – for example ', h('i', {}, '“every weekday at 9:00, review new pull requests”'), '. Fill in a form or describe it to Claude.')),
-          h('button', { class: 'btn primary-soft', id: 'newTask', title: 'New automation (n)', onclick: () => newMenu() }, I('plus'), 'New automation'),
-        ), 'empty'),
-    p.schedules.map((s) => {
-      const sel = state.task === s.id;
-      const runs = runsOf(s.id);
-      const live = runs.some((r) => r.status === 'running');
-      const st = s.state || {};
-      const nextTxt = s.error ? '—' : st.status === 'paused' || !s.enabled ? 'paused' : s.nextLabel;
-      // 069 I (P1-2): name, "when" in words, one status line with the action that fits, the 14-run bar, ▶ as an icon
-      // 151: kept by patchKids while it does not change – its glow goes on, a finger on it stays
-      return withSig(h(
-        'div',
-        { class: `task st-${st.status || 'never'}${sel ? ' sel' : ''}${s.enabled ? '' : ' off'}${live ? ' glow-working' : ''}`, ...kbRow(`task:${s.id}`), 'aria-pressed': sel ? 'true' : 'false', 'data-task': s.id, title: 'Open – its state, stats and every run', onclick: () => openTaskView(s.id), oncontextmenu: (e) => ctxMenu(e, taskMenuItems(s)) },
-        h(
-          'label',
-          { class: `switch${s.error ? ' blocked' : ''}`, title: s.error ? 'It cannot run until its settings are fixed' : s.enabled ? 'On – click to pause' : st.status === 'paused' ? 'Paused after failures – click to resume' : 'Paused – click to turn on', onclick: (e) => e.stopPropagation() },
-          h('input', { type: 'checkbox', checked: s.enabled, 'aria-label': `${s.name}: ${s.enabled ? 'on' : 'paused'}`, disabled: !!s.error && !s.prompt, onchange: () => toggle(s) }),
-          h('span', { class: 'slider' }),
-        ),
-        h(
-          'div',
-          { class: 'tmain' },
-          // 063 E (P3-10): the name opens the automation (edit); the rest of the row selects it (its runs in All activity)
-          h('div', { class: 'tname', title: s.name }, h('button', { type: 'button', class: 'tn-text', title: `${s.name}\nEdit this automation (e)`, onclick: (e) => (e.stopPropagation(), taskDialog(s.id)) }, s.name)),
-          h(
-            'div',
-            { class: 'tmeta', title: `${s.scheduleLabel}\nmodel: ${s.model}${agentInfo(s.agent).bypassOnly ? '' : ` · permissions: ${s.permissionMode}`}${s.verify ? '' : '\nno verification'}` },
-            h('span', {}, whenLabel(s)),
-            h('span', { class: 'sep' }, '·'),
-            h('span', { class: `t-agent agent-${s.agent}`, title: `runs on ${runAgent(s.agent)[1]}` }, I('robot', 12), runAgent(s.agent)[0]),
-            s.error || whenLabel(s) !== s.scheduleLabel ? null : h('span', { class: 'tm-next' }, h('span', { class: 'sep' }, '·'), `next ${nextTxt}`),
-          ),
-          autoStatus(s, p),
-        ),
-        h('div', { class: 'tnext' }, h('div', { class: 'lbl' }, 'next'), h('div', { class: s.enabled && !s.error ? 'accent' : 'dim' }, nextTxt)),
-        miniHistory(runs, s),
-        h(
-          'div',
-          { class: 'tacts', onclick: (e) => e.stopPropagation() },
-          h('button', { class: 'btn ghost icon run-now', disabled: !!s.error || live, title: s.error ? 'It cannot run until its settings are fixed' : live ? 'Already running – the status line opens it' : 'Run it now, once (r)', 'aria-label': `Run ${s.name} now`, 'data-act': runKey(p.dir, s.id), onclick: () => runNow(s) }, I('play', 14)),
-          // 063 E (P2-3): Edit · Improve · Duplicate · Delete in one menu – nothing destructive on the row itself
-          h('button', { class: 'btn ghost icon task-more', title: 'More – edit, improve, duplicate, delete', 'aria-label': `More for ${s.name}`, 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'data-menu-key': `task:${s.id}`, onclick: (e) => ctxMenu(e, taskMenuItems(s), { below: true }) }, I('more')),
-        ),
-      ), p.dir, s, runs, sel);
-    }),
-    p.schedules.some((s) => s.state?.history?.length) ? keep(histLegend(), 'legend') : null,
-  );
+  const tasks = automationsCard(p);
 
   // ----- Sessions: chats, terminals and sessions started outside – live ones first, glowing -----
   // 069 L (P2-1): conversations – "Live now" above "Earlier" – and, folded at the end, the runs started from elsewhere
@@ -2368,7 +2320,7 @@ function renderMain() {
   const conv = sessAll.filter((r) => !r.headless);
   const liveS = conv.filter(liveOf);
   const restS = conv.filter((r) => !liveOf(r));
-  const SESS_N = 12;
+  const SESS_N = window.zbTimeline ? 3 : 12; // 169 e2: compact – the Timeline under it tells the rest
   const cap = Math.max(3, SESS_N - liveS.length);
   const shownRest = state.sessMore ? restS : restS.slice(0, cap);
   const subHead = (text, cls = '') => withSig(h('div', { class: `sess-sub${cls ? ` ${cls}` : ''}`, role: 'heading', 'aria-level': '3', 'data-keep': `sub:${cls}` }, text));
@@ -2419,11 +2371,14 @@ function renderMain() {
   // 145: the scroll log (Diagnostics) gets a line when a re-render moved #main or changed its height
   const before = { top: main.scrollTop, h: main.scrollHeight };
   // 151: every card keyed or patched inside – a refresh replaces only what changed
-  const journal = keep(journalCard(p), 'journal', p.dir, p.journal, state.journalBusy === p.dir);
+  // 169 e2: the project's Timeline is the main part of the Overview, under what you run (desktop/renderer/timeline.js –
+  // the same node every render: it keeps its pages, opened entries and scroll); without it the old "Recently" card
+  const timeline = window.zbTimeline ? window.zbTimeline.view(p) : keep(journalCard(p), 'journal', p.dir, p.journal, state.journalBusy === p.dir);
   const review = keep(reviewCard(p), 'review', p.dir, p.review, p.mainAgent, state.reviewBusy);
   // 152: the phone – the project's three sections on top, every card (nothing dropped) under More
-  if (phone) patchKids(main, [head, banner, pilotSections(main, p.dir, p.runs.map((r) => (r.dir ? r : { ...r, dir: p.dir }))), pilotMore('proj', learnHint(), tasks, sessions, journal, review, hist)]);
-  else patchKids(main, [head, banner, learnHint(), tasks, taskName ? hist : null, sessions, journal, review, taskName ? null : hist]);
+  if (phone) patchKids(main, [head, banner, pilotSections(main, p.dir, p.runs.map((r) => (r.dir ? r : { ...r, dir: p.dir }))), pilotMore('proj', learnHint(), tasks, sessions, review, hist), timeline]);
+  // 169 e2: the Timeline right under what you run – Suggestions and All activity (folded, one line each) after it
+  else patchKids(main, [head, banner, learnHint(), tasks, taskName ? hist : null, sessions, timeline, review, taskName ? null : hist]);
   tickTimes(main);
   if (main.scrollTop !== before.top || (before.top && main.scrollHeight !== before.h)) noteScroll('main-render', { from: Math.round(before.top), to: Math.round(main.scrollTop), h0: before.h, h: main.scrollHeight });
   if (state.scrollHist && taskName) {
@@ -2527,11 +2482,12 @@ function journalCard(p) {
   if (!j || !j.enabled) return null;
   const [latest, ...older] = j.entries || [];
   const busy = j.running || state.journalBusy === p.dir;
+  const tl = window.zbTimeline ? h('button', { class: 'btn ghost tiny jl-open', title: 'The whole journal as a timeline – every entry with its conversations, runs and commits', onclick: (e) => (e.stopPropagation(), openTimeline(p.dir)) }, I('list', 13), 'Open timeline') : null;
   const upd = h('button', { class: 'btn ghost tiny jl-update', disabled: busy, title: 'Write a new entry now – about what happened since the last one', onclick: (e) => (e.stopPropagation(), journalUpdate(p.dir)) }, I(busy ? 'loader' : 'refresh', 13), busy ? 'Writing…' : 'Update now');
   return h(
     'div',
     { class: 'card journal' },
-    h('div', { class: 'card-title' }, I('list'), 'Recently', latest ? h('span', { class: 'dim jl-sub', title: journalRange(latest) }, relTime(latest.at) || '') : h('span', { class: 'dim card-empty-line' }, 'nothing yet', infoTip(`Every ${j.intervalHours || 3} h, when something happened in this folder, a short entry is written here – from the conversations, the automation runs and the commits.`)), h('span', { class: 'spacer' }), upd),
+    h('div', { class: 'card-title' }, I('list'), 'Recently', latest ? h('span', { class: 'dim jl-sub', title: journalRange(latest) }, relTime(latest.at) || '') : h('span', { class: 'dim card-empty-line' }, 'nothing yet', infoTip(`Every ${j.intervalHours || 3} h, when something happened in this folder, a short entry is written here – from the conversations, the automation runs and the commits.`)), h('span', { class: 'spacer' }), tl, upd),
     // 063 E (P3-12): an empty journal is its title line alone – the explanation is under the "i"
     latest ? journalEntryNode(latest, p.dir, { top: true }) : null,
     j.lastError && !busy ? h('div', { class: 'jl-err small', title: j.lastError.at ? fullDate(j.lastError.at) : null }, mark('warning', j.lastError.message)) : null,
@@ -2545,6 +2501,117 @@ function journalCard(p) {
       : null,
   );
 }
+// ---------- 169: the Timeline view (desktop/renderer/timeline.js) – app.js gives it its helpers and opens / closes it ----------
+/** 169 e2: the Timeline is part of the Overview – ⋯ → Timeline scrolls to it. */
+function openTimeline(dir) {
+  if (state.dir !== dir) return;
+  const el = $('main').querySelector('.ptl');
+  if (!el) return;
+  noteScroll('main-into-view', { by: 'timeline' });
+  el.scrollIntoView({ block: 'start', behavior: reduceMotion() ? 'auto' : 'smooth' });
+}
+window.zbTimeline?.init({
+  h,
+  I,
+  relTime: (t) => relTime(t),
+  fullDate: (t) => fullDate(t),
+  agentIcon: (a) => agentIcon(agentOrShell(a)),
+  agentName: (a) => (AGENT_ICON[a] || AGENT_ICON.claude)[1],
+  swatch: (n) => swatch(n),
+  isPhone: () => isPhone(),
+  reduceMotion: () => reduceMotion(),
+  busy: (dir) => state.journalBusy === dir,
+  updateNow: (dir) => journalUpdate(dir),
+  // a source of an entry: a chat / terminal / external session or an automation run (as journalLinks)
+  openSource: (dir, x) => {
+    if (window.zbAssistant?.isDir(dir) && x.kind !== 'run' && x.kind !== 'external') return openAssistant({ chatId: x.ref }); // 173
+    if (x.kind === 'external') return openExternal(dir, { agent: x.agent, sessionId: x.sessionId, name: x.title });
+    if (x.kind !== 'run' && x.mode === 'chat') return openChat(dir, x.ref);
+    selectRun(x.ref, dir);
+  },
+});
+// ---------- 176: What's new (desktop/renderer/whats-new.js) – the sheet, the dot on its button, the automatic opening ----------
+window.zbWhatsNew?.init({
+  h,
+  I,
+  openModal: (d) => openModal(d),
+  closeModal: () => closeModal(),
+  reduceMotion: () => reduceMotion(),
+  isPhone: () => isPhone(),
+  canAutoOpen: () => !state.screenshot && !modalOpen() && !onb.el && !document.getElementById('updAsk') && !state.connLost,
+  onDot: (on) => {
+    const b = $('whatsNewBtn');
+    if (!b) return;
+    b.classList.toggle('has-new', on);
+    b.title = on ? "What's new – new in this version" : "What's new";
+  },
+});
+$('whatsNewBtn')?.addEventListener('click', () => (setDrawer(false), window.zbWhatsNew?.open()));
+if (!window.ccs.whatsNew) $('whatsNewBtn')?.classList.add('hidden'); // an older server under this page
+// ---------- 168 e2: the Assistant (desktop/renderer/assistant.js) – app.js opens its chat and gives it its helpers ----------
+/** Opens the Assistant's conversation (fresh: a new one – the old one's window closes, it stays in the history). */
+async function openAssistant(opts = {}) {
+  if (!window.zbAssistant || !window.ccs.assistantOpen) return;
+  if (offline()) return toast(OFFLINE_TEXT, 'warn');
+  let r;
+  try {
+    r = await window.zbAssistant.open(opts);
+  } catch (e) {
+    r = { ok: false, error: e.message };
+  }
+  if (!r?.ok) return toast(`✗ the Assistant: ${r?.error || 'could not open'}`, 'err');
+  if (opts.preset && r.sent === false) toast(`✗ the Assistant: the question was not sent – ${r.sendError || 'try again'}`, 'warn'); // 175
+  if (opts.fresh || opts.preset) for (const t of tabs.list.filter((x) => x.type === 'chat' && x.dir === r.dir && x.id !== r.chatId)) closeTab(t.key);
+  setDrawer(false);
+  openTab({ type: 'chat', dir: r.dir, id: r.chatId, title: 'Assistant' });
+  if (opts.fresh || opts.chatId) refresh(); // 170: the left column's list – a new conversation, a new current one
+}
+/** The Assistant's strip and drafts in the chat view – shown only while its chat is (asst). */
+function syncAssistantChat(asst) {
+  const top = $('asstTop');
+  const list = $('asstDrafts');
+  if (!top || !list) return;
+  $('chat').classList.toggle('asst-chat', asst);
+  top.classList.toggle('hidden', !asst);
+  if (!asst) {
+    list.classList.add('hidden');
+    return void window.zbAssistant?.unmountChat();
+  }
+  window.zbAssistant.mountChat(top, list, chatV.id);
+}
+window.zbAssistant?.init({
+  h,
+  I,
+  toast: (t, k) => toast(t, k),
+  offline: () => offline(),
+  offlineText: OFFLINE_TEXT,
+  relTime: (t) => relTime(t),
+  fullDate: (t) => fullDate(t),
+  isPhone: () => isPhone(),
+  reduceMotion: () => reduceMotion(),
+  agentName: (a) => (AGENT_ICON[a] || AGENT_ICON.claude)[1],
+  projectName: (dir) => state.snap?.projects.find((p) => p.dir === dir)?.name || String(dir || '').split('/').filter(Boolean).pop() || 'project',
+  // which of its views is on screen: the Inbox, or the Assistant's chat
+  visible: (w) => (w === 'inbox' ? tabs.active === 'inbox' : !$('chat').classList.contains('hidden') && !!window.zbAssistant?.isDir(chatV.dir)),
+  openAssistant: (o) => openAssistant(o),
+  // a sent draft → its session: a live terminal (by its run) or the chat
+  openSession: (d) => {
+    const id = d.session_id || d.result?.session_id;
+    const dir = d.result?.project || d.project;
+    const row = (state.act?.active || []).find((a) => a.dir === dir && (a.runId === id || a.pty === id));
+    if (row) return openActive(row);
+    openChat(dir, id);
+  },
+  // the counters (left column, tab bar, title) follow the drafts at once, before the next refresh
+  onDrafts: () => {
+    if (state.act) state.act.assistantDrafts = window.zbAssistant.pendingCount();
+    renderLive.sig = null;
+    renderLive();
+    syncMobNav();
+    updateTitle();
+    if (tabs.active === 'inbox') renderInbox();
+  },
+});
 async function journalUpdate(dir) {
   state.journalBusy = dir;
   render();
@@ -2552,6 +2619,7 @@ async function journalUpdate(dir) {
     const r = await window.ccs.journalUpdate(dir);
     if (!r?.ok) toast(`✗ ${r?.error || 'could not update the journal'}`, 'err');
     else if (r.action === 'nothing') toast('Nothing new since the last entry', 'info');
+    else if (r.action === 'after-backfill') toast('The new entry is written once Build history is done', 'info');
     else toast('Writing a new journal entry…', 'info');
   } catch (e) {
     toast(`✗ ${e.message}`, 'err');
@@ -2811,7 +2879,7 @@ function histRow(r, dir, { chip = false } = {}) {
   const at = ext ? r.lastAt || r.startedAt : r.startedAt;
   const took = run && r.finishedAt ? runDur(r) : '';
   const num = r.costUsd != null ? cost(r.costUsd, 2) : r.messages != null ? `${r.messages} msg${r.messages === 1 ? '' : 's'}` : '';
-  const sum = r.summary && !st?.fromSummary ? r.summary : '';
+  const sum = r.summary && !st?.fromSummary ? errShort(r.summary) : ''; // 181: a bare error code in plain words
   const waiting = r.outcome === 'waiting';
   // a session cut off (app closed, shell ended with the server) is not a failure to flag – only a real error is
   const flag = run || (r.kind === 'session' && r.status !== 'interrupted' && ['err', 'warn', 'wait'].includes(o.cls));
@@ -2855,7 +2923,7 @@ const RUN_KIND = {
 // the only carrier. A verifier remark (⚠) is a done run with a mark, not a failure.
 const HIST_CELL = {
   done: ['✓', 'Done', 'ok'],
-  notes: ['✓', 'Done, with a remark', 'note'],
+  notes: ['⚠', 'Done – check this (the verifier has a remark)', 'note'], // 180
   failed: ['✗', 'Failed', 'err'],
   stopped: ['■', 'Stopped by you', 'stop'],
   missed: ['–', 'Missed', 'miss'],
@@ -2884,17 +2952,17 @@ function autoStatus(s, p) {
   const openLast = (label, title) => (last?.id ? act(label, () => selectRun(last.id, p.dir), title) : null);
   let glyph = '○';
   let tone = 'muted';
-  let text = st.line || '';
+  let text = errShort(st.line) || ''; // 181: "2× in a row: error_during_execution" in plain words
   let action = null;
   switch (st.status) {
     case 'invalid':
       [glyph, tone] = ['✗', 'err'];
       text = /^schedule/i.test(s.error || '') ? 'Schedule not understood – it cannot run' : 'It cannot run – check its settings';
-      action = act('Fix', () => taskDialog(s.id), s.error || 'Edit this automation');
+      action = act('Fix', () => taskDialog(s.id, { dir: p.dir }), s.error || 'Edit this automation');
       break;
     case 'paused':
       [glyph, tone] = ['⏸', 'err'];
-      action = act('Resume', () => toggle(s, { undo: false }), 'Turn it on again – failures count from now');
+      action = act('Resume', () => toggle(s, { undo: false, dir: p.dir }), 'Turn it on again – failures count from now');
       break;
     case 'disabled':
       [glyph, tone, text] = ['⏸', 'muted', 'Paused – it does not run on its schedule'];
@@ -2920,10 +2988,10 @@ function autoStatus(s, p) {
     case 'failing':
     case 'failed':
       [glyph, tone] = ['✗', 'err'];
-      action = act('Fix with Claude', () => improveTask(s), 'A Claude session that reads the failed runs and fixes the automation');
+      action = p?.home ? openLast('Details', 'Open the last run') : act('Fix with Claude', () => improveTask(s), 'A Claude session that reads the failed runs and fixes the automation'); // 173 e2: no project session for the Inbox
       break;
     case 'notes':
-      [glyph, tone] = ['✓', 'note'];
+      [glyph, tone] = ['⚠', 'note']; // 180
       action = openLast('See remark', last?.note ? `The verifier: ${last.note}` : 'Open the run');
       break;
     case 'ok':
@@ -2937,26 +3005,26 @@ function autoStatus(s, p) {
   }
   const trend = (st.trend || []).find((t) => t.kind !== 'error-streak');
   const lr = st.lastResult;
-  const sub = trend ? `ⓘ ${trend.text}` : lr?.text && ['failing', 'failed', 'paused', 'stopped'].includes(st.status) ? `Last good ${lr.when || ''}: ${lr.text}` : null;
+  const sub = trend ? `ⓘ ${errShort(trend.text)}` : lr?.text && ['failing', 'failed', 'paused', 'stopped'].includes(st.status) ? `Last good ${lr.when || ''}: ${lr.text}` : null;
   return [
-    h('div', { class: `tstatus tone-${tone}`, title: [text, last?.error, last?.note].filter((x, i, all) => x && !all.slice(0, i).some((y) => y && y.includes(x))).join('\n') }, h('span', { class: 'ts-glyph', 'aria-hidden': 'true' }, glyph), h('span', { class: 'ts-text' }, text), action),
+    h('div', { class: `tstatus tone-${tone}`, title: [text, last?.error && errShort(last.error) !== last.error ? `Details: ${last.error}` : last?.error, last?.note].filter((x, i, all) => x && !all.slice(0, i).some((y) => y && y.includes(x))).join('\n') }, h('span', { class: 'ts-glyph', 'aria-hidden': 'true' }, glyph), h('span', { class: 'ts-text' }, text), action),
     sub ? h('div', { class: `tsub${trend ? ' tsub-trend' : ' tsub-good'}`, title: sub }, sub) : null,
   ];
 }
 /** The legend of the bar – once under the automations. */
 function histLegend() {
   const item = (cls, label, extra = '') => h('span', { class: 'abl-item' }, h('i', { class: `ab-cell ab-${cls}${extra}`, 'aria-hidden': 'true' }), label);
-  return h('div', { class: 'ab-legend', 'aria-label': 'Legend of the run bars' }, item('ok', '✓ done'), item('note', '✓ with a remark'), item('err', '✗ failed'), item('stop', '■ stopped by you'), item('miss', '– missed'), item('ok', '↻ catch-up', ' cu'));
+  return h('div', { class: 'ab-legend', 'aria-label': 'Legend of the run bars' }, item('ok', '✓ done'), item('note', '⚠ check this'), item('err', '✗ failed'), item('stop', '■ stopped by you'), item('miss', '– missed'), item('ok', '↻ catch-up', ' cu'));
 }
 /**
  * The last 14 runs of an automation (069 H state.history), oldest → newest, as a bar; a tooltip says what each one was,
  * a click opens that run in its window. runs: the automation's rows (their facts give the error / remark / result).
  */
-function miniHistory(runs, s) {
+function miniHistory(runs, s, dir = state.dir) {
   const hist = s.state?.history || [];
   const byId = new Map(runs.map((r) => [r.id, r]));
   const counts = s.state?.counts;
-  const sum = counts ? [counts.done && `${counts.done} done`, counts.notes && `${counts.notes} with a remark`, counts.failed && `${counts.failed} failed`, counts.stopped && `${counts.stopped} stopped`, counts.missed && `${counts.missed} missed`].filter(Boolean).join(' · ') : '';
+  const sum = counts ? [counts.done && `${counts.done} done`, counts.notes && `${counts.notes} to check`, counts.failed && `${counts.failed} failed`, counts.stopped && `${counts.stopped} stopped`, counts.missed && `${counts.missed} missed`].filter(Boolean).join(' · ') : '';
   return h(
     'div',
     { class: `tlast mini-hist${hist.length ? '' : ' nohist'}`, onclick: (e) => e.stopPropagation() },
@@ -2968,11 +3036,11 @@ function miniHistory(runs, s) {
           hist.map((e) => {
             const [g, label, cls] = histCell(e);
             const f = byId.get(e.id)?.facts || {};
-            const why = e.state === 'failed' ? f.error || REASON_TXT[e.reason] : e.notes ? f.note : e.state === 'done' ? f.resultLine : null;
+            const why = e.state === 'failed' ? errShort(f.error) || REASON_TXT[e.reason] : e.notes ? f.note : e.state === 'done' ? f.resultLine : null;
             const meta = [e.when, TRIGGER[e.trigger] || e.trigger, f.durationMs ? dur(f.durationMs) : ''].filter(Boolean).join(' · ');
             const cu = e.catchUp ? `↻ catch-up${e.missedCount ? ` after ${e.missedCount} missed` : ''}${f.sleptMin ? ` · the computer slept ${f.sleptMin} min` : ''}` : '';
             const tip = [`${g} ${label}`, meta, cu, why].filter(Boolean).join('\n');
-            return h('button', { type: 'button', role: 'listitem', class: `ab-cell ab-${cls}${e.catchUp ? ' cu' : ''}${e.state === 'running' ? ' glow-working' : e.state === 'waiting' ? ' glow-waiting' : ''}`, title: tip, 'aria-label': tip.replace(/\n/g, ', '), onclick: () => selectRun(e.id) });
+            return h('button', { type: 'button', role: 'listitem', class: `ab-cell ab-${cls}${e.catchUp ? ' cu' : ''}${e.state === 'running' ? ' glow-working' : e.state === 'waiting' ? ' glow-waiting' : ''}`, title: tip, 'aria-label': tip.replace(/\n/g, ', '), onclick: () => selectRun(e.id, dir) });
           }),
         )
       : h('div', { class: 'dim small' }, 'never run'),
@@ -3026,7 +3094,7 @@ function runOutcome(r) {
     case 'waiting-approval': // stopped at a deferred call – Approve / Deny in the Inbox
       return { glyph: '?', tone: 'wait', head: 'Waiting for your approval', text: f.error || 'Approve or deny it in the Inbox' };
     case 'failed':
-      return { glyph: '✗', tone: 'err', head: f.reason === 'timeout' ? 'Time limit' : f.reason === 'verify' ? 'Not done' : f.reason === 'interrupted' ? 'Interrupted' : f.reason === 'start' ? 'Did not start' : 'Failed', text: f.error || REASON_TXT[f.reason] || 'failed' };
+      return { glyph: '✗', tone: 'err', head: f.reason === 'timeout' ? 'Time limit' : f.reason === 'verify' ? 'Not done' : f.reason === 'interrupted' ? 'Interrupted' : f.reason === 'start' ? 'Did not start' : 'Failed', text: errShort(f.error) || REASON_TXT[f.reason] || 'failed' };
     case 'stopped':
       return { glyph: '■', tone: 'muted', head: 'Stopped by you', text: '' };
     case 'missed':
@@ -3038,22 +3106,22 @@ function runOutcome(r) {
     case 'waiting-limit': // 090
       return { glyph: '◔', tone: 'muted', head: 'Plan limit', text: f.error || 'the 5-hour window was almost used up – the run starts after the reset' };
     case 'done':
-      return { glyph: '✓', tone: f.note ? 'note' : 'ok', head: f.note ? 'Done, with a remark' : 'Done', text: f.resultLine || '' };
+      return { glyph: f.note ? '⚠' : '✓', tone: f.note ? 'note' : 'ok', head: f.note ? 'Done – check this' : 'Done', text: f.resultLine || '' }; // 180
     default:
-      return { glyph: '○', tone: 'muted', head: r.status || '—', text: r.error || '' };
+      return { glyph: '○', tone: 'muted', head: r.status || '—', text: errShort(r.error) || '' };
   }
 }
 /** The automation's runs (newest first) – the same entries as its bar (missed records folded into their catch-up are not here). */
 const taskRuns = (p, id) => (p?.runs || []).filter((r) => r.kind === 'run' && r.scheduleId === id);
 /** Opens an automation in its own window (tab) – also selects it (the keys r / e / i act on it). */
 function openTaskView(id, dir = state.dir) {
-  const s = dir === state.dir ? state.proj?.schedules.find((x) => x.id === id) : null;
+  const s = projOf(dir)?.schedules.find((x) => x.id === id) || null;
   if (dir === state.dir) state.task = id;
   openTab({ type: 'task', dir, id, title: s?.name || null });
 }
 /** A run opened from the automation's window: Back returns there (not to the Overview). */
 function openRunFrom(id, from) {
-  const t = { type: 'run', dir: state.dir, runId: id };
+  const t = { type: 'run', dir: tabOf(from)?.dir || state.dir, runId: id };
   t.key = tabKey(t);
   const have = tabOf(t.key);
   (have || t).from = from;
@@ -3095,9 +3163,9 @@ function taskRunRow(r, from) {
 function renderTaskView(t) {
   const d = $('detail');
   d.className = 'task-view';
-  const p = state.proj;
-  const s = p && p.dir === t.dir ? p.schedules.find((x) => x.id === t.id) : null;
-  if (!s) return fill(d, h('div', { class: 'd-head' }, backBtn('detail'), h('div', { class: 'd-title' }, t.title || 'Automation')), h('div', { class: 'none' }, p && p.dir === t.dir ? 'This automation is not in domek.json any more.' : 'Loading…'));
+  const p = projOf(t.dir);
+  const s = p ? p.schedules.find((x) => x.id === t.id) : null;
+  if (!s) return fill(d, h('div', { class: 'd-head' }, backBtn('detail'), h('div', { class: 'd-title' }, t.title || 'Automation')), h('div', { class: 'none' }, p ? 'This automation is not in domek.json any more.' : 'Loading…'));
   retitleTab(t, s.name);
   const st = s.state || {};
   const runs = taskRuns(p, s.id);
@@ -3127,9 +3195,9 @@ function renderTaskView(t) {
       h(
         'div',
         { class: 'tv-acts' },
-        h('button', { class: 'btn primary run-now', disabled: !!s.error || live, title: s.error ? 'It cannot run until its settings are fixed' : live ? 'Already running' : 'Run it now, once (r)', 'data-act': runKey(p.dir, s.id), onclick: () => runNow(s) }, I('play', 12), h('span', { class: 'tv-lbl' }, live ? 'Running…' : 'Run now')),
-        h('button', { class: 'btn ghost tv-edit', title: 'Edit this automation (e)', onclick: () => taskDialog(s.id) }, I('edit', 13), h('span', { class: 'tv-lbl' }, 'Edit')),
-        h('button', { class: 'btn ghost icon task-more', title: 'More – improve, duplicate, delete', 'aria-label': `More for ${s.name}`, 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'data-menu-key': `tv:${s.id}`, onclick: (e) => ctxMenu(e, taskMenuItems(s), { below: true }) }, I('more')),
+        h('button', { class: 'btn primary run-now', disabled: !!s.error || live, title: s.error ? 'It cannot run until its settings are fixed' : live ? 'Already running' : 'Run it now, once (r)', 'data-act': runKey(p.dir, s.id), onclick: () => runNow(s, p.dir) }, I('play', 12), h('span', { class: 'tv-lbl' }, live ? 'Running…' : 'Run now')),
+        h('button', { class: 'btn ghost tv-edit', title: 'Edit this automation (e)', onclick: () => taskDialog(s.id, { dir: p.dir }) }, I('edit', 13), h('span', { class: 'tv-lbl' }, 'Edit')),
+        h('button', { class: 'btn ghost icon task-more', title: 'More – improve, duplicate, delete', 'aria-label': `More for ${s.name}`, 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'data-menu-key': `tv:${s.id}`, onclick: (e) => ctxMenu(e, taskMenuItems(s, p.dir), { below: true }) }, I('more')),
       ),
     ),
     h(
@@ -3151,7 +3219,7 @@ function renderTaskView(t) {
     ),
     h('div', { class: 'tv-status' }, autoStatus(s, p)),
     // the trends the status box does not say already (it shows the first one besides the streak; a streak is its line)
-    (st.trend || []).filter((x, k, all) => x !== all.find((y) => y.kind !== 'error-streak') && (x.kind !== 'error-streak' || st.status !== 'failing')).map((x) => h('div', { class: 'tv-trend' }, h('span', { class: 'hint-ic', 'aria-hidden': 'true' }, 'i'), x.text)),
+    (st.trend || []).filter((x, k, all) => x !== all.find((y) => y.kind !== 'error-streak') && (x.kind !== 'error-streak' || st.status !== 'failing')).map((x) => h('div', { class: 'tv-trend' }, h('span', { class: 'hint-ic', 'aria-hidden': 'true' }, 'i'), errShort(x.text))),
     runs.length
       ? h(
           'div',
@@ -3797,11 +3865,13 @@ function renderDetail() {
   const verdict = v
     ? v.state === 'checking'
       ? h('div', { class: 'verdict check' }, h('div', { class: 'vhead' }, `checking… (${v.model || 'haiku'})`))
-      : h('div', { class: `verdict ${OUT[v.status]?.cls || 'warn'}` }, h('div', { class: 'vhead' }, I(OUT[v.status]?.icon || 'warning'), `Verification: ${v.status}`, h('span', { class: 'dim small' }, v.model ? `  · ${v.model}` : '')), v.summary ? h('div', { class: 'vsum' }, v.summary) : null)
+      : r.outcome === 'error' && v.status !== 'error'
+        ? h('div', { class: 'verdict muted' }, h('div', { class: 'vhead' }, I('info'), 'The verifier thinks the work got done – the run itself failed', h('span', { class: 'dim small' }, v.model ? `  · ${v.model}` : '')), v.summary ? h('div', { class: 'vsum' }, v.summary) : null) // 180: the run's error wins
+        : h('div', { class: `verdict ${OUT[v.status]?.cls || 'warn'}` }, h('div', { class: 'vhead' }, I(OUT[v.status]?.icon || 'warning'), `Verification: ${v.status}`, h('span', { class: 'dim small' }, v.model ? `  · ${v.model}` : '')), v.summary ? h('div', { class: 'vsum' }, v.summary) : null)
     : null; // 063 E: no card for "no verification" – only a verdict (or a check in progress) is shown
   // 063 E (P2-2): a failed run of an automation offers the next step – run it again, or fix it with Claude
   const failed = r.outcome === 'error' && r.kind !== 'external';
-  const sched = r.kind !== 'session' && r.scheduleId ? state.proj?.schedules.find((s) => s.id === r.scheduleId) : null;
+  const sched = r.kind !== 'session' && r.scheduleId ? projOf(curDir())?.schedules.find((s) => s.id === r.scheduleId) : null;
   const again = failed && sched;
   const sec2 = again ? 'btn' : 'btn primary'; // the session buttons step back when "Run again" is the main action
   const rc = r.kind === 'session' ? r.recap : null;
@@ -3818,7 +3888,8 @@ function renderDetail() {
           ? h('div', { class: 'verdict check recap' }, h('div', { class: 'vhead' }, `summarizing… (${rc?.model || 'haiku'})`))
           : h('div', { class: `verdict sess recap${rc.failed || rc.skipped ? ' warn' : ''}` }, h('div', { class: 'vhead' }, I('terminal'), 'Session summary', h('span', { class: 'dim small' }, rc.model ? `  · ${rc.model}${rc.costUsd ? ` · ${cost(rc.costUsd, 4)}` : ''}` : '')), rc.summary ? h('div', { class: 'vsum' }, rc.summary) : null);
   const out = r.kind === 'session' ? (r.status !== 'success' ? r.error : null) : r.result || (r.status !== 'success' ? r.error : null);
-  const outSec = out ? section(r.status === 'success' || r.status === 'waiting_input' ? 'Agent answer' : 'Error', h('pre', { class: `answer${r.status === 'success' || r.status === 'waiting_input' ? '' : ' err'}` }, out)) : null;
+  // 181: an error the agent did not explain itself (a bare code) – in plain words, the code under "Details"
+  const outSec = out ? section(r.status === 'success' || r.status === 'waiting_input' ? 'Agent answer' : 'Error', out === r.error && r.status !== 'success' && r.status !== 'waiting_input' ? errBlock(out) : h('pre', { class: `answer${r.status === 'success' || r.status === 'waiting_input' ? '' : ' err'}` }, out)) : null;
   // the transcript: open by default for a failed run, from its last lines (the error is at the end); per run
   state.trOpen ||= new Map();
   const trOpen = state.trOpen.get(r.id) ?? (state.transcriptOpen || failed);
@@ -3832,7 +3903,7 @@ function renderDetail() {
         h('summary', { class: 'sec-title' }, `Transcript (${r.transcript.length})`),
         trAll ? null : h('button', { type: 'button', class: 'btn ghost tiny tr-all', onclick: () => ((state.trAll ||= new Set()).add(r.id), renderDetail()) }, `Show all ${r.transcript.length} lines`, h('span', { class: 'dim' }, ` – the last ${TR_TAIL} are below`)),
         // the hint (029) is appended to the transcript as a last line – informational, not an error
-        trShown.map((t) => h('div', { class: `tl ${r.hint && t.kind === 'error' && t.text === r.hint ? 'hint' : t.kind}` }, t.text)),
+        trShown.map((t) => h('div', { class: `tl ${r.hint && t.kind === 'error' && t.text === r.hint ? 'hint' : t.kind}`, title: /^end: /.test(t.text) && errShort(t.text) !== t.text ? t.text : null }, /^end: /.test(t.text) ? errShort(t.text) : t.text)), // 181: "end: error_during_execution" in words, the code in its tooltip
       )
     : null];
   const hintBox = r.hint ? h('div', { class: 'banner info run-hint', role: 'note' }, h('div', {}, h('span', { class: 'hint-ic', 'aria-hidden': 'true' }, 'i'), ' ', r.hint), r.missingAgent ? h('div', { class: 'small' }, h('button', { class: 'btn primary tiny run-install', onclick: () => agentsDlg() }, I('download', 12), `Install ${AGENT_NAMES[r.missingAgent] || r.missingAgent}…`)) : /subagent/i.test(r.hint) ? h('div', { class: 'small dim' }, 'The limit is in Settings (the gear at the bottom of the left column) – ', h('button', { class: 'btn ghost tiny open-settings', onclick: () => settingsDlg() }, 'Open Settings')) : null) : null;
@@ -3841,12 +3912,12 @@ function renderDetail() {
   fill(
     d,
     // 063 E (P3-4): no × here – the tab has it (and Cmd/Ctrl+W); the phone has ‹ Back
-    h('div', { class: 'd-head' }, backBtn('detail'), h('div', { class: 'd-title' }, rTitle), renameBtn({ dir: state.dir, ref: r.id, title: rTitle }, 'head-ren')),
+    h('div', { class: 'd-head' }, backBtn('detail'), h('div', { class: 'd-title' }, rTitle), (projOf(curDir())?.home ? null : renameBtn({ dir: curDir(), ref: r.id, title: rTitle }, 'head-ren'))),
     h('div', { class: 'd-status' }, h('span', { class: `pill big ${o.cls}` }, o.label), v && r.status !== 'success' && r.status !== 'running' ? h('span', { class: 'dim small' }, `process: ${r.status}`) : null),
     h(
       'div',
       { class: 'd-actions' },
-      r.mode === 'chat' ? h('button', { class: 'btn primary open-chat', title: 'Show the conversation and continue it', onclick: () => openChat(state.dir, r.id) }, r.chatOpen ? 'Open chat' : 'Open chat / continue') : null,
+      r.mode === 'chat' ? h('button', { class: 'btn primary open-chat', title: 'Show the conversation and continue it', onclick: () => openChat(curDir(), r.id) }, r.chatOpen ? 'Open chat' : 'Open chat / continue') : null,
       // a terminal session: live → back to it; closed → Continue in place (--resume / a new shell under the saved output)
       // running, but its host is gone – Take over (stop the orphaned process, resume it in a new terminal)
       !r.live && r.canTakeOver && (!state.web || state.web.terminal) ? h('button', { class: 'btn primary take-over', title: r.detached === 'asleep' ? 'Open this session again in a new terminal' : `Stop the process left without a terminal and resume: ${agentInfo(r.agent).bin} --resume ${r.sessionId || ''}`, onclick: () => takeOver(r) }, I('terminal'), 'Take over', h('kbd', {}, 'o')) : null,
@@ -3908,7 +3979,7 @@ function renderRunResult(d, r, { sched, meta, rTitle, transcriptSec, hintBox }) 
   const v = r.verify?.state === 'done' ? r.verify : null;
   const oc = runOutcome(r);
   const [, tWord, tTitle] = runTrigger(r);
-  const p = state.proj;
+  const p = projOf(curDir());
   // older / newer runs of the same automation (newest first in the list)
   const list = r.scheduleId ? taskRuns(p, r.scheduleId) : [];
   const i = list.findIndex((x) => x.id === r.id);
@@ -3930,11 +4001,11 @@ function renderRunResult(d, r, { sched, meta, rTitle, transcriptSec, hintBox }) 
     'div',
     { class: `rv-head tone-${oc.tone}` },
     h('span', { class: 'ts-glyph', 'aria-hidden': 'true' }, oc.glyph),
-    h('div', { class: 'rv-hmain' }, h('div', { class: 'rv-verdict' }, h('b', {}, oc.head), oc.tone === 'err' && oc.text ? h('span', { class: 'rv-why' }, ` – ${oc.text}`) : null), h('div', { class: 'rv-sub' }, sub.map((x, k) => [k ? h('span', { class: 'sep' }, '·') : null, x]))),
+    h('div', { class: 'rv-hmain' }, h('div', { class: 'rv-verdict' }, h('b', {}, oc.head), oc.tone === 'err' && oc.text ? h('span', { class: 'rv-why' }, ` – ${oc.text}`, window.zbErr?.explain(f.error).fix ? h('span', { class: 'err-fix' }, ` – ${window.zbErr.explain(f.error).fix}`) : null) : null), h('div', { class: 'rv-sub' }, sub.map((x, k) => [k ? h('span', { class: 'sep' }, '·') : null, x]))),
   );
   // What now – by the kind of result (the audit's table); the Run again / Fix buttons act on this run's automation
   const can = sched && !sched.error;
-  const again = (cls) => h('button', { class: cls, disabled: !can, title: sched ? `Run “${sched.name}” again now` : 'The automation is gone', 'data-act': sched ? runKey(state.dir, sched.id) : null, onclick: () => runNow(sched) }, I('play', 12), 'Run again');
+  const again = (cls) => h('button', { class: cls, disabled: !can, title: sched ? `Run “${sched.name}” again now` : 'The automation is gone', 'data-act': sched ? runKey(curDir(), sched.id) : null, onclick: () => runNow(sched, curDir()) }, I('play', 12), 'Run again');
   let now = null;
   if (oc.tone === 'err' && sched) {
     now = h(
@@ -3944,7 +4015,7 @@ function renderRunResult(d, r, { sched, meta, rTitle, transcriptSec, hintBox }) 
       h(
         'div',
         { class: 'rv-now-btns' },
-        h('button', { class: 'btn primary fix-claude', title: 'A Claude session that starts from this run – its error and last steps – proposes a fix and changes the automation after you agree', onclick: () => improveTask(sched, r.id) }, I('sparkle', 13), 'Fix with Claude'),
+        projOf(curDir())?.home ? null : h('button', { class: 'btn primary fix-claude', title: 'A Claude session that starts from this run – its error and last steps – proposes a fix and changes the automation after you agree', onclick: () => improveTask(sched, r.id) }, I('sparkle', 13), 'Fix with Claude'),
         again('btn run-again'),
         f.reason === 'timeout' ? h('button', { class: 'btn ghost', onclick: () => taskDialog(sched.id, { focus: 'timeoutMin' }) }, I('edit', 12), 'Edit limit…') : null,
       ),
@@ -3957,7 +4028,7 @@ function renderRunResult(d, r, { sched, meta, rTitle, transcriptSec, hintBox }) 
       h(
         'div',
         { class: 'rv-now-btns' },
-        h('button', { class: 'btn primary improve-prompt', title: 'A Claude session that starts from this run and its remark, and changes the prompt so it does not happen again', onclick: () => improveTask(sched, r.id) }, I('sparkle', 13), 'Improve the prompt'),
+        projOf(curDir())?.home ? null : h('button', { class: 'btn primary improve-prompt', title: 'A Claude session that starts from this run and its remark, and changes the prompt so it does not happen again', onclick: () => improveTask(sched, r.id) }, I('sparkle', 13), 'Improve the prompt'),
         h('button', { class: 'btn not-a-problem', title: 'Keep it as accepted for this automation: this run and the same remark later count as plain ✓ – the verifier is told too', 'data-act': `note:${r.id}`, onclick: () => acceptRemark(r) }, I('check', 12), 'Not a problem'),
       ),
     );
@@ -3967,20 +4038,21 @@ function renderRunResult(d, r, { sched, meta, rTitle, transcriptSec, hintBox }) 
     now = h('div', { class: 'rv-now muted' }, h('div', { class: 'rv-now-btns' }, again('btn primary run-again')));
   }
   const checking = r.verify?.state === 'checking' ? h('div', { class: 'verdict check' }, h('div', { class: 'vhead' }, `checking the result… (${r.verify.model || 'haiku'})`)) : null;
-  // the full error, only when it says more than the one line on top
-  const fullErr = r.error && r.error.replace(/\s+/g, ' ').trim() !== (f.error || '') && oc.tone === 'err' ? section('Full error', h('pre', { class: 'answer err' }, r.error)) : null;
+  // the full error, only when it says more than the one line on top (181: the head says it in plain words – the
+  // raw text, a bare code too, stays here, folded under "Details")
+  const fullErr = r.error && r.error.replace(/\s+/g, ' ').trim() !== (oc.text || '') && oc.tone === 'err' ? h('details', { class: 'sec rv-fold err-details' }, h('summary', { class: 'sec-title' }, 'Error details'), h('pre', { class: 'answer err' }, r.error)) : null;
   // what the verifier said that is not on top already (a done run's summary; a failure's check besides the error)
   const vsum = v?.summary && !(f.note && v.summary.replace(/\s+/g, ' ').trim() === f.note) && !(f.accepted && v.summary.replace(/\s+/g, ' ').trim() === f.accepted) && !(f.reason === 'verify' && f.error && v.summary.replace(/\s+/g, ' ').trim().startsWith(f.error.replace(/…$/, ''))) ? h('div', { class: 'rv-vsum' }, h('b', {}, `The verifier (${v.status}): `), v.summary) : null;
   state.rvOpen ||= new Map();
   const fold = (key, title, ...body) => h('details', { class: 'sec rv-fold', open: !!state.rvOpen.get(`${key}:${r.id}`), ontoggle: (e) => state.rvOpen.set(`${key}:${r.id}`, e.target.open) }, h('summary', { class: 'sec-title' }, title), ...body);
   const moreItems = [
-    ...(sched && oc.tone !== 'err' && f.state !== 'stopped' ? [[menuItem('Run again', `Run “${sched.name}” now`, 'r'), () => runNow(sched)]] : []),
-    ...(sched && oc.tone !== 'err' && !f.note ? [[menuItem('Improve with Claude…', 'A session that starts from this run', 'i'), () => improveTask(sched, r.id)]] : []),
+    ...(sched && oc.tone !== 'err' && f.state !== 'stopped' ? [[menuItem('Run again', `Run “${sched.name}” now`, 'r'), () => runNow(sched, curDir())]] : []),
+    ...(sched && oc.tone !== 'err' && !f.note && !projOf(curDir())?.home ? [[menuItem('Improve with Claude…', 'A session that starts from this run', 'i'), () => improveTask(sched, r.id)]] : []),
     [h('span', { class: 'mi danger' }, h('span', { class: 'mi-title' }, 'Delete entry…', h('kbd', {}, 'x')), h('span', { class: 'mi-sub' }, 'Removes this run from the history')), () => deleteRunDlg(r)],
   ];
   fill(
     d,
-    h('div', { class: 'd-head' }, backBtn('detail'), h('div', { class: 'd-title' }, rTitle), renameBtn({ dir: state.dir, ref: r.id, title: rTitle }, 'head-ren')),
+    h('div', { class: 'd-head' }, backBtn('detail'), h('div', { class: 'd-title' }, rTitle), (projOf(curDir())?.home ? null : renameBtn({ dir: curDir(), ref: r.id, title: rTitle }, 'head-ren'))),
     nav,
     head,
     now,
@@ -4016,7 +4088,7 @@ function renderRunResult(d, r, { sched, meta, rTitle, transcriptSec, hintBox }) 
 }
 /** 069 J (P2-10): "Not a problem" on a remark – kept for the automation (the same remark does not come back); Undo. */
 async function acceptRemark(r, undo = false) {
-  const dir = state.dir;
+  const dir = curDir();
   const res = await act(`note:${r.id}`, () => window.ccs.acceptNote(dir, r.id, undo));
   if (!res) return;
   if (!res.ok) return toast(`✗ ${res.error}`, 'err');
@@ -4044,8 +4116,14 @@ const TABS_KEY = 'zb.tabs';
 // two pinned tabs: All projects (026 – the start screen) and the Overview of the selected project
 // last: { dir: key } – the last active tab of every project (046), the bar shows only the selected project's tabs
 const tabs = { list: [{ key: 'all', type: 'all' }, { key: 'overview', type: 'overview' }], active: 'all', shown: null, last: {} };
-/** The tabs on the bar (046): the selected project's, or everything when All projects / the Inbox is active. */
-const barTabs = () => window.zbTabs.visibleTabs(tabs.list, tabs.active, state.dir);
+/** 182: the Assistant's folder – the Inbox's own tabs (its conversations); null while not known yet. */
+const homeDir = () => window.zbAssistant?.dir?.() || state.home?.dir || null;
+/** 182: the bar shows the Inbox scope (the Inbox or an Assistant's conversation is active). */
+const inboxScope = () => window.zbTabs.scopeOf(curTab(), homeDir()) === 'inbox';
+/** The sidebar marks the selected project (not while All projects or the Inbox scope is shown). */
+const sideProjSel = () => tabs.active !== 'all' && !inboxScope();
+/** The tabs on the bar (046): the selected project's, the Inbox's (182), or everything when All projects is active. */
+const barTabs = () => window.zbTabs.visibleTabs(tabs.list, tabs.active, state.dir, homeDir());
 const isPinned = (t) => !!t && (t.type === 'overview' || t.type === 'all');
 const curTab = () => tabs.list.find((t) => t.key === tabs.active) || tabs.list[0];
 const tabOf = (key) => tabs.list.find((t) => t.key === key) || null;
@@ -4124,7 +4202,7 @@ function activateTab(key) {
     state.task = null;
     reload = true;
   }
-  window.zbTabs.remember(tabs.last, next, state.dir);
+  window.zbTabs.remember(tabs.last, next, state.dir, homeDir());
   saveTabs();
   showWindow(next);
   renderTabbar();
@@ -4193,6 +4271,7 @@ function closeTab(key, { ask = true } = {}) {
   const i = tabs.list.indexOf(t);
   const wasActive = tabs.active === key;
   const near = wasActive ? window.zbTabs.neighbour(barTabs(), key) : null; // the next tab on the bar (046), same project
+  const fromInbox = wasActive && inboxScope(); // 182: the last Assistant's conversation closed → back to the Inbox
   if (wasActive) leaveWindow(t);
   dismissTab(t); // no automatic tab for it until new activity
   closedStack.push(t);
@@ -4204,6 +4283,9 @@ function closeTab(key, { ask = true } = {}) {
   if (wasActive && isPhone()) {
     tabs.active = 'overview';
     mobGo(mobBackTarget(t)); // the screen the window was opened from
+  } else if (wasActive && !near && fromInbox && t.type !== 'inbox') {
+    tabs.active = 'overview';
+    openTab({ type: 'inbox', title: 'Inbox' });
   } else if (wasActive) {
     const next = near || tabOf('overview');
     tabs.active = 'overview';
@@ -4519,11 +4601,13 @@ function tabLabel(t) {
   if (t.type === 'catchup') return CU_TITLE; // 071
   if (t.type === 'context') return t.dir ? `${t.dir.split('/').pop()} · Context` : 'Global context'; // 070 M2
   if (t.type === 'file' || t.type === 'diff') return `${t.path.split('/').pop()}${t.type === 'diff' ? (t.staged ? ' · staged' : ' · diff') : ''}`;
+  if (t.type === 'chat' && window.zbAssistant?.isDir(t.dir)) return 'Assistant'; // 168 e2: not a project's chat
   const proj = t.dir ? t.dir.split('/').pop() : '';
   const title = plainTitle(t.title) || (t.type === 'term' ? 'Terminal' : t.type === 'run' ? 'Run' : t.type === 'task' ? 'Automation' : 'Chat');
   return proj ? `${proj} · ${title}` : title;
 }
 function tabIcon(t) {
+  if (t.type === 'chat' && window.zbAssistant?.isDir(t.dir)) return h('span', { class: 'agent-ic asst-tab-ic' }, I('sparkle', 13)); // 168 e2
   if (t.type === 'chat' || t.type === 'ext' || t.type === 'term') return agentIcon(t.agent || 'claude');
   if (t.type === 'all') return h('span', { class: 'agent-ic all-tab-ic' }, I('grid'));
   return h('span', { class: 'agent-ic' }, I(TYPE_IC[t.type] || 'dot', 14));
@@ -4660,18 +4744,36 @@ const SLEEP_TIP = 'Asleep to save memory – it resumes where it was when you op
 const TYPE_TXT = { chat: 'chat', term: 'terminal', run: 'run', session: 'session' };
 /** End from a row of Active / Recent (031): an open chat (End session + summary) or a live terminal. */
 const endable = (a) => (a.type === 'chat' && (a.open || a.state)) || (a.type === 'term' && a.pty);
+/** 166: the pty:exit of a terminal (End session waits for it) – resolves with its info, or null after ms. */
+const exitWaiters = new Map();
+function waitPtyExit(id, ms) {
+  return new Promise((ok) => {
+    const done = (v) => (clearTimeout(timer), ok(v));
+    const timer = setTimeout(() => {
+      exitWaiters.set(id, (exitWaiters.get(id) || []).filter((f) => f !== done));
+      ok(null);
+    }, ms);
+    exitWaiters.set(id, [...(exitWaiters.get(id) || []), done]);
+  });
+}
 function endRow(a) {
   if (a.type === 'term') {
     const shell = a.agent === 'shell';
     return confirmDlg(shell ? `End this shell (${a.title})? Its output is saved in the history.` : `End this session (${a.title})? It is summarized in the history and can be continued later.`, 'End session', async () => {
-      // the server ends only a terminal this page is attached to
-      if (!terms.has(a.pty)) {
-        const r = await window.ccs.ptyAttach(a.pty, { cols: 100, rows: 30 });
+      // the server ends only a terminal this page is attached to – 166: a window of it whose connection was lost
+      // (a restart of serve) is not attached either; `from` given: a sleeping session is not woken by this attach
+      const inst = terms.get(a.pty);
+      if (!inst || inst.ended) {
+        const r = await window.ccs.ptyAttach(a.pty, { cols: 100, rows: 30 }, 0);
         if (!r?.ok) return toast('✗ this terminal has already ended', 'err'), refresh();
       }
+      const exited = waitPtyExit(a.pty, 9000);
       window.ccs.ptyKill(a.pty);
-      toast('✓ session ended', 'ok');
-      setTimeout(refresh, 800);
+      // "ended" only once it has – before, a kill that went nowhere said so too, and the session was back on refresh
+      const info = await exited;
+      if (info && !info.lost) toast('✓ session ended', 'ok'); // lost = the connection went, not the session
+      else toast('✗ the session did not end – try End session again', 'err');
+      refresh();
     });
   }
   confirmDlg(`End this chat (${a.title})? It is summarized in the history; a new message continues it later.`, 'End session', async () => afterChatEnd(a.dir, a.runId, await window.ccs.chatEnd(a.dir, a.runId), { reopen: false }));
@@ -4794,35 +4896,79 @@ function tickTimes(root) {
 function renderLive() {
   const act = state.act;
   if (term.id && !$('term').classList.contains('hidden')) paintTermState(); // working / waiting for you / idle
-  const n = act?.inbox || 0;
-  const inboxOn = tabs.active === 'inbox';
+  const n = inboxTotal();
+  const inboxOn = inboxScope(); // 182: also while one of the Assistant's conversations is shown
   updateTitle();
   // on a phone the left column is a drawer: its ☰ button carries the Inbox counter
   if ($('menuBtn')) $('menuBtn').dataset.count = n ? String(n) : '';
   // nothing but the elapsed times changed: only those move (a rebuild restarts the glow, can swallow a click)
   const treeMode = isByProject();
   const T = window.zbSideTree;
-  // a session crossing the 2 h idle line folds – nothing else in the signature moves when it does
-  const staleN = treeMode ? (act?.active || []).filter((a) => T.isStaleIdle(a)).length : 0;
   // 039 e3: the phone's "Continue" row – which session it points at moves with lastAt, so it is part of the signature
   const cont = isPhone() && !state.screenshot && T?.continuePick ? T.continuePick(act?.active, act?.recent) : null;
-  const sig = JSON.stringify([treeMode, staleN, n, (act?.active || []).map((a) => [a.type, a.dir, a.runId, a.pty, a.state, a.title]), (act?.recent || []).map((a) => [a.runId, a.title, !!a.open]), act?.recentMore || 0, tabs.active, cont ? [cont.from, cont.item.type, cont.item.dir, cont.item.runId, cont.item.pty, cont.item.state] : null, [...unreadTabs].join('|')]);
+  // 170: the Assistant's conversations under the Inbox (like a project's sessions; the arrow folds them)
+  const asst = window.ccs.assistantOpen && window.zbAssistant ? act?.assistant || null : null;
+  const aChats = asst?.chats || [];
+  // 174: runs of the Inbox's automations in progress / waiting – under the Inbox too (not in the flat list / tree)
+  const homeRuns = (act?.active || []).filter((a) => a.home);
+  const kidsN = aChats.length + homeRuns.length;
+  const asstShown = !ux.getPref?.('asstSideClosed');
+  const sig = JSON.stringify([treeMode, n, (act?.active || []).map((a) => [a.type, a.dir, a.runId, a.pty, a.state, a.title]), (act?.recent || []).map((a) => [a.runId, a.title, !!a.open]), act?.recentMore || 0, tabs.active, cont ? [cont.from, cont.item.type, cont.item.dir, cont.item.runId, cont.item.pty, cont.item.state] : null, [...unreadTabs].join('|'), asst ? [aChats.map((c) => [c.runId, c.state, c.title, c.current]), asst.more, asstShown] : null]);
   const ticks = () => tickTimes($('sidebar'));
   if (sig === renderLive.sig) return ticks();
   renderLive.sig = sig;
+  const asstChev = kidsN
+    ? h(
+        'button',
+        {
+          type: 'button',
+          class: `tree-chev${asstShown ? ' open' : ''}`,
+          title: asstShown ? 'Collapse the Assistant’s conversations' : aChats.length ? `Expand ${aChats.length} conversation${aChats.length === 1 ? '' : 's'} with the Assistant` : 'Expand the Inbox’s runs',
+          'aria-label': asstShown ? 'Collapse the Assistant’s conversations' : 'Expand the Assistant’s conversations',
+          'aria-expanded': asstShown ? 'true' : 'false',
+          onclick: (e) => {
+            e.stopPropagation();
+            ux.setPref?.('asstSideClosed', asstShown);
+            renderLive.sig = null;
+            renderLive();
+          },
+        },
+        I('chevron-down', 11),
+      )
+    : treeMode
+      ? chevSlot()
+      : null;
+  const asstNew = asst || (window.ccs.assistantOpen && window.zbAssistant)
+    ? h('button', { type: 'button', class: 'btn ghost tiny asst-add-btn', title: 'New conversation with the Assistant', 'aria-label': 'New conversation with the Assistant', onclick: (e) => (e.stopPropagation(), openAssistant({ fresh: true })) }, I('plus', 12))
+    : null;
   // one quiet row – the counter only when something waits (amber), "N new" outputs as faint text
   patchKids($('inboxRow'), [
     withSig(h(
       'div',
-      { class: `side-row inbox-row${inboxOn ? ' sel' : ''}${n ? ' has-wait' : ''}`, ...kbRow('inbox'), title: n ? `${n} waiting for you – questions and approvals of sessions, questions of automation runs, missing outputs` : 'Nothing waits for you', onclick: () => openTab({ type: 'inbox', title: 'Inbox' }) },
+      { class: `side-row inbox-row${inboxOn ? ' sel' : ''}${n ? ' has-wait' : ''}${asstNew ? ' has-asst' : ''}`, ...kbRow('inbox'), title: n ? `${n} waiting for you – questions and approvals of sessions, questions of automation runs, missing outputs` : 'Nothing waits for you', onclick: () => openTab({ type: 'inbox', title: 'Inbox' }) },
+      asstNew || homeRuns.length ? asstChev : null,
       h('span', { class: 'side-ic' }, I('inbox', 15)),
       h('span', { class: 'side-main' }, h('span', { class: 'side-name' }, 'Inbox')),
       // one number – only what needs you (new outputs are shown by their project / run, not here)
       n ? h('span', { class: 'badge warn inbox-count' }, String(n)) : null,
-    )),
+      asstNew,
+    ), asstShown, kidsN),
+    // fixed order (newest started on top), the current one, every live one and the 3 newest others; "Show more"
+    asstShown && kidsN
+      ? h(
+          'div',
+          { class: 'proj-tree-kids asst-kids', 'data-patch': 'asst:kids', 'aria-label': 'Conversations with the Assistant and runs of the Inbox' },
+          homeRuns.map((a) => treeSessionRow(a, { home: true })),
+          aChats.map((c) => treeSessionRow(c, { asst: true })),
+          asst?.more
+            ? withSig(h('button', { type: 'button', class: 'linkish side-more asst-more', onclick: (e) => ((assistantLimit += 20), (e.currentTarget.disabled = true), refresh()) }, `Show more (${asst.more})`), asst.more)
+            : null,
+        )
+      : null,
   ]);
   renderContinue(cont);
   const list = act?.active || [];
+  const flat = list.filter((a) => !a.home); // 174
   // 139 (By project): "Needs you" right under the Inbox – sessions waiting for an answer / approval or with a lost host
   const needsEl = $('needsYou');
   if (needsEl) {
@@ -4854,7 +5000,7 @@ function renderLive() {
   }
   // the sessions live inside the project rows: their selection, titles and states move with this signature
   if (treeMode && state.snap?.projects) renderSidebar();
-  $('acount').textContent = list.length ? String(list.length) : '';
+  $('acount').textContent = flat.length ? String(flat.length) : ''; // 174: the Inbox's runs are counted under the Inbox
   cuSideBtn(list); // 071
   // the row's actions (rename, End) float over its right end on hover – they take no width from the title (050)
   const acts = (tg, a) => {
@@ -4868,8 +5014,8 @@ function renderLive() {
   patchKids($('active'), [
     treeMode
       ? null
-      : list.length
-      ? calmRows('side:active', $('sidebar'), '', list, (a) => `${a.type}:${a.dir}:${a.runId || a.id || a.pty || a.title}`).map(({ item: a, gone }) => {
+      : flat.length
+      ? calmRows('side:active', $('sidebar'), '', flat, (a) => `${a.type}:${a.dir}:${a.runId || a.id || a.pty || a.title}`).map(({ item: a, gone }) => {
           const on = isActiveSelected(a);
           const unread = unreadOf(a);
           const tg = a.runId ? { dir: a.dir, ref: a.runId, title: plainTitle(a.title) } : null;
@@ -4990,6 +5136,7 @@ function setAllFilter(k) {
 /** Next runs → the project's Overview with that automation selected (and flashed). */
 function goAutomation(dir, id) {
   setDrawer(false);
+  if (dir && dir === state.snap?.homeDir) return openTaskView(id, dir); // 173 e2: an automation of the Inbox – its own window
   state.dir = dir;
   state.task = id;
   state.runId = null;
@@ -5226,7 +5373,7 @@ function pilotMore(where, ...kids) {
         else if (state.proj && state.snap) renderMain();
       },
     },
-    keep(h('summary', { class: 'pilot-more-sum' }, h('span', {}, 'More'), h('span', { class: 'dim pilot-more-what' }, where === 'all' ? 'Next runs · Projects · Recent activity · limits' : 'Automations · Sessions · Recently · Suggestions · All activity')), 'sum', where),
+    keep(h('summary', { class: 'pilot-more-sum' }, h('span', {}, 'More'), h('span', { class: 'dim pilot-more-what' }, where === 'all' ? 'Next runs · Projects · Recent activity · limits' : window.zbTimeline ? 'Automations · Sessions · Suggestions · All activity' : 'Automations · Sessions · Recently · Suggestions · All activity')), 'sum', where),
     ...kids,
   );
 }
@@ -5318,22 +5465,69 @@ function showAll() {
 /** The left column's selection: "All projects" while its window is shown, otherwise the selected project. */
 function syncSideSel() {
   const all = tabs.active === 'all';
-  for (const el of $('projects').querySelectorAll('.proj[data-dir]')) el.classList.toggle('sel', !all && el.dataset.dir === state.dir);
+  const on = sideProjSel();
+  for (const el of $('projects').querySelectorAll('.proj[data-dir]')) el.classList.toggle('sel', on && el.dataset.dir === state.dir);
   $('projects').querySelector('.all-proj')?.classList.toggle('sel', all);
+  $('inboxRow')?.querySelector('.inbox-row')?.classList.toggle('sel', inboxScope()); // 182
 }
 
 // ---------- Inbox window (021; 028 adds other item types: the row is type · project · source · what · since) ----------
 const inboxV = { items: [], timer: null, busy: new Set(), loaded: false };
 async function showInbox() {
+  const entering = $('inbox').classList.contains('hidden') || !inboxV.hello;
   $('inbox').classList.remove('hidden');
-  if (!inboxV.loaded) renderInbox();
+  if (entering) {
+    inboxV.hello = helloNode(); // 173: once per entry – never on the 2.5-second re-render
+    window.zbTimeline?.globalView({ refresh: true });
+  }
+  renderInbox();
   await inboxPoll();
 }
-async function inboxPoll() {
+// ---------- 173: the Inbox's greeting – Polish first, after 3 s it turns into English (words blur out / in) ----------
+const HELLO = ['Co vibujemy wariacie?', 'What are we vibing on, you madman?'];
+function helloNode() {
+  clearTimeout(inboxV.helloTimer);
+  const line = (text, cls) =>
+    h(
+      'div',
+      { class: `ib-hello-line ${cls}`, 'aria-hidden': 'true' },
+      text.split(' ').flatMap((w, i, a) => [h('span', { class: `ib-w${i === a.length - 1 ? ' last' : ''}`, style: `--i:${i}` }, w), i < a.length - 1 ? ' ' : null]),
+    );
+  const el = h('div', { class: 'ib-hello', role: 'heading', 'aria-level': '1', 'aria-label': HELLO[0], lang: 'pl' }, line(HELLO[0], 'pl'), line(HELLO[1], 'en'));
+  // transitions, not animations: a node put back into the page never replays them
+  requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('in')));
+  inboxV.helloTimer = setTimeout(() => {
+    el.classList.add('swap');
+    el.setAttribute('aria-label', HELLO[1]);
+    el.setAttribute('lang', 'en');
+  }, 3000);
+  return el;
+}
+/** The Inbox's parts: the head, the greeting, what needs you (re-filled on a change) and the timeline (kept). */
+function inboxSlots() {
+  const box = $('inbox');
+  let sl = inboxV.slots;
+  if (!sl || sl.top.parentNode !== box) {
+    sl = inboxV.slots = { top: h('div', { class: 'ib-top' }), hello: h('div', { class: 'ib-hello-slot' }), dyn: h('div', { class: 'ib-dyn' }), auto: h('div', { class: 'ib-auto', id: 'ib-auto' }), tl: h('div', { class: 'ib-tl' }) };
+    box.replaceChildren(sl.top, sl.hello, sl.dyn, sl.auto, sl.tl);
+  }
+  return sl;
+}
+// force (default): a call after an action (save, approve, a tab switch) reads the Inbox's automations again; the
+// 2.5 s timer passes false – then the full view of the Assistant's folder is read only when the Inbox's homeSig moved
+// (174: its domek.json, its approval, its runs) or once a minute (next-run times)
+async function inboxPoll(force = true) {
   clearTimeout(inboxV.timer);
   if (document.hidden && inboxV.loaded) return;
   try {
-    const r = await window.ccs.inbox();
+    const hd = state.snap?.homeDir;
+    // 168 e2: + the Assistant's drafts · 173 e2: + the Inbox's automations (the Assistant's folder)
+    const [r] = await Promise.all([window.ccs.inbox(), window.zbAssistant?.load()]);
+    const sig = r?.homeSig;
+    const stale = force || !state.home || sig === undefined || sig !== inboxV.homeSig || Date.now() - (inboxV.homeAt || 0) > 60_000;
+    const home = hd && stale ? await window.ccs.project(hd).catch(() => null) : null;
+    if (home) ((inboxV.homeSig = sig), (inboxV.homeAt = Date.now()));
+    if (home && !home.missing) state.home = home;
     inboxV.items = Array.isArray(r?.items) ? r.items : [];
     inboxV.error = null;
     inboxV.loaded = true;
@@ -5342,7 +5536,7 @@ async function inboxPoll() {
   }
   if (tabs.active !== 'inbox') return;
   renderInbox();
-  if (!document.hidden) inboxV.timer = setTimeout(inboxPoll, 2500);
+  if (!document.hidden) inboxV.timer = setTimeout(() => inboxPoll(false), 2500);
 }
 async function inboxDecide(it, decision) {
   if (inboxV.busy.has(it.key)) return; // an answer goes once
@@ -5766,25 +5960,115 @@ async function dismissAllMissing(list) {
   await inboxPoll();
   refresh();
 }
+/**
+ * The Automations card (the Overview of a project; 173 e2: also the Inbox's automations – the Assistant's folder,
+ * home = true): the list with switches, ▶, the last runs, New automation. Every action goes to p.dir.
+ */
+function automationsCard(p, { home = false } = {}) {
+  const runsOf = (id) => p.runs.filter((r) => r.kind === 'run' && r.scheduleId === id);
+  return h(
+    'div',
+    { class: `card automations${home ? ' home-automations' : ''}`, 'data-patch': 'automations' },
+    keep(h('div', { class: 'card-title' }, I('clock'), 'Automations', p.schedules.length ? h('span', { class: 'dim' }, ` ${p.schedules.length}`) : null, h('span', { class: 'spacer' }), p.schedules.length ? h('button', { class: 'btn ghost', id: home ? 'newHomeTask' : 'newTask', title: home ? 'New automation in the Inbox' : 'New automation (n)', onclick: () => newMenu(p.dir) }, I('plus'), 'New automation') : null), 'title'),
+    // 173 e2: the Assistant's domek.json changed outside domek.sh – nothing of it runs until approved
+    home && p.pending ? h('div', { class: 'banner warn' }, h('b', {}, mark('warning', 'The Assistant\'s domek.json changed outside domek.sh')), h('div', { class: 'small dim' }, 'Its automations do not run until you approve what is in the file now.'), window.ccs.approveProject && p.pendingSig ? h('button', { type: 'button', class: 'btn ghost small', onclick: async () => { const r = await window.ccs.approveProject(p.dir, p.pendingSig); if (!r?.ok) toast(`✗ ${r?.error || 'not approved'}`, 'err'); inboxPoll(); } }, 'Approve') : null) : null,
+    // an empty project explains what an automation is and offers one way in (the menu: by hand or with Claude)
+    p.schedules.length
+      ? null
+      : keep(h(
+          'div',
+          { class: 'card-empty' },
+          h('div', { class: 'ce-ic' }, I('clock', 22)),
+          home
+            ? h('div', { class: 'ce-body' }, h('div', { class: 'ce-title' }, 'No automations yet'), h('div', { class: 'ce-text' }, 'The Assistant runs them on a schedule over all your projects – for example ', h('i', {}, '“every day at 9:00, summarize what happened in all projects”'), '. Messages to sessions wait here as drafts for your OK.'))
+            : h('div', { class: 'ce-body' }, h('div', { class: 'ce-title' }, 'No automations yet'), h('div', { class: 'ce-text' }, 'Run a prompt in this folder on a schedule – for example ', h('i', {}, '“every weekday at 9:00, review new pull requests”'), '. Fill in a form or describe it to Claude.')),
+          h('button', { class: 'btn primary-soft', id: home ? 'newHomeTask' : 'newTask', title: home ? 'New automation in the Inbox' : 'New automation (n)', onclick: () => newMenu(p.dir) }, I('plus'), 'New automation'),
+        ), 'empty', home),
+    p.schedules.map((s) => {
+      const sel = !home && state.task === s.id;
+      const runs = runsOf(s.id);
+      const live = runs.some((r) => r.status === 'running');
+      const st = s.state || {};
+      const nextTxt = s.error ? '—' : st.status === 'paused' || !s.enabled ? 'paused' : s.nextLabel;
+      // 069 I (P1-2): name, "when" in words, one status line with the action that fits, the 14-run bar, ▶ as an icon
+      // 151: kept by patchKids while it does not change – its glow goes on, a finger on it stays
+      return withSig(h(
+        'div',
+        { class: `task st-${st.status || 'never'}${sel ? ' sel' : ''}${s.enabled ? '' : ' off'}${live ? ' glow-working' : ''}`, ...kbRow(`task:${s.id}`), 'aria-pressed': sel ? 'true' : 'false', 'data-task': s.id, title: 'Open – its state, stats and every run', onclick: () => openTaskView(s.id, p.dir), oncontextmenu: (e) => ctxMenu(e, taskMenuItems(s, p.dir)) },
+        h(
+          'label',
+          { class: `switch${s.error ? ' blocked' : ''}`, title: s.error ? 'It cannot run until its settings are fixed' : s.enabled ? 'On – click to pause' : st.status === 'paused' ? 'Paused after failures – click to resume' : 'Paused – click to turn on', onclick: (e) => e.stopPropagation() },
+          h('input', { type: 'checkbox', checked: s.enabled, 'aria-label': `${s.name}: ${s.enabled ? 'on' : 'paused'}`, disabled: !!s.error && !s.prompt, onchange: () => toggle(s, { dir: p.dir }) }),
+          h('span', { class: 'slider' }),
+        ),
+        h(
+          'div',
+          { class: 'tmain' },
+          // 063 E (P3-10): the name opens the automation (edit); the rest of the row selects it (its runs in All activity)
+          h('div', { class: 'tname', title: s.name }, h('button', { type: 'button', class: 'tn-text', title: `${s.name}\nEdit this automation (e)`, onclick: (e) => (e.stopPropagation(), taskDialog(s.id, { dir: p.dir })) }, s.name)),
+          h(
+            'div',
+            { class: 'tmeta', title: `${s.scheduleLabel}\nmodel: ${s.model}${agentInfo(s.agent).bypassOnly ? '' : ` · permissions: ${s.permissionMode}`}${s.verify ? '' : '\nno verification'}` },
+            h('span', {}, whenLabel(s)),
+            h('span', { class: 'sep' }, '·'),
+            h('span', { class: `t-agent agent-${s.agent}`, title: `runs on ${runAgent(s.agent)[1]}` }, I('robot', 12), runAgent(s.agent)[0]),
+            s.error || whenLabel(s) !== s.scheduleLabel ? null : h('span', { class: 'tm-next' }, h('span', { class: 'sep' }, '·'), `next ${nextTxt}`),
+          ),
+          autoStatus(s, p),
+        ),
+        h('div', { class: 'tnext' }, h('div', { class: 'lbl' }, 'next'), h('div', { class: s.enabled && !s.error ? 'accent' : 'dim' }, nextTxt)),
+        miniHistory(runs, s, p.dir),
+        h(
+          'div',
+          { class: 'tacts', onclick: (e) => e.stopPropagation() },
+          h('button', { class: 'btn ghost icon run-now', disabled: !!s.error || live, title: s.error ? 'It cannot run until its settings are fixed' : live ? 'Already running – the status line opens it' : 'Run it now, once (r)', 'aria-label': `Run ${s.name} now`, 'data-act': runKey(p.dir, s.id), onclick: () => runNow(s, p.dir) }, I('play', 14)),
+          // 063 E (P2-3): Edit · Improve · Duplicate · Delete in one menu – nothing destructive on the row itself
+          h('button', { class: 'btn ghost icon task-more', title: 'More – edit, improve, duplicate, delete', 'aria-label': `More for ${s.name}`, 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'data-menu-key': `task:${s.id}`, onclick: (e) => ctxMenu(e, taskMenuItems(s, p.dir), { below: true }) }, I('more')),
+        ),
+      ), p.dir, s, runs, sel);
+    }),
+    p.schedules.some((s) => s.state?.history?.length) ? keep(histLegend(), 'legend') : null,
+  );
+}
 function renderInbox() {
   const items = inboxV.items;
   retitleTab(tabOf('inbox'), 'Inbox');
-  const sig = JSON.stringify([inboxV.loaded, inboxV.error || '', items.map((i) => i.key), [...inboxV.busy], [...answerBusy]]);
-  if ((sig === inboxV.sig || typingAnswer()) && $('inbox').childElementCount) {
+  const ZA = window.zbAssistant;
+  const sig = JSON.stringify([inboxV.loaded, inboxV.error || '', items.map((i) => i.key), [...inboxV.busy], [...answerBusy], ZA?.inboxSig() || '']);
+  const sl = inboxSlots();
+  if (inboxV.hello && inboxV.hello.parentNode !== sl.hello) sl.hello.replaceChildren(inboxV.hello);
+  // 173 e2: the Inbox's automations – the same card as a project's Overview, patched in place (a switch keeps focus)
+  if (state.home) {
+    const card = automationsCard(state.home, { home: true });
+    patchKids(sl.auto, [card]);
+  }
+  // 173: the timeline of every project under what needs you (it fetches by itself, at most once a minute)
+  if (window.zbTimeline && window.ccs.journalTimelineAll) {
+    const tl = window.zbTimeline.globalView();
+    if (tl.parentNode !== sl.tl) sl.tl.replaceChildren(tl);
+  }
+  if ((sig === inboxV.sig || typingAnswer()) && sl.dyn.childElementCount) {
     for (const el of $('inbox').querySelectorAll('[data-since]')) el.textContent = `${since(el.dataset.since)} ago`;
     return;
   }
   inboxV.sig = sig;
   setTimeout(() => syncGlow($('inbox')), 0);
   fill(
-    $('inbox'),
-    h('div', { class: 'd-head' }, backBtn('inbox'), h('div', { class: 'd-title' }, 'Inbox', h('span', { class: 'dim' }, ` ${items.length}`)), h('button', { class: 'x', title: 'Close this tab (Cmd/Ctrl+W) – the Inbox stays in the left column', 'aria-label': 'Close the Inbox tab', onclick: () => closeTab('inbox') }, I('close'))),
+    sl.top,
+    h('div', { class: 'd-head' }, backBtn('inbox'), h('div', { class: 'd-title' }, 'Inbox', h('span', { class: 'dim' }, ` ${items.length + (ZA?.pendingCount() || 0)}`)), h('button', { class: 'x', title: 'Close this tab (Cmd/Ctrl+W) – the Inbox stays in the left column', 'aria-label': 'Close the Inbox tab', onclick: () => closeTab('inbox') }, I('close'))),
     h('div', { class: 'dim small inbox-note' }, 'Only what needs you, from all projects: sessions that ask you something, approvals, questions of automation runs, missing outputs.'),
+  );
+  fill(
+    sl.dyn,
+    // 168 e2: the Assistant – pinned on top (also when nothing waits), then its drafts waiting for your OK
+    // 175: "What next?" next to the card (a button cannot sit inside the card's button)
+    ZA && window.ccs.assistantOpen ? h('div', { class: 'asst-pin-row' }, ZA.inboxCard(() => openAssistant()), ZA.whatNextButton?.()) : null,
+    ZA?.inboxDrafts(),
     inboxV.error && !inboxV.loaded
       ? h('div', { class: 'banner err' }, mark('error', inboxV.error), h('button', { type: 'button', class: 'btn ghost small', onclick: () => ((inboxV.error = null), inboxPoll()) }, 'Retry'))
       : !inboxV.loaded
         ? skel(3)
-        : items.length
+        : items.length || ZA?.pendingCount()
           ? INBOX_GROUPS.map(([type, title]) => {
               const g = items.filter((i) => i.type === type);
               if (!g.length) return null;
@@ -5801,7 +6085,8 @@ function renderInbox() {
                 g.map(inboxItem),
               );
             })
-          : h('div', { class: 'card-empty inbox-empty' }, h('div', { class: 'ce-ic ok' }, I('check', 22)), h('div', { class: 'ce-body' }, h('div', { class: 'ce-title' }, 'You are all caught up'), h('div', { class: 'ce-text' }, `When an agent needs you – a session asks you something, a question with options, an approval, an automation run asks for input – it shows up here. ${isByProject() ? 'A session that just finished stays under its project.' : 'A session that just finished stays in Active.'}`))),
+          : // 173: compact – the timeline under it stays in view
+            h('div', { class: 'card-empty inbox-empty compact' }, h('div', { class: 'ce-ic ok' }, I('check', 18)), h('div', { class: 'ce-body' }, h('div', { class: 'ce-title' }, 'You are all caught up'), h('div', { class: 'ce-text' }, 'When an agent asks you something, waits for an approval or an automation run needs input, it shows up here.'))),
   );
 }
 
@@ -5931,20 +6216,22 @@ function cuAnswer(it) {
   }
   openActive(it);
 }
+/** 181 (audit P2-13): a summary's inline markdown – **bold**, `code`, links – as in Messages, no stars on screen. */
+const cuMd = (text) => (window.zbView?.mdInline ? mdParts(window.zbView.mdInline(String(text))) : text);
 function cuSummary(it) {
   const a = it.ai || { state: 'none' };
   // the box above says what it waits for – the digest without that first part; a shell: its screen says it all
   let text = it.brief || '';
   if (it.waitingFor && text) text = text.split(' · ').slice(1).join(' · ');
   if (it.screen?.length && a.state === 'none' && !it.waitingFor) return null;
-  const brief = text ? h('div', { class: 'cu-brief' }, text) : null;
-  if (a.state === 'ready' && a.text) return h('div', { class: 'cu-sum' }, h('div', { class: 'cu-ai' }, a.text));
-  if (a.state === 'running') return h('div', { class: 'cu-sum' }, a.text ? h('div', { class: 'cu-ai cu-old' }, a.text) : brief, h('div', { class: 'cu-shim', title: 'A short summary is being written' }, skel(2, 'cu-skel')));
+  const brief = text ? h('div', { class: 'cu-brief' }, cuMd(text)) : null;
+  if (a.state === 'ready' && a.text) return h('div', { class: 'cu-sum' }, h('div', { class: 'cu-ai' }, cuMd(a.text)));
+  if (a.state === 'running') return h('div', { class: 'cu-sum' }, a.text ? h('div', { class: 'cu-ai cu-old' }, cuMd(a.text)) : brief, h('div', { class: 'cu-shim', title: 'A short summary is being written' }, skel(2, 'cu-skel')));
   if (a.state === 'stale' && a.text)
     return h(
       'div',
       { class: 'cu-sum' },
-      h('div', { class: 'cu-ai cu-old' }, a.text),
+      h('div', { class: 'cu-ai cu-old' }, cuMd(a.text)),
       h('div', { class: 'cu-note' }, 'Summary of an earlier moment – the session moved on. ', h('button', { type: 'button', class: 'linkish', onclick: () => cuAskAi([it.id]) }, 'Update')),
     );
   // none / failed (the model could not answer – the digest is enough) / stale without a text
@@ -6818,13 +7105,13 @@ function phoneAccessStep(info, reload) {
       return void reload();
     }
     on.disabled = false;
-    fill(status, r?.error || 'Could not turn it on', r?.enableUrl ? h('div', { class: 'hs-row' }, link(r.enableUrl, 'Open the Tailscale admin page')) : null, h('div', { class: 'dim small' }, 'Or run the command above in Terminal, then press Check again.'));
+    fill(status, humanError(r?.error || 'Could not turn it on'), r?.enableUrl ? h('div', { class: 'hs-row' }, link(r.enableUrl, 'Open the Tailscale admin page')) : null, h('div', { class: 'dim small' }, 'Or run the command from Details in Terminal, then press Check again.'));
   };
   box.append(
-    h('div', { class: 'set-title' }, 'One step left: share domek.sh in your tailnet'),
+    h('div', { class: 'set-title' }, 'One step left: let your phone reach domek.sh'),
     why,
-    h('div', { class: 'hint' }, info.tailscaleCmd ? `Only your devices in Tailscale${ts.dnsName ? ` (${ts.dnsName})` : ''} can open it. This runs:` : 'All usual HTTPS ports of tailscale serve are taken on this computer – free one, then press Check again.'),
-    cmd,
+    h('div', { class: 'hint' }, info.tailscaleCmd ? 'Only your own devices signed in to Tailscale can open it.' : 'Tailscale has no free HTTPS port on this computer – free one, then press Check again.'),
+    info.tailscaleCmd ? h('details', { class: 'ag-details' }, h('summary', { class: 'dim small' }, 'Details'), h('div', { class: 'dim small' }, `Address in your tailnet${ts.dnsName ? `: ${ts.dnsName}` : ''}. It runs:`), cmd) : null,
     h('div', { class: 'hs-row' }, on, again),
     status,
   );
@@ -7174,7 +7461,7 @@ async function settingsDlg(initialTab = 'general') {
     h('div', { class: 'hs-row' }, h('span', { class: 'hs-label' }, 'Theme'), themeSeg),
     h('div', { class: 'hs-row' }, h('span', { class: 'hs-label' }, 'Density'), densitySeg),
     h('div', { class: 'hs-row hs-row-wrap' }, h('span', { class: 'hs-label' }, 'Sessions layout'), layoutSeg),
-    h('div', { class: 'hint' }, 'By project puts live sessions under their project (left column, Catch up, the phone’s Projects and Active), sessions that need you on top, folds the ones idle for 2 h+ and warns when 2+ agents work in one folder. Classic is the flat Active list.'),
+    h('div', { class: 'hint' }, 'By project: live sessions under their project, the ones that need you on top. Classic: one flat list.'),
     h(
       'div',
       { class: 'hs-row' },
@@ -7318,7 +7605,7 @@ async function loadAgents(force = false) {
 const agentOf = (id) => agentsInfo.list?.find((a) => a.id === id) || null;
 const agentMissing = (id) => agentOf(id)?.state === 'missing';
 const termAvailable = () => !!window.Terminal && (!state.web || !!state.web.terminal);
-const AGENT_STATE = { ready: ['check', 'Ready', 'ok'], 'signed-out': ['warning', 'Not signed in', 'warn'], missing: ['error', 'Not installed', 'err'] };
+const AGENT_STATE = { ready: ['check', 'Ready', 'ok'], 'signed-out': ['warning', 'Sign in needed', 'warn'], missing: ['error', 'Not installed', 'err'] };
 const agentLetter = (id) => (AGENT_NAMES[id] || id).slice(0, 1).toUpperCase();
 /** A command to copy: monospace, with a Copy button. */
 const cmdBox = (cmd) => h('div', { class: 'ag-cmd' }, h('code', { class: 'mono' }, cmd), h('button', { class: 'btn ghost tiny ag-copy', type: 'button', title: 'Copy the command', onclick: () => copyPath(cmd) }, I('copy', 13), 'Copy'));
@@ -7331,7 +7618,35 @@ function agentRow(a, rerender) {
   const acts = [];
   if (a.state === 'missing') acts.push(h('button', { class: 'btn primary small ag-install', type: 'button', onclick: () => agentSetup('install', a, rerender) }, I('download', 14), 'Install…'));
   if (a.state === 'signed-out') acts.push(h('button', { class: 'btn primary small ag-signin', type: 'button', onclick: () => agentSetup('login', a, rerender) }, I('enter', 14), 'Sign in…'));
-  if (a.state === 'ready') acts.push(h('button', { class: 'btn ghost small ag-signin', type: 'button', title: `Sign in again / switch account: ${a.signIn.command}`, onclick: () => agentSetup('login', a, rerender) }, 'Sign in again'));
+  if (a.state === 'ready') acts.push(h('button', { class: 'btn ghost small ag-signin', type: 'button', title: 'Sign in again or switch the account', onclick: () => agentSetup('login', a, rerender) }, 'Sign in again'));
+  // 181 (audit P2-3): the state in one sentence – what it means and what to do; the rest is for "Details"
+  const toolsOff = a.zeno && (a.zeno.skill !== 'current' || a.zeno.mcp !== 'current');
+  if (toolsOff && a.state === 'ready' && termAvailable()) acts.unshift(h('button', { class: 'btn primary small ag-connect', type: 'button', title: 'Adds the domek.sh skill and tools to this agent – in a terminal window, so you see every step', onclick: () => (closeModal(), openTerm('agent-connect', a.id)) }, I('robot', 14), 'Connect domek.sh tools'));
+  const say = a.health?.loggedOut
+    ? `Signed out for runs without you${a.health.checkedAt ? ` (checked ${since(a.health.checkedAt)} ago)` : ''} – its automations do not start until you sign in again.`
+    : a.state === 'signed-out'
+      ? 'It cannot start sessions or automations until you sign in.'
+      : a.state === 'missing'
+        ? null // the chip says it, Install… is next to it
+        : toolsOff
+          ? 'domek.sh tools not connected – in a session it cannot see or add your automations.'
+          : a.pathAdded
+            ? 'Your shell does not find it – automations in the background may not start.'
+            : null; // Ready – the chip says it
+  const sayWarn = !!(a.health?.loggedOut || a.state === 'signed-out' || toolsOff || a.pathAdded);
+  const row = (k, v) => h('div', { class: 'dim small ag-meta' }, h('span', { class: 'ag-k' }, `${k}: `), v);
+  const details = !a.installed
+    ? []
+    : [
+        a.version ? row('Version', h('span', { class: 'mono' }, a.version)) : null,
+        a.path ? row('Program', h('span', { class: 'mono', title: a.path }, tilde(a.path))) : null,
+        a.signInHow ? row('Signed in', a.state === 'signed-out' ? `no – Sign in runs ${a.signIn.command}` : a.signInHow) : null,
+        a.health?.loggedOut ? row('On a server', h('span', { class: 'mono' }, 'claude setup-token')) : null,
+        a.pathAdded ? row('PATH', `not on your PATH – add ${tilde(a.path.replace(/\/[^/]+$/, ''))} to it so the background daemon finds it`) : null,
+        // the domek skill and the domek-control MCP server in this agent (Claude: user scope)
+        a.zeno ? row('domek.sh tools', `skill ${{ current: '✓', outdated: 'outdated' }[a.zeno.skill] || '✗'} · MCP${a.id === 'claude' ? ' (user)' : ''} ${{ current: '✓', disabled: 'disabled', different: 'other entry' }[a.zeno.mcp] || '✗'}`) : null,
+        toolsOff ? cmdBox(a.zeno.command) : null,
+      ].filter(Boolean);
   return h(
     'div',
     { class: `ag-row ag-${a.state}`, 'data-agent': a.id },
@@ -7341,14 +7656,8 @@ function agentRow(a, rerender) {
       { class: 'ag-main' },
       h('div', { class: 'ag-head' }, h('b', {}, a.label), h('span', { class: `chip ag-state ${cls}` }, I(ic, 12), label)),
       h('div', { class: 'dim small ag-desc' }, a.description),
-      a.installed ? h('div', { class: 'dim small ag-meta' }, a.version ? h('span', { class: 'mono' }, a.version) : null, a.version ? ' · ' : null, h('span', { class: 'mono', title: a.path }, tilde(a.path))) : null,
-      a.installed && a.signInHow ? h('div', { class: 'dim small ag-meta' }, a.state === 'signed-out' ? `Not signed in – Sign in runs ${a.signIn.command}` : a.signInHow) : null,
-      // the check before a run found it signed out (the daemon may see another sign-in than a terminal)
-      a.health?.loggedOut ? h('div', { class: 'hint warn ag-meta ag-health' }, `Signed out for unattended runs${a.health.checkedAt ? ` (checked ${since(a.health.checkedAt)} ago)` : ''} – its automations do not start. Sign in again; on a server: claude setup-token.`) : null,
-      a.pathAdded ? h('div', { class: 'hint warn ag-meta' }, `Not on your PATH – domek.sh uses it from ${tilde(a.path.replace(/\/[^/]+$/, ''))}; add that folder to PATH so the background daemon finds it too.`) : null,
-      // the domek skill and the domek-control MCP server in this agent (Claude: user scope)
-      a.zeno ? h('div', { class: 'dim small ag-meta ag-zeno' }, `domek.sh skill: ${{ current: '✓', outdated: 'outdated' }[a.zeno.skill] || '✗'} · domek.sh MCP${a.id === 'claude' ? ' (user)' : ''}: ${{ current: '✓', disabled: 'disabled', different: 'other entry' }[a.zeno.mcp] || '✗'}`) : null,
-      a.zeno && (a.zeno.skill !== 'current' || a.zeno.mcp !== 'current') ? cmdBox(a.zeno.command) : null,
+      say ? h('div', { class: `small ag-say${sayWarn ? ' hint warn' : ''}` }, say) : null,
+      details.length ? h('details', { class: 'ag-details' }, h('summary', { class: 'dim small' }, 'Details'), details) : null,
     ),
     h('div', { class: 'ag-acts' }, acts),
   );
@@ -7448,7 +7757,7 @@ function agentSetup(action, a, after) {
         h('li', {}, 'Sign in:', cmdBox(a.signIn.command), h('div', { class: 'dim small' }, a.signIn.hint)),
         h('li', {}, 'Come back here and click Check again.'),
       ]
-    : [h('li', {}, `Open a terminal ${where}.`), h('li', {}, 'Run:', cmdBox(cmd), h('div', { class: 'dim small' }, a.signIn.hint)), h('li', {}, 'Come back here and click Check again.')];
+    : [h('li', {}, `Open a terminal ${where}.`), h('li', {}, 'Run:', cmdBox(cmd), h('div', { class: 'dim small' }, a.signIn.hint)), h('li', {}, 'Come back here and click Check again.')]; // by hand in a terminal: the CLI's own words fit
   const term = termAvailable();
   const run = () => {
     closeModal();
@@ -7457,9 +7766,9 @@ function agentSetup(action, a, after) {
   const body = h(
     'div',
     { class: 'ag-setup' },
-    install ? h('div', { class: 'small' }, a.install.note) : h('div', { class: 'small' }, a.signIn.hint),
+    install ? h('div', { class: 'small' }, `Installs ${a.label} with its official installer.`) : h('div', { class: 'small' }, a.signIn.appHint || a.signIn.hint),
     term
-      ? [h('div', { class: 'dim small' }, install ? 'This runs in a terminal window – you see every step and can stop it (Ctrl-C):' : 'This opens in a terminal window:'), cmdBox(cmd)]
+      ? [h('div', { class: 'dim small' }, install ? 'It runs in a terminal window – you see every step and can stop it.' : 'It opens in a terminal window.'), h('details', { class: 'ag-details' }, h('summary', { class: 'dim small' }, 'Details'), install ? h('div', { class: 'dim small' }, a.install.note) : null, cmdBox(cmd))]
       : [h('div', { class: 'banner info small' }, `The built-in terminal is not available here${state.web?.terminalError ? ` (${state.web.terminalError})` : ''} – do it by hand:`), h('ol', { class: 'ag-steps' }, steps)],
     h('div', { class: 'small' }, docLink(docs, install ? `${a.label} installation docs` : `${a.label} sign-in docs`)),
   );
@@ -7471,10 +7780,15 @@ function agentSetup(action, a, after) {
   openModal(dialogBox(install ? `Install ${a.label}` : `Sign in · ${a.label}`, body, foot, 'small agents-dlg ag-setup-dlg'));
 }
 /** A setup terminal ended: check again and say what changed (the terminal stays open with the installer’s output). */
-async function agentSetupEnded(id, info) {
+async function agentSetupEnded(id, info, kind = null) {
   const list = await loadAgents(true);
   const a = list?.find((x) => x.id === id);
   if (!a) return;
+  // 181: Connect domek.sh tools – say whether the tools are there now (not "ready", which it was before)
+  if (kind === 'agent-connect') {
+    const on = a.zeno && a.zeno.skill === 'current' && a.zeno.mcp === 'current';
+    return void toast(on ? `${a.label} can use the domek.sh tools now` : `⚠ ${a.label}: the domek.sh tools are not fully connected – see the terminal`, on ? 'ok' : 'warn');
+  }
   const msg = a.state === 'ready' ? `${a.label} is ready${a.version ? ` (${a.version})` : ''}` : a.state === 'signed-out' ? `${a.label} is installed – next: Sign in (Settings → Agents)` : `${a.label} is still not installed${info?.exitCode ? ` (exit ${info.exitCode})` : ''} – see the terminal`;
   toast(a.state === 'missing' ? `✗ ${msg}` : msg, a.state === 'ready' ? 'ok' : a.state === 'missing' ? 'err' : 'info');
   // after a sign-in ask again at once – the "signed out" card goes when the CLI agrees
@@ -7513,8 +7827,10 @@ function confirmDlg(text, yesLabel, onYes) {
 }
 
 // ---------- new task: manually or with Claude ----------
-function newMenu() {
-  if (!state.proj || state.proj.missing) return addFolder();
+function newMenu(dir = state.dir) {
+  const np = projOf(dir);
+  if (!np || np.missing) return addFolder();
+  if (np.home) return taskDialog(null, { dir }); // 173 e2: the Inbox – the form (no session of Claude in a project)
   const choice = (ic, title, sub, key, fn) => h('button', { class: `choice choice-${key}`, onclick: () => (closeModal(), fn()) }, h('span', { class: 'ic' }, ic), h('span', {}, h('b', {}, title), h('span', { class: 'dim small' }, sub)), h('kbd', { class: 'k' }, key));
   openModal(
     dialogBox(
@@ -7557,7 +7873,7 @@ async function sessionDlg() {
   const items = agents.filter((a) => termOk || agentInfo(a.id).chat).map((a) => ({ a, mode: 'agent', go: () => (termOk ? openTerm('session', a.id) : chatDialog(a.id)) }));
   // a plain login shell in the project folder – no agent, no summary (its content is never sent to a model)
   if (termOk) items.push({ a: { id: 'shell', label: 'Shell', found: true }, mode: 'shell', go: () => openTerm('session', 'shell') });
-  const SHELL_NOTE = state.web ? 'Your login shell here – full access to this account, keep the token private.' : 'Your login shell here. Kept in the history, not summarized.';
+  const SHELL_NOTE = state.web ? 'A shell on the computer that runs domek.sh – it can do anything your account there can. Keep your phone link to yourself.' : 'A shell in this folder. Kept in the history, not summarized.';
   const choice = (it, i) =>
     h(
       'button',
@@ -7577,7 +7893,7 @@ async function sessionDlg() {
     ? h(
         'details',
         { class: 'more-chat' },
-        h('summary', { class: 'dim small' }, 'More… – a chat instead (claude -p per message)'),
+        h('summary', { class: 'dim small' }, 'More… – chat only (no terminal)'),
         agents.filter((a) => agentInfo(a.id).chat).map((a) => (a.found ? h('button', { class: `btn ghost small choice-chat choice-chat-${a.id}`, onclick: () => (closeModal(), chatDialog(a.id)) }, I('chat', 14), `Chat · ${a.label}`) : h('button', { class: `btn ghost small choice-chat choice-chat-${a.id} missing`, 'aria-disabled': 'true', onclick: () => (closeModal(), agentsDlg()) }, I('chat', 14), `Chat · ${a.label} – Install…`))),
       )
     : null;
@@ -7682,8 +7998,10 @@ const BASE_TITLE = document.title;
 // "(N) domek.sh" + the PWA badge: N = the Inbox counter (approvals, questions, missing outputs – 028), at least the
 // approvals of the chat on screen (they come a poll sooner than the Inbox count)
 let titleAsks = 0;
+/** 168 e2: the Inbox counter – what needs you (the server's count) + the Assistant's drafts waiting for your OK. */
+const inboxTotal = () => (state.act?.inbox || 0) + (state.act?.assistantDrafts || 0);
 function updateTitle() {
-  const n = Math.max(state.act?.inbox || 0, titleAsks);
+  const n = Math.max(inboxTotal(), titleAsks);
   const working = (state.act?.active || []).filter((a) => a.state === 'working').length;
   const t = n ? `(${n}) ${BASE_TITLE}` : BASE_TITLE;
   if (document.title !== t) document.title = t;
@@ -7701,7 +8019,7 @@ function updateTitle() {
 function syncMobNav() {
   const nav = $('mobNav');
   if (!nav) return;
-  const n = Math.max(state.act?.inbox || 0, titleAsks);
+  const n = Math.max(inboxTotal(), titleAsks);
   const rawAct = state.act?.active || [];
   const actN = isByProject() && window.zbSideTree ? rawAct.filter((a) => !window.zbSideTree.isStaleIdle(a)).length : rawAct.length;
   const ib = $('mobInboxBadge');
@@ -7952,6 +8270,7 @@ function hideChat(t) {
   updateTitle();
   $('chat').classList.add('hidden');
   document.body.classList.remove('with-chat');
+  syncAssistantChat(false);
   syncSessionOpen();
 }
 /** A chat window closed with nothing sent (known from a successful load, never assumed): no entry worth keeping. */
@@ -8130,7 +8449,8 @@ function toolGroup(tools, key, openTools, dir = null) {
 function renderChat() {
   const info = chatV.info;
   const ext = chatV.ext;
-  const title = ext ? info?.title || ext.title || 'Session' : info?.nameLocked && info.name ? info.name : sessDisplay(info?.name) || 'New chat';
+  const asst = !ext && !!window.zbAssistant?.isDir(chatV.dir); // 168 e2: the Assistant's chat
+  const title = asst ? 'Assistant' : ext ? info?.title || ext.title || 'Session' : info?.nameLocked && info.name ? info.name : sessDisplay(info?.name) || 'New chat';
   const rawAgent = ext ? ext.agent : info?.agent;
   const agent = chatAgent(rawAgent);
   const noChat = !!ext && agentKnown(rawAgent) && !agentInfo(rawAgent).continueAsChat; // continued in a terminal
@@ -8143,11 +8463,13 @@ function renderChat() {
   if (!foreign) chatV.takeover = chatV.confirm = false;
   renderAtt();
   renderChatNotice(foreign, viewAgent);
+  syncAssistantChat(asst);
   if (info || ext) retitleTab(tabs.list.find((t) => t.chat === chatV), title, viewAgent);
   // no folder next to the state (it is in the tooltip); on a phone: back · title · state, the hint after "–" hidden
   const where = tilde(info?.cwd || chatV.dir);
   // 063 G: the same head as a live session's Messages (convTitle / convState)
   convTitle($('chatTitle'), viewAgent, title);
+  if (asst) $('chatTitle').querySelector('.agent-tag')?.replaceChildren(I('sparkle', 13)); // 181 (P3-7): the Assistant's ✨, as in its tab
   $('chatTitle').title = `${title}\n${AGENT_FULL[viewAgent]} · ${where}`;
   if (ext) convState($('chatState'), chatV.pending ? HEAD_STATE.working : foreign ? (chatV.busy ? 'Working in a terminal outside domek.sh' : 'Open in a terminal outside domek.sh') : 'Outside domek.sh', chatV.pending || foreign ? null : noChat ? 'Continue in Terminal to go on with it' : 'send a message to continue it');
   const asks = ext ? [] : chatV.approvals;
@@ -8155,7 +8477,7 @@ function renderChat() {
   updateTitle();
   if (!ext && asks.length) convState($('chatState'), 'Waiting for your approval');
   // the state in words first (like the terminal head); 063 G: the permission mode in plain words, model and cost as its hint
-  else if (!ext) convState($('chatState'), busy ? HEAD_STATE.working : chatV.open ? HEAD_STATE.idle : 'Ended', busy ? null : chatV.open ? [permText(agent, info?.permissionMode), info?.model, info?.costUsd ? cost(info.costUsd, 4) : ''].filter(Boolean).join(' · ') : 'send a message to continue');
+  else if (!ext) convState($('chatState'), busy ? HEAD_STATE.working : chatV.open ? (chatV.entries?.length ? HEAD_STATE.idle : 'New conversation') /* 180: no turn yet */ : 'Ended', busy ? null : chatV.open ? [permText(agent, info?.permissionMode), info?.model, info?.costUsd ? cost(info.costUsd, 4) : ''].filter(Boolean).join(' · ') : 'send a message to continue');
   $('chatState').title = !ext && info?.permissionMode ? `Permission mode: ${info.permissionMode}` : '';
   convStop($('chatStopBtn'), chatV.busy && !ext, `Stop ${who}’s answer`);
   $('chatMore').classList.toggle('hidden', !chatMenuItems().length);
@@ -8164,7 +8486,8 @@ function renderChat() {
   // Queueing: allow sending even while busy in Chat (queues follow-up message!)
   $('chatSendBtn').disabled = (ext ? chatV.pending != null : false) || chatV.sending;
   $('chatSendBtn').title = busy && !ext ? 'Queue follow-up message (sent when current turn finishes)' : 'Send (Enter)';
-  $('chatInput').placeholder = noChat ? `${who} has no chat here – Continue in Terminal` : foreign && !chatV.takeover ? 'Take over to write here…' : busy && !ext ? `Queue next message for ${who}…` : `Message ${who}…`;
+  const to = asst ? 'the Assistant' : who; // 181 (P3-7): the Assistant is not "Claude" to the user
+  $('chatInput').placeholder = noChat ? `${who} has no chat here – Continue in Terminal` : foreign && !chatV.takeover ? 'Take over to write here…' : busy && !ext ? `Queue next message for ${to}…` : `Message ${to}…`;
   renderChatQueue();
   $('chat').classList.toggle('asking', asks.length > 0);
   // sub-agent cards (their state comes with every poll, also for turns before `next`) + the running ones' bar
@@ -8195,6 +8518,7 @@ function renderChat() {
     if (!info && !chatV.failed) nodes.push(chatSkeleton());
     else if (!info) nodes.push(h('div', { class: 'chat-empty dim' }, 'This chat could not be opened.'));
     else if (ext || !chatV.open) nodes.push(h('div', { class: 'chat-empty dim' }, h('b', {}, 'No transcript for this session'), h('br'), `Its messages were not kept${ext ? ' in the transcript' : ''}. A message here continues the same session with ${who}.`));
+    else if (asst) nodes.push(h('div', { class: 'chat-empty dim asst-empty' }, h('b', {}, 'Ask about any project'), h('br'), 'What is going on in my sessions? · What did we decide about the login last week? · Tell the session in api to run the tests. – Messages to sessions come back here as drafts: you send, edit or cancel them.'));
     else nodes.push(h('div', { class: 'chat-empty dim' }, `Ask ${who} anything about this project – it can read and change files here. Only the messages are shown; tool calls fold into one line under each answer.`));
   }
   if (ext && !chatV.pending && !foreign && noChat) {
@@ -8268,7 +8592,8 @@ function claudeAliasHint(agent) {
 // the full names from the server's agent list (+ the shell, which is not an agent)
 const AGENT_FULL = new Proxy({}, { get: (_, id) => (id === 'shell' ? 'Shell' : typeof id === 'string' && agentKnown(id) ? agentInfo(id).label : undefined), has: (_, id) => id === 'shell' || agentKnown(id) }); // (has: `x in AGENT_FULL`)
 /** A session's live state in a head (the sidebar keeps its short STATE_TXT). */
-const HEAD_STATE = { working: 'Working…', waiting: 'Waiting for you', idle: 'Done', open: 'Done', sleeping: 'Sleeping' }; // 151 e2: the words of every list
+// 151 e2 / 180: the words of every list (zbCalm.sessState) – capitalised for a head; working keeps its …
+const HEAD_STATE = new Proxy({}, { get: (_, k) => { const st = typeof k === 'string' ? window.zbCalm?.sessState(k) : null; if (!st) return undefined; return st.key === 'working' ? 'Working…' : st.label[0].toUpperCase() + st.label.slice(1); } });
 /** Permission modes in plain words (chat: src/chat.js CHAT_PERMISSION_MODES; automations: config.js; Hermes: rules / yolo). */
 const PERM_TXT = {
   ask: 'asks before risky steps',
@@ -8290,7 +8615,8 @@ function convState(el, main, hint = null) {
   fill(el, main || '', hint ? h('span', { class: 'st-hint' }, ` – ${hint}`) : null);
 }
 /** Dots + "Waiting for your approval…" under the approval cards. */
-const waitRow = (text) => h('div', { class: 'chat-wait asking', role: 'status', 'aria-label': 'Waiting for your approval' }, h('div', { class: 'msg assistant typing' }, h('span', { class: 'dots' }, h('i'), h('i'), h('i'))), h('div', { class: 'chat-step' }, text));
+// 180 (P2-4): typing dots only while the agent works – a session waiting for you shows a still mark
+const waitRow = (text) => h('div', { class: 'chat-wait asking', role: 'status', 'aria-label': 'Waiting for your approval' }, h('div', { class: 'chat-step' }, I('pause', 13), ' ', text));
 /** The last line of an ended conversation. */
 const convEnd = (text) => h('div', { class: 'chat-meta muted conv-end' }, text);
 /** Stop next to Send: shown while the agent works (or waits on a card). */
@@ -8443,7 +8769,7 @@ function entryNodes(entries, openTools, dir = null, sub = null) {
     flush();
     if (e.role === 'user') {
       lastUserText = String(e.text || '');
-      nodes.push(h('div', { class: `msg user${e.attachments?.length ? ' with-att' : ''}` }, e.attachments?.length ? attNodes(dir, e.attachments) : null, userTextNodes(e, dir)));
+      nodes.push(h('div', { class: `msg user${e.attachments?.length ? ' with-att' : ''}${e.from === 'assistant' ? ' from-asst' : ''}` }, e.from === 'assistant' ? h('span', { class: 'from-asst-tag', title: 'Written by the Assistant, sent by you from its draft' }, I('sparkle', 11), 'from Assistant') : null, e.attachments?.length ? attNodes(dir, e.attachments) : null, userTextNodes(e, dir)));
     } else if (e.type === 'files' && e.files?.length)
       // files of the turn (022): the outbox ("created") and files written / edited by the agent
       nodes.push(h('div', { class: 'ftiles msg-files' }, e.files.map((f) => fileTile({ dir, path: f.path }, { name: f.name || f.path.split('/').pop(), size: f.size, kind: f.kind, label: f.source === 'outbox' ? 'created' : 'edited' }))));
@@ -8472,6 +8798,9 @@ function entryNodes(entries, openTools, dir = null, sub = null) {
           summary ? h('div', { class: 'cc-body' }, md(summary, dir)) : null,
         ),
       );
+    } else if (e.type === 'mark' && e.kind === 'session') {
+      // 179: the terminal went on in another conversation (/clear, /resume) – what came before stays above
+      nodes.push(h('div', { class: 'chat-compact chat-newconv', role: 'separator', title: 'Claude Code started a new conversation in this terminal – the earlier one is above' }, h('span', { class: 'cc-line', 'aria-hidden': 'true' }), h('span', { class: 'cc-label' }, e.text || 'New conversation'), h('span', { class: 'cc-line', 'aria-hidden': 'true' })));
     } else if (e.type === 'mark') nodes.push(h('div', { class: 'chat-meta chat-interrupted', title: e.text }, 'interrupted'));
     else if (e.type === 'note' && e.kind === 'hint') nodes.push(h('div', { class: 'chat-meta hint-note', role: 'note' }, h('span', { class: 'hint-ic', 'aria-hidden': 'true' }, 'i'), h('span', {}, e.text)));
     else if (e.type === 'note') nodes.push(h('div', { class: `chat-meta ${e.kind === 'stopped' ? 'muted' : 'err'}` }, e.kind === 'stopped' ? 'stopped' : e.text));
@@ -8590,7 +8919,9 @@ function subsBar(sub) {
   const parts = [sh ? plural(sh, 'shell', 'shells') : '', mo ? plural(mo, 'monitor', 'monitors') : '', ag && (sh || mo) ? plural(ag, 'subagent', 'subagents') : ''].filter(Boolean);
   const what = !sh && !mo ? `Subagents: ${ag}` : `Background: ${parts.join(' · ')}`;
   const wait = run.filter((s) => s.state === 'waiting').length;
-  const label = !run.length ? `${what} failed` : !wait ? `${what} running` : wait === run.length ? `${what} waiting on background work` : `${what} running · ${wait} waiting`;
+  let label = !run.length ? `${what} failed` : !wait ? `${what} running` : wait === run.length ? `${what} waiting on background work` : `${what} running · ${wait} waiting`;
+  // 179: the turn is over, but work goes on in the background – said plainly, so a quiet chat is not read as "done"
+  if (run.length && !wait && sub && sub.working === false) label = `Working in background: ${!sh && !mo ? plural(ag, 'agent', 'agents') : parts.join(' · ')}`;
   return h(
     'div',
     { class: `subs-bar${!run.length && failed.length ? ' has-err' : ''}`, role: 'status' },
@@ -9333,13 +9664,16 @@ function afterChatEnd(dir, id, r, { reopen = true } = {}) {
     closeTab(key);
   }
   // its history entry (the summary on its way) in its place
-  if (!r.deleted && (had || reopen)) openTab({ type: 'run', dir, runId: id }, { activate: shown || reopen === true });
+  // (170: not for the Assistant – its folder is no project, its conversation stays in its list under the Inbox)
+  if (!r.deleted && (had || reopen) && !window.zbAssistant?.isDir(dir)) openTab({ type: 'run', dir, runId: id }, { activate: shown || reopen === true });
   refresh();
 }
 /** the chat head's "⋯" menu – Rename (a chat with a history entry) and End session (an open chat with messages). */
 function chatMenuItems() {
   const tg = renameTarget(tabs.list.find((t) => t.chat === chatV));
   const canEnd = !chatV.ext && chatV.open && chatV.entries.length > 0;
+  // 168 e2: the Assistant – a new conversation instead of a name
+  if (window.zbAssistant?.isDir(chatV.dir)) return [[menuLabel('plus', 'New conversation'), () => openAssistant({ fresh: true })], canEnd ? [menuLabel('close', 'End session'), endChatHead] : null].filter(Boolean);
   return [tg ? [menuLabel('edit', 'Rename'), () => renameDlg(tg)] : null, canEnd ? [menuLabel('close', 'End session'), endChatHead] : null].filter(Boolean);
 }
 /** End session from the chat head – asked first, like the terminal's and Active's End (053). */
@@ -9422,17 +9756,17 @@ const tfTomorrow = () => {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 };
 
-async function taskDialog(id, { clone = false, focus = null } = {}) {
-  if (!state.proj || state.proj.missing) return;
+async function taskDialog(id, { clone = false, focus = null, dir = state.dir } = {}) {
+  const proj = projOf(dir); // 173 e2: also the Inbox's automations (the Assistant's folder)
+  if (!proj || proj.missing) return;
   formOpts ||= await window.ccs.formOptions();
-  const dir = state.dir;
   // Duplicate: the form of a clone that is not saved yet (disabled, "… (copy)") + the target project
   const v = clone ? await window.ccs.cloneForm(dir, id) : await window.ccs.taskForm(dir, id);
   if (!v || v.ok === false) return toast(`✗ ${v?.error || 'automation not found'}`, 'err');
   const inh = v.inherited || { timeoutMin: 60, pauseAfterErrors: 5, inputWaitMinutes: 10, verifyModel: 'haiku' };
   const isNew = !v.editId;
-  const srcName = clone ? state.proj.schedules.find((s) => s.id === id)?.name || id : null;
-  const cur = v.editId ? state.proj.schedules.find((s) => s.id === v.editId) : null;
+  const srcName = clone ? proj.schedules.find((s) => s.id === id)?.name || id : null;
+  const cur = v.editId ? proj.schedules.find((s) => s.id === v.editId) : null;
   const target = clone ? h('select', { name: 'toDir', class: 'clone-target' }, (v.targets || []).map((t) => h('option', { value: t.dir }, t.dir === dir ? `${t.name} (this project)` : t.name))) : null;
   const targetHint = h('div', { class: 'hint target-hint' });
   if (target) {
@@ -9588,6 +9922,9 @@ async function taskDialog(id, { clone = false, focus = null } = {}) {
   };
   loadAgents().then(() => agent.isConnected && markAgents());
   agent.addEventListener('change', () => markAgents());
+  // 174: the Inbox's automations run on Claude Code only – domek-control (--all) is given to Claude's runs alone
+  const homeAgentNote = proj?.home ? h('div', { class: 'hint home-agent-note' }, 'Inbox automations use Claude Code – they need domek.sh tools') : null;
+  if (proj?.home) ((agent.value = 'claude'), (agent.disabled = true));
   const modeField = field('Permissions', mode, modeHint);
   const subHint = h('div', { class: 'hint sub-hint', title: 'delegation.oneshot_max_children – global for Hermes; change it in Settings (the gear at the bottom of the left column)', hidden: true });
   const showAgent = () => {
@@ -9760,13 +10097,14 @@ async function taskDialog(id, { clone = false, focus = null } = {}) {
       const p = lastPrev && lastPrev.ok && values.schedule.trim() === sched.value.trim() ? lastPrev : null;
       const on = enableBox ? values.enabled : cur ? cur.enabled : true;
       const when = !on ? 'paused – it will not run on its schedule' : p ? (p.next[0] ? `next run ${p.next[0]}` : 'no next run – the time is in the past') : values.webhook ? 'runs when its webhook is called' : '';
-      toast(`✓ Saved “${nm}”${when ? ` · ${when}` : ''}`, 'ok', { action: { label: 'Run once now', run: () => runNow({ id: r.id, name: nm }) } });
+      toast(`✓ Saved “${nm}”${when ? ` · ${when}` : ''}`, 'ok', { action: { label: 'Run once now', run: () => runNow({ id: r.id, name: nm }, dir) } });
     }
-    state.task = r.id;
+    if (dir === state.dir) state.task = r.id;
     state.sig = null;
     await refresh();
+    if (proj.home) inboxPoll(); // 173 e2: the Inbox's list now
     if (test) {
-      await runNow({ id: r.id, name: nm });
+      await runNow({ id: r.id, name: nm }, dir);
       openTaskView(r.id, dir);
     }
   }
@@ -9794,7 +10132,7 @@ async function taskDialog(id, { clone = false, focus = null } = {}) {
       target ? field('Project', target, targetHint) : null,
       sec('sec-what', 'What', field('Name', name), h('div', { class: 'field tf-prompt' }, h('div', { class: 'tf-lab-row' }, h('label', {}, 'Prompt'), fullBtn), prompt)),
       sec('sec-when', 'When', h('div', { class: 'tf-chips', role: 'group', 'aria-label': 'How often' }, chips), presetRow, schedField, prev, asleep),
-      sec('sec-how', 'How', field('Agent', agent, agentMiss, agentHint, subHint), h('div', { class: 'tf-nums' }, field('Time limit (min)', timeout, h('div', { class: 'hint' }, '0 = no limit')), field('Pause after', pauseAfter, h('div', { class: 'hint' }, 'failures in a row · 0 = never'))), fine),
+      sec('sec-how', 'How', field('Agent', agent, homeAgentNote, agentMiss, agentHint, subHint), h('div', { class: 'tf-nums' }, field('Time limit (min)', timeout, h('div', { class: 'hint' }, '0 = no limit')), field('Pause after', pauseAfter, h('div', { class: 'hint' }, 'failures in a row · 0 = never'))), fine),
       sec('sec-check', 'Check', h('div', { class: 'tf-row tf-row-check' }, check('verify', 'Verify the result', 'A model reads the result and marks the run done / with a remark / failed'), field('Verifier model', verifyModel)), field('Criteria for the verifier', crit)),
       h('details', { class: 'form-sec sec-adv', open: !!(v.cwd || v.webhook) }, h('summary', { class: 'form-sec-title' }, 'Advanced'), h('div', { class: 'tf-adv' }, h('div', { class: 'tf-row' }, field('Folder', cwd, h('div', { class: 'hint' }, 'a subfolder of the project to run in')), field('Wait for an answer (min)', waitIn, h('div', { class: 'hint' }, 'when the agent asks you (inputs)'))), webhookBox, io ? io.el : null, fe ? fe.el : null)),
       err,
@@ -9812,7 +10150,7 @@ async function taskDialog(id, { clone = false, focus = null } = {}) {
         if (e.key === 'Escape' && dlg.classList.contains('prompt-full')) return e.preventDefault(), e.stopPropagation(), setFull(false);
       },
     },
-    h('div', { class: 'dlg-head tf-head' }, backBtn('modal', ''), h('span', { class: 'tf-title' }, h('span', { class: 'tf-kind' }, title), clone || v.editId ? h('span', { class: 'tf-name' }, clone ? srcName : v.name) : null, h('span', { class: 'tf-proj dim' }, state.proj.name)), h('button', { class: 'x', title: 'close (esc)', onclick: closeModal }, I('close'))),
+    h('div', { class: 'dlg-head tf-head' }, backBtn('modal', ''), h('span', { class: 'tf-title' }, h('span', { class: 'tf-kind' }, title), clone || v.editId ? h('span', { class: 'tf-name' }, clone ? srcName : v.name) : null, h('span', { class: 'tf-proj dim' }, proj.home ? 'Inbox · Assistant' : proj.name)), h('button', { class: 'x', title: 'close (esc)', onclick: closeModal }, I('close'))),
     body,
     h(
       'div',
@@ -9844,8 +10182,7 @@ async function taskDialog(id, { clone = false, focus = null } = {}) {
   });
 }
 
-async function deleteTaskDlg(s) {
-  const dir = state.dir;
+async function deleteTaskDlg(s, dir = state.dir) {
   // files uploaded to the task (022): only with the box ticked – they may be needed elsewhere
   const tf = window.ccs.taskFiles ? await window.ccs.taskFiles(dir, s.id).catch(() => null) : null;
   const n = tf?.ok ? (tf.uploaded || []).length : 0;
@@ -9858,12 +10195,13 @@ async function deleteTaskDlg(s) {
     toast(`✓ deleted "${s.name}"`, 'ok');
     state.sig = null;
     refresh();
+    if (projOf(dir)?.home) inboxPoll(); // 173 e2
   });
 }
 
 // ---------- history entry ----------
 function deleteRunDlg(r) {
-  const dir = state.dir;
+  const dir = curDir();
   confirmDlg(h('span', {}, 'Delete history entry ', h('b', {}, `"${r.name}"`), ` from ${r.when || r.startedAt}?`), 'Delete entry', async () => {
     const x = await window.ccs.deleteRun(dir, r.id);
     if (!x.ok) return toast(`✗ ${x.error}`, 'err');
@@ -9874,7 +10212,7 @@ function deleteRunDlg(r) {
   });
 }
 async function copyResume(r) {
-  const x = await window.ccs.copyResume(state.dir, r.id);
+  const x = await window.ccs.copyResume(curDir(), r.id);
   // in a browser the clipboard may be blocked (plain http) – then the toast still shows the command
   toast(x.ok ? `${x.copied === false ? '⧉ command (copy it by hand)' : '⧉ copied'}: ${x.command}` : `✗ ${x.error}`, x.ok ? 'ok' : 'err');
 }
@@ -9892,7 +10230,7 @@ async function stopRun(r) {
   // an asleep session (no process – here or in the serve) ends in its terminal: End session
   const sleeping = r.live && (state.act?.active || []).some((a) => a.type === 'term' && a.pty === r.live && a.state === 'sleeping');
   if (r.kind === 'session' && r.mode !== 'chat' && sleeping) return endRow({ type: 'term', pty: r.live, title: plainTitle(r.title || r.name || 'session'), agent: r.agent });
-  const x = await window.ccs.stopRun(state.dir, r.id);
+  const x = await window.ccs.stopRun(curDir(), r.id);
   toast(x.ok ? (x.ended ? '■ session ended – Continue brings it back' : '■ stopping…') : `✗ ${x.error}`, x.ok ? 'run' : 'err');
   refresh();
 }
@@ -9953,20 +10291,18 @@ function folderDialog(command) {
   const err = h('div', { class: 'form-err' });
   const cmd = h('input', { type: 'text', name: 'command', value: command || 'claude', spellcheck: 'false', autocapitalize: 'off' });
   const found = h('div', { class: 'hint' });
-  const cmdSum = h('span', { class: 'dim mono' }, cmd.value);
   const check = async () => {
-    cmdSum.textContent = cmd.value || 'claude';
     const i = await window.ccs.commandInfo(cmd.value);
     found.className = `hint ${i.found ? 'ok' : 'warn'}`;
-    fill(found, i.found ? mark('check', `found "${i.bin}"`) : `"${i.bin}" not found in PATH`);
+    fill(found, i.found ? mark('check', `found "${i.bin}"`) : humanError(`"${i.bin}" not found in PATH`));
   };
   cmd.addEventListener('input', check);
   check();
   const adv = h(
     'details',
     { class: 'fp-adv' },
-    h('summary', {}, 'Advanced · CLI command ', cmdSum),
-    h('div', { class: 'field' }, cmd, found, h('div', { class: 'hint' }, 'Must accept Claude Code flags (-p, --output-format stream-json, --session-id, --resume…), e.g. claude, your own wrapper, "npx @anthropic-ai/claude-code".')),
+    h('summary', {}, 'Advanced', h('span', { class: 'dim' }, ' · which program runs Claude Code')),
+    h('div', { class: 'field' }, cmd, found, h('div', { class: 'hint' }, 'Leave “claude” unless you use your own wrapper.'), h('div', { class: 'hint' }, 'It must accept Claude Code’s options (-p, --output-format stream-json, --session-id, --resume…), e.g. claude, your own wrapper, "npx @anthropic-ai/claude-code".')),
   );
   // by default nothing is written into the folder (its automations live in ~/.domek)
   const keep = keepInProjectBox();
@@ -10291,7 +10627,7 @@ function projectDialog({ edit, dir, command }) {
   const check = async () => {
     const i = await window.ccs.commandInfo(cmd.value);
     found.className = `hint ${i.found ? 'ok' : 'warn'}`;
-    fill(found, i.found ? mark('check', `found "${i.bin}"`) : `"${i.bin}" not found in PATH`);
+    fill(found, i.found ? mark('check', `found "${i.bin}"`) : humanError(`"${i.bin}" not found in PATH`));
   };
   cmd.addEventListener('input', check);
   check();
@@ -10645,12 +10981,15 @@ function newTermInst() {
   });
   // fit only while shown: a hidden window would resize its PTY to nothing; debounced – one fit after a keyboard /
   // window animation, not one per frame (each is a resize of the program's screen)
-  new ResizeObserver(() => {
-    clearTimeout(inst.fitT);
-    inst.fitT = setTimeout(() => inst === term && fitInst(inst), 60);
-  }).observe(el);
+  // A column being dragged: no fit until it is released (dragGrip fits once then)
+  new ResizeObserver(() => !layoutDragging && termFitSoon(inst)).observe(el);
   Object.assign(inst, { t, fit, el });
   return inst;
+}
+function termFitSoon(inst) {
+  if (!inst) return;
+  clearTimeout(inst.fitT);
+  inst.fitT = setTimeout(() => inst === term && !layoutDragging && fitInst(inst), 60);
 }
 function fitInst(inst) {
   if (!inst?.fit || $('term').classList.contains('hidden') || !inst.el.offsetWidth) return;
@@ -10785,7 +11124,7 @@ function showTermInfo(inst, r, kind) {
 /** A new terminal (New session, Continue, Open session, add / improve with Claude) – in a new window (tab). */
 const termOpening = new Set(); // kind:ref of terminals being opened – a double click (Continue, o) opens one
 async function openTerm(kind, ref) {
-  const setup = kind === 'agent-install' || kind === 'agent-login'; // no project needed
+  const setup = kind === 'agent-install' || kind === 'agent-login' || kind === 'agent-connect'; // no project needed
   if (!state.dir && !setup) return;
   if (offline()) return toast(OFFLINE_TEXT, 'warn');
   const once = `${kind}:${ref ?? ''}:${state.dir || ''}`;
@@ -10803,7 +11142,7 @@ async function openTerm(kind, ref) {
   inst.dir = dir;
   // (108 e2: "external" – ext-<agent>-<id>, a conversation started outside domek.sh continued in Terminal)
   inst.agent = kind === 'session' ? ref : kind === 'external' ? agentOrShell(String(ref).split('-')[1]) : setup ? 'shell' : 'claude';
-  if (setup) inst.setup = ref;
+  if (setup) (inst.setup = ref), (inst.setupKind = kind);
   inst.justOpened = true;
   useTerm(inst);
   setTermMode('terminal');
@@ -10849,6 +11188,7 @@ const START_LABEL = { claude: 'Starting Claude Code', hermes: 'Starting Hermes',
 function startLabel(kind, ref) {
   if (kind === 'agent-install') return `Starting the ${AGENT_NAMES[ref] || ref} installer`;
   if (kind === 'agent-login') return `Opening ${AGENT_NAMES[ref] || ref} sign-in`;
+  if (kind === 'agent-connect') return `Connecting domek.sh tools to ${AGENT_NAMES[ref] || ref}`;
   if (kind === 'session') return START_LABEL[ref] || 'Starting the session';
   if (kind === 'continue' || kind === 'resume' || kind === 'external') return 'Resuming the session';
   if (kind === 'takeover') return 'Taking over the session';
@@ -10932,8 +11272,11 @@ function attachTerm(id, extra = {}) {
 /** The terminal tab goes on screen: its instance, or – after a reload / from the history – a new one attached. */
 async function showTerm(t) {
   if (subV.src?.kind === 'pty' && subV.src.id !== t.pty) closeSub(); // another terminal's subagent
+  // 166: a window whose connection to the terminal was lost (a restart of serve) is attached again – the session
+  // usually lives on there (adopted under the same id); kept as it was, it stayed dead and End session went nowhere
+  if (terms.get(t.pty)?.lost) disposeTerm(t.pty);
   const have = terms.get(t.pty);
-  const anim = (t.enter || isPhone()) && !have?.justOpened;
+  const anim =(t.enter || isPhone()) && !have?.justOpened;
   t.enter = false;
   if (have) {
     have.justOpened = false;
@@ -11601,7 +11944,10 @@ async function termMsgsPoll() {
         term.mQ = r.question?.id && Array.isArray(r.question.questions) && r.question.questions.length ? r.question : null;
         if (!term.mQ) term.mQSent = null;
       }
-      if (r.from > term.mEntries.length) term.mNext = 0; // out of step – everything again next time
+      // 179: another conversation order (/clear, /resume in its terminal) – what was kept may no longer match
+      const convMoved = typeof r.conv === 'string' && term.mConvId === term.id && term.mConv !== r.conv && r.from > 0;
+      if (typeof r.conv === 'string') Object.assign(term, { mConv: r.conv, mConvId: term.id });
+      if (r.from > term.mEntries.length || convMoved) term.mNext = 0; // out of step – everything again next time
       else {
         term.mEntries = term.mEntries.slice(0, r.from).concat(r.entries);
         term.mNext = r.next;
@@ -12214,9 +12560,12 @@ async function helperReturned(inst, wasFront) {
   toast(`✓ ${what}${s ? `: “${s.name}”${s.enabled ? '' : ' – off until you turn it on'}` : ''}`, 'ok', wasFront && state.dir === hp.dir ? {} : { action: { label: 'Open', run: open } });
 }
 window.ccs.onPtyExit((id, info) => {
+  for (const ok of exitWaiters.get(id) || []) ok(info);
+  exitWaiters.delete(id);
   const inst = terms.get(id);
   if (!inst) return;
   inst.ended = true;
+  if (info.lost) inst.lost = true; // 166: attached again when it is shown (showTerm)
   if (info.returned) {
     const wasFront = curTab()?.key === `term:${id}`;
     closeTab(`term:${id}`, { ask: false });
@@ -12224,7 +12573,7 @@ window.ccs.onPtyExit((id, info) => {
     return;
   }
   // an installer / sign-in ended – check the agents again (a toast says what changed)
-  if (inst.setup) agentSetupEnded(inst.setup, info);
+  if (inst.setup) agentSetupEnded(inst.setup, info, inst.setupKind);
   const why = info.idle ? `closed after ${idleLabel(info)} without activity` : info.lost ? 'the connection to the terminal was lost' : `session ended${info.exitCode ? ` (exit ${info.exitCode})` : ''}`;
   setTermState(why, inst);
   const more = inst.runId ? ' – Continue from the history brings it back' : '';
@@ -12336,7 +12685,8 @@ function commandPaletteDlg() {
   // Actions
   items.push({ cat: 'Action', icon: 'plus', title: 'New session', sub: state.proj?.name || 'Add folder first', run: () => sessionDlg() });
   items.push({ cat: 'Action', icon: 'clock', title: 'New automation', sub: state.proj?.name || 'Add folder first', run: () => newMenu() });
-  items.push({ cat: 'Action', icon: 'inbox', title: 'Open Inbox', sub: `${state.act?.inbox || 0} waiting`, run: () => openTab({ type: 'inbox', title: 'Inbox' }) });
+  if (window.zbWhatsNew && window.ccs.whatsNew) items.push({ cat: 'Action', icon: 'gift', title: "What's new", sub: 'The release notes of domek.sh', run: () => window.zbWhatsNew.open() }); // 176
+  items.push({ cat: 'Action', icon: 'inbox', title: 'Open Inbox', sub: `${inboxTotal()} waiting`, run: () => openTab({ type: 'inbox', title: 'Inbox' }) });
   items.push({ cat: 'Action', icon: 'sparkle', title: "Catch up — What's going on", sub: 'Active sessions summary', run: () => openCatchup() });
   items.push({ cat: 'Action', icon: 'grid', title: 'All projects overview', sub: 'Next runs & recent activity', run: () => activateTab('all') });
   items.push({ cat: 'Action', icon: 'folder', title: 'Add project folder…', sub: 'Register or create a folder', run: () => addFolder() });
@@ -13280,28 +13630,64 @@ function sideSetWidth(w, save = false) {
   if (g) g.setAttribute('aria-valuenow', String(px)), g.setAttribute('aria-valuemin', '220'), g.setAttribute('aria-valuemax', String(sideMaxW())), g.setAttribute('aria-valuetext', `${px} pixels`);
   if (save) lsSet('zb.sideW', String(px));
 }
+/** A column / panel edge dragged with the pointer. The drag always ends – released anywhere (window), capture lost
+ * (the terminal, a rebuilt DOM, Electron), the window blurred, or a move with no button held – so the body's
+ * col-resize class never sticks. While it lasts the terminal does not fit (no PTY resize per mouse move: the
+ * program's screen would redraw dozens of times); one fit when it ends. `move(dx)` gets the distance from the start. */
+let layoutDragging = false;
+function dragGrip(grip, cls, { begin, move, done }) {
+  let drag = null;
+  const end = () => {
+    if (!drag) return;
+    const { id } = drag;
+    drag = null;
+    layoutDragging = false;
+    document.body.classList.remove(cls);
+    try {
+      if (grip.hasPointerCapture?.(id)) grip.releasePointerCapture(id);
+    } catch {}
+    window.removeEventListener('pointerup', end, true);
+    window.removeEventListener('pointercancel', end, true);
+    window.removeEventListener('pointermove', onMove, true);
+    window.removeEventListener('blur', end);
+    done();
+    requestAnimationFrame(() => termFitSoon(term)); // the one PTY resize, after the layout settled
+  };
+  const onMove = (e) => {
+    if (!drag) return;
+    if (e.buttons === 0) return end(); // released where no pointerup reached us
+    move(e.clientX - drag.x);
+  };
+  grip.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || isPhone()) return;
+    e.preventDefault();
+    if (drag) end();
+    drag = { x: e.clientX, id: e.pointerId };
+    begin();
+    layoutDragging = true;
+    try {
+      grip.setPointerCapture(e.pointerId);
+    } catch {}
+    document.body.classList.add(cls);
+    // window listeners (capture phase): with or without the grip's capture, the moves and the release reach us
+    window.addEventListener('pointerup', end, true);
+    window.addEventListener('pointercancel', end, true);
+    window.addEventListener('pointermove', onMove, true);
+    window.addEventListener('blur', end);
+  });
+  grip.addEventListener('lostpointercapture', end);
+}
 (() => {
   const grip = $('sideResize');
   if (!grip) return;
   sideSetWidth(lsGet('zb.sideW') || SIDE_W);
   window.addEventListener('resize', () => sideSetWidth(lsGet('zb.sideW') || SIDE_W));
-  let drag = null;
-  grip.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || isPhone()) return;
-    e.preventDefault();
-    drag = { x: e.clientX, w: $('sidebar').getBoundingClientRect().width };
-    grip.setPointerCapture(e.pointerId);
-    document.body.classList.add('side-dragging');
+  let w0 = 0;
+  dragGrip(grip, 'side-dragging', {
+    begin: () => (w0 = $('sidebar').getBoundingClientRect().width),
+    move: (dx) => sideSetWidth(w0 + dx),
+    done: () => sideSetWidth($('sidebar').getBoundingClientRect().width, true),
   });
-  grip.addEventListener('pointermove', (e) => drag && sideSetWidth(drag.w + (e.clientX - drag.x)));
-  const end = () => {
-    if (!drag) return;
-    drag = null;
-    document.body.classList.remove('side-dragging');
-    sideSetWidth($('sidebar').getBoundingClientRect().width, true);
-  };
-  grip.addEventListener('pointerup', end);
-  grip.addEventListener('pointercancel', end);
   grip.addEventListener('dblclick', () => sideSetWidth(SIDE_W, true));
   grip.addEventListener('keydown', (e) => {
     const d = e.key === 'ArrowLeft' ? -24 : e.key === 'ArrowRight' ? 24 : 0;
@@ -13312,23 +13698,12 @@ function sideSetWidth(w, save = false) {
 // width: drag the left edge (pointer capture); remembered per browser
 (() => {
   const grip = $('rpResize');
-  let drag = null;
-  grip.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || isPhone()) return;
-    e.preventDefault();
-    drag = { x: e.clientX, w: $('rpanel').getBoundingClientRect().width };
-    grip.setPointerCapture(e.pointerId);
-    document.body.classList.add('rp-dragging');
+  let w0 = 0;
+  dragGrip(grip, 'rp-dragging', {
+    begin: () => (w0 = $('rpanel').getBoundingClientRect().width),
+    move: (dx) => rpSetWidth(w0 - dx),
+    done: () => rpSetWidth($('rpanel').getBoundingClientRect().width, true),
   });
-  grip.addEventListener('pointermove', (e) => drag && rpSetWidth(drag.w + (drag.x - e.clientX)));
-  const end = () => {
-    if (!drag) return;
-    drag = null;
-    document.body.classList.remove('rp-dragging');
-    rpSetWidth($('rpanel').getBoundingClientRect().width, true);
-  };
-  grip.addEventListener('pointerup', end);
-  grip.addEventListener('pointercancel', end);
   grip.addEventListener('dblclick', () => rpSetWidth(300, true));
   grip.addEventListener('keydown', (e) => {
     const d = e.key === 'ArrowLeft' ? 24 : e.key === 'ArrowRight' ? -24 : 0;
@@ -14037,7 +14412,7 @@ function onShellUpdate(v) {
     const saved = loadTabs();
     const known = (d) => state.snap?.projects.some((p) => p.dir === d);
     for (const t of saved.list) {
-      if (!t || !['chat', 'ext', 'term', 'run', 'task', 'inbox', 'catchup', 'file', 'diff', 'context'].includes(t.type) || (t.type !== 'inbox' && t.type !== 'catchup' && !(t.type === 'context' && t.dir == null) && !known(t.dir))) continue;
+      if (!t || !['chat', 'ext', 'term', 'run', 'task', 'inbox', 'catchup', 'file', 'diff', 'context'].includes(t.type) || (t.type !== 'inbox' && t.type !== 'catchup' && !(t.type === 'context' && t.dir == null) && !(t.type === 'chat' && window.zbAssistant?.isDir(t.dir)) && !known(t.dir))) continue;
       if ((t.type === 'file' || t.type === 'diff') && typeof t.path !== 'string') continue;
       if (t.type === 'task' && typeof t.id !== 'string') continue;
       if (t.out && (typeof t.out.runId !== 'string' || typeof t.out.name !== 'string')) continue;
@@ -14064,6 +14439,7 @@ function onShellUpdate(v) {
   }
   window.ccs.onChanged(refresh);
   window.ccs.onChanged(cuChanged); // the catch-up panel reloads on a change, not on a fast poll
+  window.ccs.onChanged(() => window.zbAssistant?.changed()); // 168 e2: a new draft of the Assistant
   $('catchupBtn')?.addEventListener('click', openCatchup);
   $('treeCatchupBtn')?.addEventListener('click', openCatchup);
   window.ccs.onShell?.(onShellUpdate); // the page's files changed (serve: WebSocket; desktop: main.js watches)
@@ -14132,6 +14508,9 @@ function onShellUpdate(v) {
   // the backend checks at most once a day (cached) – asking every hour only picks that up in a long-open window
   await loadUpdate();
   setInterval(() => !upd.busy && !upd.done && loadUpdate(), 3600e3);
+  // 176: What's new – the dot, and once after an update to a newer version the sheet opens by itself (after the
+  // first-start dialogs had their moment; never over another dialog or the updates question)
+  if (!state.screenshot) setTimeout(() => window.zbWhatsNew?.check(), 1500);
   // scripted check (screenshots only): click elements like a user would, e.g. "Run now" or a toggle
   // steps: "selector" (click) · {key} (keydown on the focused element) · {fill:[selector, value]} · {term: text} (to the PTY)
   //        · {type: text} (typed into xterm) · {wait: ms}

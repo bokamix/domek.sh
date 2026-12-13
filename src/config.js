@@ -114,6 +114,18 @@ export function turnOffAutoEndOnce() {
 /** the project journal gets a new entry at most this often (hours; ~/.domek/config.json, 0 = off everywhere). */
 export const JOURNAL_HOURS_DEFAULT = 3;
 export const journalHours = () => globalNumber('journalHours', JOURNAL_HOURS_DEFAULT, 0.25, 24 * 30);
+/**
+ * 169: the Claude model that writes the project journal (~/.domek/config.json "journalModel", default haiku) – used when
+ * the project's main agent is Claude Code, or when the journal falls back to it. Hermes writes with its own default model.
+ * An unknown name (a typo) → haiku.
+ */
+export function journalModel() {
+  try {
+    const v = globalConfig().journalModel;
+    if (typeof v === 'string' && v.trim() && v.trim() !== 'default' && isKnownModel(v.trim())) return v.trim();
+  } catch {}
+  return 'haiku';
+}
 /** runs started over MCP (domek mcp, run_task) per hour, all projects together (0 = no limit). */
 export const MCP_RUNS_PER_HOUR_DEFAULT = 20;
 export const mcpRunsPerHour = () => globalNumber('mcpRunsPerHour', MCP_RUNS_PER_HOUR_DEFAULT, 1, 100000);

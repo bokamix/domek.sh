@@ -211,6 +211,50 @@ test('109: an interim "completed" notice (waiting on its own background work) ke
   assert.equal(sub.isInterimNotice('<task-notification><status>completed</status><summary>Agent "x" is waiting on its own background work</summary></task-notification>'), true);
 });
 
+test('167: interim notice whose report was delivered (SubagentHandback) → done; a waiting one quiet too long → unknown', () => {
+  const dir = project();
+  const s = makeSession(dir);
+  // the shape Claude Code writes (2.1.x): "has not reported yet" (still waiting) and "report was delivered" (done)
+  const interim = (result) => `<task-notification>\n<task-id>${BG}</task-id>\n<output-file>/tmp/x/tasks/${BG}.output</output-file>\n<status>completed</status>\n<summary>Agent "Write the docs" is waiting on its own background work</summary>\n<note>This agent stopped with background work of its own still running. It may resume on its own when that work completes or reports, and the same task-id notifies again if it does; the result below may be interim.</note>\n<result>${result}</result>\n</task-notification>`;
+  const waitingN = interim('This agent has not reported yet: it is waiting on its own background work …');
+  const deliveredN = interim(`This agent's report was delivered to you as a message from "${BG}" (its SubagentHandback call). Read it there; it is not …`);
+  const quotedN = interim(`Notes: the harness says "This agent's report was delivered to you as a message from "${BG}" (its SubagentHandback call)" later.`);
+  const base = { cwd: dir, sessionId: s.id, version: '2.1.330', isSidechain: false };
+  const add = (n, ms) => fs.appendFileSync(s.transcript, jl([{ type: 'queue-operation', operation: 'enqueue', timestamp: iso(ms), sessionId: s.id, content: n }, { ...base, type: 'user', timestamp: iso(ms), origin: { kind: 'task-notification' }, message: { role: 'user', content: n } }]));
+  const card = (live, now = Date.now()) => {
+    const t = fromClaudeTranscript(fs.readFileSync(s.transcript, 'utf8'));
+    return sub.subagentStates(chat.chatEntries(t.events), { transcriptPath: s.transcript, signals: t.bgSignals, live, now }).find((x) => x.id === 'toolu_BG');
+  };
+  const later = Date.now() + 121 * 60_000; // the sub-agent's file quiet for 2 h 1 min (WAIT_STALE_LIVE_MS: 2 h)
+  // no notice yet: a quiet running one in a live session is "stopped", as before (not unknown)
+  assert.equal(card(true, later).state, 'stopped');
+  // interim "has not reported yet", fresh file → waiting (109)
+  add(waitingN, 3000);
+  assert.equal(sub.isInterimNotice(waitingN), true);
+  assert.equal(sub.isDeliveredNotice(waitingN), false);
+  let c = card(true);
+  assert.deepEqual([c.state, c.waiting], ['running', true]);
+  // the same waiting card quiet too long: live → unknown (no spinner), not live → stopped; it moves again → waiting
+  assert.equal(card(true, later).state, 'unknown');
+  assert.equal(card(true, later).waiting, undefined);
+  assert.equal(card(false, later).state, 'stopped');
+  assert.equal(card(true).state, 'running');
+  // the agent's own text quoting the sentence is no delivery – still waiting
+  add(quotedN, 2000);
+  assert.equal(sub.isDeliveredNotice(quotedN), false);
+  assert.deepEqual([card(true).state, card(true).waiting], ['running', true]);
+  // the report delivered (its last notice) → done, also live and long after
+  add(deliveredN, 1000);
+  assert.equal(sub.isInterimNotice(deliveredN), true);
+  assert.equal(sub.isDeliveredNotice(deliveredN), true);
+  c = card(true);
+  assert.deepEqual([c.state, c.waiting], ['done', undefined]);
+  assert.ok(c.endedAt);
+  assert.equal(card(true, later).state, 'done');
+  // a cut-off result ("…" right after the call) is still a delivery
+  assert.equal(sub.isDeliveredNotice(`<task-notification><status>completed</status><summary>Agent "x" is waiting on its own background work</summary><result>This agent’s report was delivered to you as a message from "${BG}" (its SubagentHandback call…`), true);
+});
+
 test('external session: cards in the answer, the thread of one sub-agent (also nested), ids checked', () => {
   const dir = project();
   const s = makeSession(dir);

@@ -7,9 +7,12 @@ import { listProjects, canon } from './registry.js';
 import { discoverProjects } from './discover.js';
 import { historyLastMs } from './history-folders.js';
 import { dataDir, listRuns, runFile } from './store.js';
+import { assistantRaw, isAssistantDir } from './assistant-env.js';
 import { nextRun } from './schedule.js';
 import { HookServer } from './hooks.js';
 import { timing, logError } from './diag.js';
+import { runOutcome } from './autostate.js';
+
 
 const isFolder = (d) => {
   try {
@@ -52,6 +55,49 @@ export class Hub {
     } finally {
       timing('tick', 'hub.sync', performance.now() - t0); // 055
     }
+    this.syncAssistant();
+  }
+
+  /**
+   * 173 e2: the Assistant's folder (the Inbox's "home project") has an engine of its own – its automations, its journal
+   * (the Inbox's timeline) – though it is no registered project: kept out of this.engines (lists, Projects, _sync).
+   * Started once the folder exists; never in a hub for one folder (domek daemon --dir). Never throws.
+   */
+  syncAssistant() {
+    if (this.only) return null;
+    try {
+      if (!this.assistant) {
+        const dir = assistantRaw();
+        if (!isFolder(dir)) return null;
+        this.assistant = new Engine(dir, { mode: this.mode, log: this.logger(dir), onChange: () => this.onChange(), home: true });
+      }
+      if (this.timer && !this.assistant.timer) this.assistant.start();
+    } catch (e) {
+      logError('hub', e, { what: 'assistant engine' });
+    }
+    return this.assistant || null;
+  }
+
+  /**
+   * 174: every folder whose runs can wait for the user or be in progress – the projects (dirs()) plus the Assistant's
+   * folder (the Inbox's "home project", in its assistantRaw() spelling) once it exists. For "Needs you" / Active /
+   * answers and decisions only: lists of projects (Projects, All projects, overview) stay on dirs().
+   */
+  allDirs() {
+    const home = this.syncAssistant();
+    return home ? [...this.dirs(), home.projectDir] : this.dirs();
+  }
+
+  /** 174: the engines of allDirs() – the projects' and the Assistant's (when it has one). */
+  allEngines() {
+    const home = this.syncAssistant();
+    return home ? [...this.engines.values(), home] : [...this.engines.values()];
+  }
+
+  /** The engine of a folder: a project's, or (173 e2) the Assistant's – never creates one for an unknown folder. */
+  engineAt(dir) {
+    if (typeof dir !== 'string' || !dir) return null;
+    return this.engines.get(dir) || this.engines.get(canon(dir)) || (isAssistantDir(dir) ? this.syncAssistant() : null);
   }
 
   _sync() {
@@ -92,6 +138,7 @@ export class Hub {
   }
 
   get(dir) {
+    if (isAssistantDir(dir) && !this.only) return this.syncAssistant() || this.add(dir); // 173 e2: never registered
     return this.engines.get(canon(dir)) || this.add(dir);
   }
 
@@ -118,6 +165,7 @@ export class Hub {
     this.sync();
     this.discover();
     for (const e of this.engines.values()) if (!e.timer) e.start();
+    this.syncAssistant();
     if (this.hooksEnabled && !this.hooks) this.hooks = new HookServer({ hub: this }).start();
     return this;
   }
@@ -125,7 +173,7 @@ export class Hub {
   /** a run started by this process is still going (a task, a resume) – a restart onto new code waits for it. */
   busy() {
     for (const e of this.engines.values()) if (e.active?.size) return true;
-    return false;
+    return !!this.assistant?.active?.size;
   }
 
   stop() {
@@ -133,22 +181,23 @@ export class Hub {
     clearInterval(this.discoverTimer);
     this.timer = null;
     for (const e of this.engines.values()) e.stop();
+    if (this.assistant) {
+      try {
+        this.assistant.stop();
+      } catch {}
+      this.assistant = null;
+    }
     const h = this.hooks;
     this.hooks = null;
     return h ? h.close() : Promise.resolve();
   }
 }
 
-/** Classifies a run: done | warning | error | missed | running | checking | waiting (for input). */
-export function outcome(r) {
-  if (r.status === 'running') return 'running';
-  if (r.status === 'waiting_input' || r.status === 'waiting_approval') return 'waiting'; // approval
-  if (r.status === 'missed' || r.status === 'skipped' || r.status === 'blocked_config' || r.status === 'waiting_limit') return 'missed'; // not started · 090: plan limit – grey, never red
-  if (r.status === 'stopped') return 'stopped'; // 069 H: stopped by the user – never an error, never verified
-  if (r.verify?.state === 'checking' || r.recap?.state === 'checking') return 'checking';
-  if (r.verify?.state === 'done') return r.verify.status;
-  return r.status === 'success' ? 'done' : 'error';
-}
+/**
+ * Classifies a run: done | warning | error | missed | running | checking | waiting (for input) | stopped.
+ * 180: the one state function (autostate.runOutcome) – an error run stays an error whatever the verifier says.
+ */
+export const outcome = runOutcome;
 
 /**
  * the projects' order in the TUI dashboard and `domek projects` (like the app's left column, without ★ – pins

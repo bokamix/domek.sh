@@ -10,6 +10,7 @@ import { listRuns, dataDir, dataPath, listGlobalRuns } from '../src/store.js';
 import { resumeSession, resumeCommand, commandParts, noSessionReason } from '../src/runner.js';
 import { installSkill, uninstallSkill, skillStatus, skillPath, addWithClaudePrompt, ADD_WITH_CLAUDE_ARGS } from '../src/skill.js';
 import { Hub, projectStats, sortByActivity } from '../src/hub.js';
+import { assistantDir } from '../src/assistant-env.js';
 import { registerProject, listProjects, defaultCommand, commandExists, homeDir, canon, approveProject, projectApproval, fileConfig } from '../src/registry.js';
 import { approvalView, approvalLines } from '../src/approval-view.js';
 import { PERMISSION_MODES, EFFORTS, TASK_AGENTS, AGENT_LABELS } from '../src/config.js';
@@ -67,7 +68,8 @@ if (flags.dir === true) {
   console.error('✖ --dir needs a path');
   process.exit(1);
 }
-const projectDir = path.resolve(flags.dir || findProjectDir());
+// 173 e2: --dir @assistant = the Assistant's folder (the Inbox's automations; never a registered project)
+const projectDir = flags.dir === '@assistant' ? assistantDir() : path.resolve(flags.dir || findProjectDir());
 
 const hasConfig = (dir) => fs.existsSync(configPath(dir));
 
@@ -1197,7 +1199,7 @@ async function stopOldCli({ filter = null, indent = '  ' } = {}) {
 
 /** domek app – start the desktop app (Electron) detached from the terminal; --foreground keeps it attached. */
 async function appCmd() {
-  const { desktopDir, hasDisplay, electronBin, npmEnv, electronEnv } = await import('../src/app.js');
+  const { desktopDir, hasDisplay, electronBin, npmEnv, electronEnv, macBundle } = await import('../src/app.js');
   const dir = desktopDir(appDir());
   if (!fs.existsSync(path.join(dir, 'package.json'))) return fail(`✖ no desktop app in ${dir} – update with: domek update`);
   if (!hasDisplay()) return fail('✖ no display (DISPLAY / WAYLAND_DISPLAY not set) – on a server use `domek serve` (the same UI in a browser)');
@@ -1224,6 +1226,8 @@ async function appCmd() {
   // the node running domek first in PATH: the app starts the daemon with it and its "Update now" runs npm with it
   // (install.sh may have downloaded a node that is not in PATH)
   const appEnv = electronEnv(npmEnv());
+  // macOS: a copy of Electron.app named domek.sh (menu bar, Dock, Cmd+Tab); falls back to plain Electron
+  bin = macBundle(bin, { home: homeDir(), iconPath: path.join(dir, 'build', 'icon.icns') });
   if (flags.foreground || pos.includes('-f')) {
     const r = spawnSync(bin, [dir], { stdio: 'inherit', env: appEnv });
     if (r.error) return fail(`✖ could not start ${bin}: ${r.error.message}`);
@@ -1595,7 +1599,8 @@ function help() {
                                one-time pairing link for a phone; paired devices (full access, like SSH), sign one or
                                all out, new token (signs everyone out – do this when a paired phone is lost)
 
-  --dir <path>                 project folder (default: nearest with ${CONFIG_NAME}, or the current one)
+  --dir <path>                 project folder (default: nearest with ${CONFIG_NAME}, or the current one);
+                               --dir @assistant = the Inbox's automations (the Assistant's folder)
 
 Schedule:  "daily 9:00", "weekdays 8:30", "weekend 10:00", "mon,wed,fri 9:00",
            "every 30m", "every 2h", "hourly", "once 2026-12-01 09:00", cron "0 9 * * 1-5"

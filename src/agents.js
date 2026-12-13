@@ -140,7 +140,7 @@ export function antigravitySignIn(env = process.env) {
 
 /**
  * The agents. command(): the CLI domek.sh starts; install / signIn: the official commands (signIn args go after the
- * agent's own binary); bins: where the official installer puts the binary (looked at when it is not on PATH yet).
+ * agent's own binary; hint – read in a terminal, appHint – the app's dialog); bins: where the official installer puts the binary (looked at when it is not on PATH yet).
  */
 export const AGENT_SETUP = {
   claude: {
@@ -150,7 +150,7 @@ export const AGENT_SETUP = {
     command: () => defaultCommand(),
     bins: () => [path.join(home(), '.local', 'bin', 'claude'), path.join(home(), '.claude', 'local', 'claude')],
     install: { command: 'curl -fsSL https://claude.ai/install.sh | bash', docs: 'https://code.claude.com/docs/en/setup', note: 'Official native installer (macOS, Linux, WSL). Puts claude in ~/.local/bin and updates itself.' },
-    signIn: { args: ['auth', 'login'], hint: 'Signs in in the browser (a Pro, Max, Team, Enterprise or Console account); no browser here: press c to copy the link. In a session /login does the same.', docs: 'https://code.claude.com/docs/en/authentication' },
+    signIn: { args: ['auth', 'login'], hint: 'Signs in through the browser (a Pro, Max, Team, Enterprise or Console account); no browser here: press c to copy the link. In a session /login does the same.', appHint: 'Opens Claude Code’s sign-in in your browser – use a Pro, Max, Team, Enterprise or Console account.', docs: 'https://code.claude.com/docs/en/authentication' },
     signInState: claudeSignIn,
     keychain: claudeKeychain,
   },
@@ -161,7 +161,7 @@ export const AGENT_SETUP = {
     command: () => defaultHermesCommand(),
     bins: () => [path.join(home(), '.local', 'bin', 'hermes')],
     install: { command: 'curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash', docs: 'https://hermes-agent.nousresearch.com/docs/getting-started/installation', note: 'Official installer (macOS, Linux, WSL2). Brings its own Python and tools, puts hermes in ~/.local/bin.' },
-    signIn: { args: ['setup'], hint: 'The setup wizard: pick a provider and a model (OAuth or an API key). Later, hermes model switches the provider.', docs: 'https://hermes-agent.nousresearch.com/docs/getting-started/quickstart' },
+    signIn: { args: ['setup'], hint: 'The setup wizard: pick a provider and a model (OAuth or an API key). Later, hermes model switches the provider.', appHint: 'Opens Hermes Agent’s setup: pick the model provider you use and sign in to it (or paste its API key).', docs: 'https://hermes-agent.nousresearch.com/docs/getting-started/quickstart' },
     signInState: hermesSignIn,
   },
   antigravity: {
@@ -171,7 +171,7 @@ export const AGENT_SETUP = {
     command: () => defaultAntigravityCommand(),
     bins: () => [path.join(home(), '.local', 'bin', 'agy')],
     install: { command: 'curl -fsSL https://antigravity.google/cli/install.sh | bash', docs: 'https://antigravity.google/docs/getting-started?tab=cli', note: 'Official installer (macOS, Linux). Puts agy in ~/.local/bin.' },
-    signIn: { args: [], hint: 'Start agy once and pick Google OAuth (or a Google Cloud project), then finish the sign-in in the browser. Quit agy when it is ready (/quit or Ctrl+C twice).', docs: 'https://antigravity.google/docs/install' },
+    signIn: { args: [], hint: 'Start agy once and pick Google OAuth (or a Google Cloud project), then finish the sign-in in the browser. Quit agy when it is ready (/quit or Ctrl+C twice).', appHint: 'Opens Google Antigravity once: choose to sign in with Google and finish it in your browser, then close the window.', docs: 'https://antigravity.google/docs/install' },
     signInState: antigravitySignIn,
   },
 };
@@ -267,7 +267,8 @@ export function agentState(id, { env = process.env, adoptPath = true } = {}) {
     signInHow: s.how,
     state: !found ? 'missing' : s.signedIn === false ? 'signed-out' : 'ready',
     install: { ...a.install },
-    signIn: { command: [bin, ...a.signIn.args].join(' '), hint: a.signIn.hint, docs: a.signIn.docs },
+    // hint: for a terminal (the CLI's own keys); appHint: the same in the app's words (181)
+    signIn: { command: [bin, ...a.signIn.args].join(' '), hint: a.signIn.hint, appHint: a.signIn.appHint || a.signIn.hint, docs: a.signIn.docs },
   };
 }
 
@@ -371,5 +372,25 @@ export function setupPlan(action, id) {
     const script = [say(`Signing in to ${a.label}: ${a.signIn.hint}`), say(`$ ${[st.bin, ...a.signIn.args].join(' ')}`), 'echo', `exec ${argv.map(shq).join(' ')}`].join('\n');
     return { kind: 'agent-login', agentId: id, cwd: home(), exec: { file: bash, args: ['-lc', script] }, command: [st.bin, ...a.signIn.args].join(' '), title: `Sign in · ${a.label}`, agent: 'shell' };
   }
+  if (action === 'connect') {
+    // 181: Agents → "Connect domek.sh tools" – the domek skill and MCP server in this agent, with this very domek.sh
+    // (its own Node / Electron as Node and bin/domek.js – the `domek` command may not be on PATH yet)
+    const domek = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', 'bin', 'domek.js');
+    const run = (args) => `ELECTRON_RUN_AS_NODE=1 ${shq(process.execPath)} ${shq(domek)} ${args}`;
+    const cmd = `${CMD} skill install --agent ${id} && ${CMD} mcp install --agent ${id}${id === 'claude' ? ' --global' : ''}`;
+    const script = [
+      say(`Connecting the ${CMD} tools (skill and MCP server) to ${a.label}:`),
+      say(`$ ${cmd}`),
+      'echo',
+      `${run(`skill install --agent ${id}`)} && ${run(`mcp install --agent ${id}${id === 'claude' ? ' --global' : ''}`)}`,
+      's=$?',
+      'echo',
+      `if [ $s -eq 0 ]; then ${say(`✓ ${a.label} can use the ${CMD} tools now. Close this window – domek.sh checks again.`)}; else printf '%s\\n' "✗ It stopped (exit $s) – see the lines above."; fi`,
+      'exit $s',
+    ].join('\n');
+    return { kind: 'agent-connect', agentId: id, cwd: home(), exec: { file: bash, args: ['-lc', script] }, command: cmd, title: `Connect tools · ${a.label}`, agent: 'shell' };
+  }
   throw new Error(`unknown action "${String(action).slice(0, 20)}"`);
 }
+/** The terminal kinds of an agent's setup (Settings → Agents) – not bound to a project, only on this machine. */
+export const SETUP_KINDS = { 'agent-install': 'install', 'agent-login': 'login', 'agent-connect': 'connect' };

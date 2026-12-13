@@ -27,7 +27,7 @@ const RENDERER_DEFAULT = RENDERER;
 export const DEFAULT_PORT = 7788;
 const MAX_BODY = 1024 * 1024;
 // API methods that are slow by nature (they ask other programs / the network) – "slow" only past 10 s
-const SLOW_BY_NATURE = new Set(['runUpdate', 'stopOldProcesses', 'updateStatus', 'hermesSubagents', 'setHermesSubagents', 'agents', 'agentsCheck', 'reviewStart', 'journalUpdate', 'searchDirs', 'suggestedProjects', 'diagExport', 'webpushTest', 'bugReport', 'bugSaveDiagnostics']);
+const SLOW_BY_NATURE = new Set(['runUpdate', 'stopOldProcesses', 'updateStatus', 'hermesSubagents', 'setHermesSubagents', 'agents', 'agentsCheck', 'reviewStart', 'journalUpdate', 'journalTimeline', 'journalTimelineAll', 'journalBackfill', 'searchDirs', 'suggestedProjects', 'diagExport', 'webpushTest', 'bugReport', 'bugSaveDiagnostics']);
 export const MIN_TOKEN = 16;
 const PING_MS = 30_000;
 /**
@@ -76,6 +76,9 @@ import { addSecret, timing, logError, logWarn, diagStatus, reportFromPage, expor
 import { createSession, verifySession, listSessions, revokeSession, consumePairCode, rotateServeToken, sessionCookieHeader, activeSessionIds, tokenFingerprint } from './serve-auth.js';
 import { ADAPTERS, ADAPTER_IDS } from './agents/index.js';
 import { startLiveWatch, inboxSig } from './live-watch.js';
+import { watchDrafts } from './assistant-watch.js';
+import { whatsNew } from './whats-new.js';
+import { startStamp } from './codestamp.js';
 
 /** config.json's serveToken and when it was last rotated (a broken file must not take auth down). */
 function safeServeToken() {
@@ -266,6 +269,10 @@ function staticFiles(RENDERER = RENDERER_DEFAULT) {
     '/viewer.js': path.join(RENDERER, 'viewer.js'),
     '/tab-scope.js': path.join(RENDERER, 'tab-scope.js'),
     '/project-split.js': path.join(RENDERER, 'project-split.js'), // the left column's 48 h split
+    '/plain-errors.js': path.join(RENDERER, 'plain-errors.js'), // 181: errors in plain words
+    '/timeline.js': path.join(RENDERER, 'timeline.js'), // 169: the project's Timeline view
+    '/whats-new.js': path.join(RENDERER, 'whats-new.js'), // 176: What's new (CHANGELOG.md)
+    '/assistant.js': path.join(RENDERER, 'assistant.js'), // 168: the Assistant's card, drafts and chat strip
     '/msg-out.js': path.join(RENDERER, 'msg-out.js'), // 146: Messages' outgoing messages
     '/dictation.js': path.join(RENDERER, 'dictation.js'),
     '/dictation-worklet.js': path.join(RENDERER, 'dictation-worklet.js'), // the microphone off the main thread
@@ -393,7 +400,7 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
     getItem: (key) => inboxNow().items.find((i) => i.key === key) || null,
     deps: {
       termDecide: (key, rid, d) => data.termDecideFor(hub, key, rid, d),
-      chatDecide: (dir, chatId, rid, d) => (data.isKnown(hub, dir) ? data.chatDecideFor(hub, dir, chatId, rid, d) : { ok: false, error: 'unknown project' }),
+      chatDecide: (dir, chatId, rid, d) => (data.isKnown(hub, dir) || data.isAssistantDir(dir) ? data.chatDecideFor(hub, dir, chatId, rid, d) : { ok: false, error: 'unknown project' }),
       ptyAnswer: (id, qid, answers) => (ptys ? ptys.answer(id, qid, answers) : { ok: false, error: 'terminal not available on this server' }),
       ptyReply: (id, text) => (ptys ? ptys.reply(id, text) : { ok: false, error: 'terminal not available on this server' }), // 096 e2
       answerInput: async (runId, rid, a) => (await import('./io-api.js')).answerInput(hub, runId, rid, a),
@@ -440,6 +447,10 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
   }
   /** Methods that act on a project: refused for folders that are not registered projects. */
   const onProject = (fn) => (dir, ...rest) => (known(dir) ? fn(dir, ...rest) : notKnown);
+  // 168: the chat methods also take the Assistant's folder (a chat outside the projects, src/assistant.js)
+  const onChat = (fn) => (dir, ...rest) => (known(dir) || data.isAssistantDir(dir) ? fn(dir, ...rest) : notKnown);
+  // 173 e2: the automations and their runs also take the Assistant's folder (the Inbox's automations) – one spelling
+  const onTask = (fn) => (dir, ...rest) => (known(dir) ? fn(dir, ...rest) : data.isAssistantDir(dir) ? fn(data.homeKey(), ...rest) : notKnown);
   // what the catch-up is built from – Active's rows and the terminals of this server (read-only)
   const catchupDeps = (opts) => ({
     hub,
@@ -459,6 +470,7 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
   const GLOBAL_LOCAL_ONLY = new Set(['contextApply', 'contextUndo']); // with dir === null only
   const api = {
     updateStatus: () => upd.updateStatus(),
+    whatsNew: () => whatsNew({ dir: appDir || undefined, runs: startStamp().version }), // 176: CHANGELOG.md of this copy
     dismissUpdate: (version) => upd.dismissUpdate(version),
     runUpdate: () => upd.runUpdate(),
     restartApp: () => upd.restartApp(),
@@ -510,22 +522,22 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
     snapshot: () => ({ ...data.snapshot(hub), codeUpdate: upd.codeUpdate() }), // the "was updated – Restart" bar
     // history entries hosted by a live PTY of this server get live: <pty id> (● live, "Open terminal" = attach)
     project: (dir) => (ptys ? ptys.annotateProject(data.projectView(hub, dir)) : data.projectView(hub, dir)),
-    run: (dir, runId) => (known(dir) ? (ptys ? ptys.annotateRun(dir, data.runView(dir, runId)) : data.runView(dir, runId)) : null),
-    runNow: onProject((dir, id) => data.runNow(hub, dir, id)),
-    setEnabled: onProject((dir, id, enabled) => data.toggleEnabled(hub, dir, id, !!enabled)),
+    run: (dir, runId) => (known(dir) || data.isAssistantDir(dir) ? ((dir = known(dir) ? dir : data.homeKey()), ptys ? ptys.annotateRun(dir, data.runView(dir, runId)) : data.runView(dir, runId)) : null),
+    runNow: onTask((dir, id) => data.runNow(hub, dir, id)),
+    setEnabled: onTask((dir, id, enabled) => data.toggleEnabled(hub, dir, id, !!enabled)),
     formOptions: () => data.FORM_OPTIONS,
     preview: (text) => data.previewSchedule(text),
-    taskForm: onProject((dir, id) => data.taskForm(hub, dir, id)),
-    saveTask: onProject((dir, editId, values) => data.saveTask(hub, dir, editId, values || {})),
+    taskForm: onTask((dir, id) => data.taskForm(hub, dir, id)),
+    saveTask: onTask((dir, editId, values) => data.saveTask(hub, dir, editId, values || {})),
     // opts.deleteFiles: also .domek/files/<id>/ (files pinned to the task – the page asks first)
-    deleteTask: onProject(async (dir, id, opts) => {
+    deleteTask: onTask(async (dir, id, opts) => {
       const r = data.deleteTask(hub, dir, id);
       if (r.ok && opts?.deleteFiles === true) (await import('./taskfiles.js')).removeTaskFiles(dir, id);
       return r;
     }),
     // files pinned to a task (022 e2, src/taskfiles.js); uploads: POST /files/task
-    taskFiles: onProject(async (dir, id) => (await import('./taskfiles.js')).taskFiles(dir, id)),
-    deleteTaskFile: onProject(async (dir, id, name) => {
+    taskFiles: onTask(async (dir, id) => (await import('./taskfiles.js')).taskFiles(dir, id)),
+    deleteTaskFile: onTask(async (dir, id, name) => {
       const r = (await import('./taskfiles.js')).deleteTaskFile(dir, id, name);
       if (r.ok) hub.onChange?.();
       return r;
@@ -536,15 +548,18 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
     pendingInfo: (dir) => data.pendingInfo(hub, dir),
     approveProject: (dir, sig) => data.approveProject(hub, dir, sig),
     journalUpdate: onProject((dir) => data.journalUpdateNow(hub, dir)),
+    journalTimeline: onProject((dir, opts) => data.journalTimelineFor(hub, dir, opts)),
+    journalTimelineAll: (opts) => data.journalTimelineAllFor(hub, opts), // 173: the Inbox's timeline (all projects; the filter is checked there)
+    journalBackfill: onProject((dir, opts) => data.journalBackfillFor(hub, dir, opts)), // 169 e2: Build history // 169: the Timeline view
     // main agent + check domek
     setMainAgent: onProject((dir, agent) => data.setMainAgentFor(hub, dir, agent)),
     reviewStart: onProject((dir) => data.reviewStartFor(hub, dir)),
     reviewAct: onProject((dir, proposalId, action) => data.reviewActFor(hub, dir, proposalId, action)),
-    deleteRun: (dir, runId) => (known(dir) ? data.deleteHistoryEntry(dir, runId) : notKnown),
-    acceptNote: (dir, runId, undo) => (known(dir) ? data.acceptNote(hub, dir, runId, !!undo) : notKnown), // 069 J
+    deleteRun: onTask((dir, runId) => data.deleteHistoryEntry(dir, runId)),
+    acceptNote: onTask((dir, runId, undo) => data.acceptNote(hub, dir, runId, !!undo)), // 069 J
     renameSession: (dir, ref, name) => (known(dir) ? (ptys ? ptys.renameSession(dir, ref, name) : data.renameSessionFor(hub, dir, ref, name)) : notKnown),
-    stopRun: (dir, runId) => (known(dir) ? (ptys ? ptys.stopRun(dir, runId) : data.stopRunning(dir, runId)) : notKnown), // a kept terminal ends there
-    copyResume: (dir, runId) => (known(dir) ? data.resumeCommandFor(dir, runId) : notKnown),
+    stopRun: onTask((dir, runId) => (ptys ? ptys.stopRun(dir, runId) : data.stopRunning(dir, runId))), // a kept terminal ends there
+    copyResume: onTask((dir, runId) => data.resumeCommandFor(dir, runId)),
     rescan: () => {
       const r = data.rescan(hub);
       hub.onChange?.();
@@ -605,24 +620,31 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
       return c.startCatchupAi(await c.buildCatchup(catchupDeps(opts)), ids, { onDone: () => hub.onChange?.() });
     },
     chatStart: onProject((dir, opts) => data.chatStartFor(hub, dir, opts)),
-    chatSend: onProject((dir, chatId, text) => data.chatSendFor(hub, dir, chatId, text)),
-    chatEvents: onProject((dir, chatId, since) => data.chatEventsFor(dir, chatId, since)),
-    chatDecide: onProject((dir, chatId, requestId, decision) => data.chatDecideFor(hub, dir, chatId, requestId, decision)),
-    chatStop: onProject((dir, chatId) => data.chatStopFor(hub, dir, chatId)),
+    chatSend: onChat((dir, chatId, text) => data.chatSendFor(hub, dir, chatId, text)),
+    chatEvents: onChat((dir, chatId, since) => data.chatEventsFor(dir, chatId, since)),
+    chatDecide: onChat((dir, chatId, requestId, decision) => data.chatDecideFor(hub, dir, chatId, requestId, decision)),
+    chatStop: onChat((dir, chatId) => data.chatStopFor(hub, dir, chatId)),
+    // 168: the Assistant – open (→ { dir, chatId } for the chat view), its drafts and Send / Edit / Cancel
+    assistantOpen: (opts) => data.assistantOpenFor(hub, opts),
+    assistantDrafts: (opts) => data.assistantDraftsFor(opts),
+    assistantChats: (opts) => data.assistantChatsFor(opts), // 170: the conversations of the left column
+    assistantDraftApprove: (id, edits) => data.assistantDraftApproveFor(hub, id, edits),
+    assistantDraftEdit: (id, edits) => data.assistantDraftEditFor(hub, id, edits),
+    assistantDraftReject: (id) => data.assistantDraftRejectFor(hub, id),
     // a permission question of a live terminal's claude (Messages, Inbox)
     termDecide: (key, requestId, decision) => data.termDecideFor(hub, key, requestId, decision),
-    chatEnd: onProject((dir, chatId) => data.chatEndFor(hub, dir, chatId)),
+    chatEnd: onChat((dir, chatId) => data.chatEndFor(hub, dir, chatId)),
     // sessions of the folder started outside domek (src/external.js): read the transcript, continue as a chat
     externalSession: onProject((dir, agent, id, since) => data.externalSessionFor(dir, agent, id, since)),
     // the read-only view of one sub-agent of a chat / an external session (live terminals: pty:subagent)
-    subagentThread: onProject((dir, kind, ref, agentId) => data.subagentThreadFor(dir, kind, ref, agentId)),
+    subagentThread: onChat((dir, kind, ref, agentId) => data.subagentThreadFor(dir, kind, ref, agentId)),
     externalContinue: onProject((dir, agent, id, text, opts) => data.externalContinueFor(hub, dir, agent, id, text, opts)),
     // declared inputs / outputs of automation runs (src/io-api.js): Inbox entries, answers, seen outputs
     inboxIO: async () => (await import('./io-api.js')).inboxIO(hub),
     answerInput: async (runId, requestId, answer) => (await import('./io-api.js')).answerInput(hub, runId, requestId, answer),
     markOutputSeen: async (runId, name) => (await import('./io-api.js')).markOutputSeen(hub, runId, name),
     dismissMissing: async (runId, name) => (await import('./io-api.js')).dismissMissing(hub, runId, name),
-    paidApiDecide: onProject(async (dir, allow) => (await import('./billing.js')).decidePaidApi(dir, allow === true)), // 093
+    paidApiDecide: onTask(async (dir, allow) => (await import('./billing.js')).decidePaidApi(dir, allow === true)), // 093 · 174: + the Inbox's automations
     // Files / Changes panel (src/files.js): read-only, inside the project (realpath); images/PDF/downloads: GET /files/raw
     listDir: onProject(async (dir, rel) => (await import('./files.js')).listDir(dir, rel)),
     readFile: onProject(async (dir, rel) => (await import('./files.js')).readFile(dir, rel)),
@@ -1231,7 +1253,7 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
           const now = Date.now();
           while (openHits.length && now - openHits[0] >= PTY_OPEN_WINDOW_MS) openHits.shift();
           let opened;
-          if ((kind === 'agent-install' || kind === 'agent-login') && !ws.local && !ws.isLocal) {
+          if ((kind === 'agent-install' || kind === 'agent-login' || kind === 'agent-connect') && !ws.local && !ws.isLocal) {
             opened = { ok: false, error: `Agent installation and sign-in are only allowed on the computer that runs ${APP_NAME}.` };
           } else if (!ws.local && openHits.length >= ptyOpenRateMax) {
             opened = { ok: false, error: `too many terminal open requests (limit ${ptyOpenRateMax}/min) – slow down` };
@@ -1374,6 +1396,8 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
     } catch {}
     pushChange('hub');
   };
+  // 168 e2: a draft of the Assistant (written by its domek-control, another process) → 'changed' at once
+  const draftWatch = watchDrafts(() => pushChange('assistant'));
   const liveWatch = startLiveWatch({ list: liveTerms || (() => (ptys ? ptys.terms.list() : [])), onChange: (kind) => pushChange(kind), everyMs: liveWatchMs, watching: () => wss.clients.size > 0 });
 
   // the look without a restart – an edited page file → a new shell version → every page hears it (WebSocket)
@@ -1396,6 +1420,7 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
     clearInterval(pinger);
     clearInterval(accessTimer);
     liveWatch.stop();
+    draftWatch.close();
     inboxEvents.stop();
     telegram.stop();
     hub.onChange = prevOnChange || (() => {});

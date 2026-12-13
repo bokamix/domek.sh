@@ -89,7 +89,7 @@ export function plainEntries(entries, from = 0) {
   const out = [];
   entries.forEach((e, k) => {
     const i = from + k;
-    if (e.role === 'user') out.push({ i, role: 'user', text: clip(e.text) });
+    if (e.role === 'user') out.push({ i, role: 'user', text: clip(e.text), ...(e.from === 'assistant' ? { from: 'assistant' } : {}) }); // 168
     else if (e.role === 'assistant') out.push({ i, role: 'agent', text: clip(e.text) });
     else if (e.type === 'tool') out.push({ i, role: 'tool', text: `${e.name}${e.summary ? `: ${clip(e.summary, 160)}` : ''}${e.ok === false ? ` – failed${e.error ? `: ${clip(e.error, 160)}` : ''}` : ''}` });
     else if (e.type === 'files') out.push({ i, role: 'note', text: `files: ${(e.files || []).map((f) => f.path).join(', ')}` });
@@ -140,7 +140,8 @@ export function picksFor(questions, answers) {
  * The session tools over a scope. ctl: pickProject(arg), dirs(), guard() → an error text when a new session is refused
  * (depth, hourly limit), originOf(client), depth() (of this server), parent() (the run / session this server serves).
  */
-export function createSessions(ctl, { pollMs = 500, connect = connectServe, server = findServer } = {}) {
+export function createSessions(ctl, { pollMs = 500, connect = connectServe, server = findServer, messageFrom = null } = {}) {
+  const fromOpt = messageFrom ? { from: messageFrom } : {}; // 168: a chat message marked "from the Assistant"
   let conn = null;
   const sent = new Map(); // session id → { at, users } after start / send: working until that message shows up
 
@@ -229,7 +230,7 @@ export function createSessions(ctl, { pollMs = 500, connect = connectServe, serv
     } else {
       // ended terminal session: what its transcript says (Claude: by session id)
       try {
-        const r = await chat.sessionMessages(run.sessionId ? { agent: base.agent, sessionId: run.sessionId, cwd: run.cwd || dir } : null, 0);
+        const r = await chat.sessionMessages(run.sessionId ? { agent: base.agent, sessionId: run.sessionId, sessionIds: run.sessionIds || null, sessionSources: run.sessionSources || null, cwd: run.cwd || dir } : null, 0);
         if (r?.ok) entries = r.entries || [];
       } catch {}
       state = 'ended';
@@ -296,7 +297,7 @@ export function createSessions(ctl, { pollMs = 500, connect = connectServe, serv
     const c = chat.chatStart(dir, { agent });
     if (!c.ok) throw new SessionError(c.error);
     saveRun(dir, { ...c.run, via: 'mcp', mcpDepth: depth, origin }, { launch: true }); // the depth is a launch field (src/runmeta.js)
-    const s = chat.chatSend(dir, c.chatId, prompt);
+    const s = chat.chatSend(dir, c.chatId, prompt, fromOpt);
     if (!s.ok) throw new SessionError(s.error);
     return { session_id: c.chatId, project: dir, agent, engine: 'chat', state: 'working', note: 'no domek serve with terminals is running – started as a chat (no questions with options)', next: 'call wait_reply with this session_id' };
   }
@@ -312,7 +313,7 @@ export function createSessions(ctl, { pollMs = 500, connect = connectServe, serv
     if (v.state === 'approval') throw new SessionError('the agent waits for a permission answer – it has to be answered first');
     if (v.state === 'working') throw new SessionError('the agent is still working on the previous message – wait_reply first');
     const users = v.entries.filter((e) => e.role === 'user').length;
-    const r = s.engine === 'chat' ? chat.chatSend(s.dir, s.run.id, text) : await request('pty:reply', [s.term.id, text]);
+    const r = s.engine === 'chat' ? chat.chatSend(s.dir, s.run.id, text, fromOpt) : await request('pty:reply', [s.term.id, text]);
     if (!r.ok) throw new SessionError(r.error || 'not sent');
     sent.set(s.run.id, { at: Date.now(), users });
     return { session_id: s.run.id, state: 'working', sent: true, next: 'call wait_reply' };

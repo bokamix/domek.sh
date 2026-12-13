@@ -11,19 +11,21 @@ import { canon } from './registry.js';
 /** Upload limit of an answer file (Inbox "file" input, from a phone or the desktop). */
 export const MAX_UPLOAD = UPLOAD_MAX;
 
-const knownProject = (hub, dir) => typeof dir === 'string' && hub.dirs().map((d) => canon(d)).includes(dir);
+// 174: the projects and the Assistant's folder (the Inbox's automations) – hub.allDirs(); an older hub: dirs()
+const allDirs = (hub) => (typeof hub.allDirs === 'function' ? hub.allDirs() : hub.dirs());
+const knownProject = (hub, dir) => typeof dir === 'string' && allDirs(hub).map((d) => canon(d)).includes(dir);
 const inside = (p, dir) => p === dir || p.startsWith(dir + path.sep);
 
-/** Inbox entries (input / missing_output / output) of the hub's projects. */
+/** Inbox entries (input / missing_output / output) of the hub's projects and of the Inbox's own automations. */
 export function inboxIO(hub) {
-  return { ok: true, items: inboxItems({ projects: hub.dirs() }) };
+  return { ok: true, items: inboxItems({ projects: allDirs(hub) }) };
 }
 
 function projectOf(hub, runId) {
   if (!validRun(runId)) return { error: 'invalid run id' };
   const meta = readMeta(runId);
   if (!meta || !knownProject(hub, meta.project)) return { error: 'no such run' };
-  const dir = hub.dirs().find((d) => canon(d) === meta.project);
+  const dir = allDirs(hub).find((d) => canon(d) === meta.project);
   return { meta, dir };
 }
 
@@ -33,7 +35,7 @@ function afterAnswer(hub, p, runId) {
   if (run?.status === 'waiting_input') {
     let c = { ok: false };
     try {
-      const engine = hub.engines?.get(p.dir) || hub.engines?.get(p.meta.project);
+      const engine = hub.engineAt?.(p.dir) || hub.engines?.get(p.dir) || hub.engines?.get(p.meta.project);
       c = engine ? engine.continueWaiting(runId) : { ok: false, error: 'project not loaded' };
     } catch (e) {
       c = { ok: false, error: e.message };

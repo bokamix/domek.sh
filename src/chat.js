@@ -36,9 +36,11 @@ import { delegateAgent, DELEGATE_TOOL } from './hermes-subagents.js';
 import { backgroundCall } from './bg/hermes.js';
 import { liveTerminalFor, TERMINAL_BUSY } from './session-guard.js';
 import { subagentThread } from './subagents.js';
+import { syncLiveSession, conversationMark } from './live-session.js';
 import { missingAgentMessage, ensureAgentOnPath } from './agents.js';
 import { envPair } from './brand.js';
 import { adapterOf, chatAgentIds, idList } from './agents/index.js';
+import { isAssistantDir, assistantMcpServers } from './assistant-env.js';
 
 /** The agent of a chat entry (one with no chat part – never written by chatStart – reads as Claude's) and its chat part. */
 const chatAgentOf = (run) => (adapterOf(run).chat ? adapterOf(run).id : 'claude');
@@ -367,7 +369,7 @@ export function settleChat(dir, run, procAlive) {
  * --append-system-prompt is recorded once per conversation by Claude Code (--system-prompt-snapshot, on by default),
  * so a per-turn path there would stay the first turn's; Hermes has no such flag).
  */
-export function chatSend(dir, id, text, { onChange = null, attachments = null, mid = null } = {}) {
+export function chatSend(dir, id, text, { onChange = null, attachments = null, mid = null, from = null } = {}) {
   const { run, error } = loadChat(dir, id);
   if (error) return { ok: false, error };
   if (text && typeof text === 'object' && !Array.isArray(text)) {
@@ -390,7 +392,7 @@ export function chatSend(dir, id, text, { onChange = null, attachments = null, m
   if (inFlight(run)) {
     if (turnAlive(run)) return { ok: false, busy: true, error: `${adapterOf(chatAgentOf(run)).short} is still working on the previous message – wait or stop it` };
     settleTurn(dir, id);
-    return chatSend(dir, id, msg, { onChange, attachments, mid });
+    return chatSend(dir, id, msg, { onChange, attachments, mid, from });
   }
   const resume = run.chat?.resumable && run.sessionId;
   let bin, pre, args, sessionId;
@@ -406,7 +408,7 @@ export function chatSend(dir, id, text, { onChange = null, attachments = null, m
     args = [...pre, '-p', '--output-format', 'stream-json', '--verbose'];
     if (mode === 'ask') {
       // rewritten before every message: the node of this server, nothing the session could have changed
-      args.push('--permission-mode', ASK_BASE_MODE, '--permission-prompt-tool', APPROVE_TOOL, '--mcp-config', writeMcpConfig(id));
+      args.push('--permission-mode', ASK_BASE_MODE, '--permission-prompt-tool', APPROVE_TOOL, '--mcp-config', writeMcpConfig(id, isAssistantDir(dir) ? { extra: assistantMcpServers() } : {})); // 168: the Assistant's domek-control
     } else args.push('--permission-mode', mode);
     // the chat's outbox and uploads when the data folder is outside the project (~/.domek/projects/)
     if (!dataInProject(dir)) {
@@ -440,6 +442,7 @@ export function chatSend(dir, id, text, { onChange = null, attachments = null, m
     ccsPrompt: true,
     at: new Date().toISOString(),
     turn: turnNo,
+    ...(from === 'assistant' ? { from } : {}), // 168: written by the Assistant (an approved draft)
     ...(att.files.length ? { attachments: att.files } : {}),
     message: { content: [{ type: 'text', text: msg }] },
   });
@@ -638,7 +641,7 @@ export function chatEntries(events) {
       const att = Array.isArray(ev.attachments) ? ev.attachments.filter((f) => f && typeof f.path === 'string').map(({ name, path: p, size, kind }) => ({ name: String(name || ''), path: p, size: size ?? null, kind: kind || 'file' })) : [];
       // Claude Code's "[Image #N]" → the file it came from (session.js fromClaudeTranscript)
       const imgs = Array.isArray(ev.images) ? ev.images.filter((x) => x && typeof x.path === 'string').map(({ n, path: p }) => ({ n: Number(n), path: p })) : [];
-      out.push({ role: 'user', text: t, ...(att.length ? { attachments: att } : {}), ...(imgs.length ? { images: imgs } : {}) });
+      out.push({ role: 'user', text: t, ...(ev.from === 'assistant' ? { from: 'assistant' } : {}), ...(att.length ? { attachments: att } : {}), ...(imgs.length ? { images: imgs } : {}) });
     } else if (ev.type === 'zenobot' && ev.subtype === 'files' && Array.isArray(ev.files)) {
       // files of the turn (022): outbox + written / edited ones, shown as tiles under the answer
       const files = ev.files.filter((f) => f && typeof f.path === 'string').map(({ path: p, name, size, kind, source }) => ({ path: p, name: String(name || ''), size: size ?? null, kind: kind || 'file', source: source === 'outbox' ? 'outbox' : 'edited' }));
@@ -736,6 +739,9 @@ export function chatEntries(events) {
       // 077 (session.js fromClaudeTranscript): a separator "Conversation compacted" (its summary folded) / a small
       // "interrupted" note – a "mark", not a "note", so it never closes a turn (chatEvents / sessionMessages)
       out.push({ type: 'mark', kind: ev.subtype, text: String(ev.text || '') });
+    } else if (ev.type === 'zenobot' && ev.subtype === 'session') {
+      // 179: a terminal session went on in another conversation (/clear, /resume) – the stored history keeps both
+      out.push(conversationMark(ev.source || null));
     } else if (ev.type === 'zenobot' && (ev.subtype === 'stopped' || ev.subtype === 'error')) {
       // a stopped Hermes writes a failed result first – "■ stopped" says it all
       if (ev.subtype === 'stopped' && out.at(-1)?.type === 'result' && !out.at(-1).ok) out.pop();
@@ -885,24 +891,17 @@ export function sessionMessages(info, since = 0) {
 
 /** Claude Code's part of sessionMessages (adapter src/agents/claude.js live.messages). */
 export function claudeSessionMessages(info, since = 0) {
+  syncLiveSession(info); // 179: /clear, /resume – the conversation its hooks say is current
   if (!info.sessionId) return { ok: true, source: 'none', reason: 'this session has no Claude session id' };
-  const c = (info.msgCache ||= { path: null, key: '', entries: [], signals: [], firstKey: null });
-  if (!c.path || !fs.existsSync(c.path)) c.path = claudeTranscriptPath(info.sessionId);
-  let all = [];
-  if (c.path) {
-    try {
-      const st = fs.statSync(c.path);
-      const key = `${st.size}:${st.mtimeMs}`;
-      if (key !== c.key) {
-        const t = fromClaudeTranscript(fs.readFileSync(c.path, 'utf8'));
-        c.entries = chatEntries(t.events);
-        c.signals = t.bgSignals;
-        c.key = key;
-      }
-      all = c.entries;
-    } catch {
-      c.path = null;
-    }
+  const c = (info.msgCache ||= { path: null, key: '', entries: [], signals: [], firstKey: info.freshConversation ? '' : null });
+  readSegment(info, info.sessionId, c);
+  // the earlier conversations of this terminal (179) come first, each closed by a "New conversation" separator
+  const prev = earlierSegments(info);
+  let all = c.path ? c.entries : [];
+  if (prev.length) {
+    const head = [];
+    for (const p of prev) head.push(...p.entries, conversationMark(p.next));
+    all = head.concat(all);
   }
   // the last turn may still change (tool results arrive later) – the page asks again from its first entry
   let next = all.length;
@@ -918,8 +917,53 @@ export function claudeSessionMessages(info, since = 0) {
   const moved = (c.path ? c.key : '') !== c.firstKey;
   // every sub-agent card's state – computed on each call (a sub-agent moves while the session's file does not)
   // one builder for the chat, this terminal and an external session – only `live` differs (D16)
-  const bg = claudeSessionBg(all, { transcriptPath: c.path, sessionId: info.sessionId, signals: c.signals, live: true });
-  return { ok: true, source: 'claude', found: !!c.path, from, entries: all.slice(from), next, total: all.length, working: moved && turnInProgress(all), ...bg };
+  const cur = c.path ? c.entries : [];
+  let bg = claudeSessionBg(cur, { transcriptPath: c.path, sessionId: info.sessionId, signals: c.signals, live: true });
+  // an earlier conversation's cards keep what its own transcript knew (never "running" on a guess)
+  for (const p of prev) {
+    const o = claudeSessionBg(p.entries, { transcriptPath: p.path, sessionId: p.id, signals: p.signals, live: false });
+    bg = { bg: [...o.bg, ...bg.bg], subagents: [...o.subagents, ...bg.subagents], shells: [...o.shells, ...bg.shells] };
+  }
+  // conv: which conversations, in which order – when it changes, the page reads everything again (a /resume back to
+  // an earlier one moves it to the end: what the page kept before `from` is no longer the same)
+  const conv = prev.length ? [...prev.map((p) => p.id), info.sessionId].join(',') : info.sessionId;
+  return { ok: true, source: 'claude', found: !!c.path || prev.length > 0, from, entries: all.slice(from), next, total: all.length, working: moved && turnInProgress(cur), conv, ...bg };
+}
+
+/** One conversation's transcript into its cache { path, key, entries, signals } (re-read when size / mtime change). */
+function readSegment(info, id, c) {
+  if (!c.path || !fs.existsSync(c.path)) {
+    const hint = info.transcriptHints?.[id];
+    c.path = claudeTranscriptPath(id) || (hint && path.basename(hint) === `${id}.jsonl` && fs.existsSync(hint) ? hint : null);
+  }
+  if (!c.path) return c;
+  try {
+    const st = fs.statSync(c.path);
+    const key = `${st.size}:${st.mtimeMs}`;
+    if (key !== c.key) {
+      const t = fromClaudeTranscript(fs.readFileSync(c.path, 'utf8'));
+      c.entries = chatEntries(t.events);
+      c.signals = t.bgSignals;
+      c.key = key;
+    }
+  } catch {
+    c.path = null;
+  }
+  return c;
+}
+
+/** The earlier conversations of a terminal (info.sessionIds before the current one) that have a transcript. */
+function earlierSegments(info) {
+  const ids = Array.isArray(info.sessionIds) ? info.sessionIds.filter((id) => id !== info.sessionId) : [];
+  if (!ids.length) return [];
+  const cache = (info.segCache ||= {});
+  const order = [...ids, info.sessionId];
+  const out = [];
+  ids.forEach((id) => {
+    const c = readSegment(info, id, (cache[id] ||= { path: null, key: '', entries: [], signals: [] }));
+    if (c.path && c.entries.length) out.push({ id, path: c.path, entries: c.entries, signals: c.signals, next: info.sessionSources?.[order[order.indexOf(id) + 1]] || null });
+  });
+  return out;
 }
 
 /** one sub-agent of a live terminal session (read-only); `info` from the terminal registry, never the page. */
@@ -933,9 +977,17 @@ export function claudeSessionSubagentThread(info, agentId) {
   if (!info.sessionId) return { ok: false, error: 'no sub-agents for this session' };
   if (!info.msgCache?.path) sessionMessages(info, 0);
   const c = info.msgCache;
-  if (!c?.path) return { ok: false, error: 'no transcript for this session (yet)' };
-  if (SHELL_REF_RE.test(String(agentId || ''))) return shellView(c.entries, agentId, { signals: c.signals, live: true }); // 133
-  return subagentThread(c.path, agentId, { parentEntries: c.entries, signals: c.signals, live: true });
+  const prev = earlierSegments(info);
+  if (!c?.path && !prev.length) return { ok: false, error: 'no transcript for this session (yet)' };
+  const one = (p, entries, signals, live) => (SHELL_REF_RE.test(String(agentId || '')) ? shellView(entries, agentId, { signals, live }) : subagentThread(p, agentId, { parentEntries: entries, signals, live })); // 133
+  const r = c?.path ? one(c.path, c.entries, c.signals, true) : null;
+  if (r?.ok) return r;
+  // 179: a card of an earlier conversation of this terminal (before /clear)
+  for (const p of prev.reverse()) {
+    const o = one(p.path, p.entries, p.signals, false);
+    if (o?.ok) return o;
+  }
+  return r || { ok: false, error: 'no transcript for this session (yet)' };
 }
 
 /**

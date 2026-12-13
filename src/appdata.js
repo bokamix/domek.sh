@@ -7,11 +7,11 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { projectStats, outcome } from './hub.js';
-import { listRuns, readStream, deleteRun, runFile, markStopRequested, takeStopMark, loadState, saveRun, loadAcceptedNotes, saveAcceptedNotes, isAcceptedNote } from './store.js';
+import { dataPath, listRuns, readRun, readStream, deleteRun, runFile, markStopRequested, takeStopMark, loadState, saveRun, loadAcceptedNotes, saveAcceptedNotes, isAcceptedNote } from './store.js';
 import { moveConfig, configLocation, setEnabled, CONFIG_NAME, configPath, emptyConfig, saveConfig, updateConfig, upsertSchedule, removeSchedule, loadConfig, PERMISSION_MODES, MODEL_ALIASES, AGENTS, TASK_AGENTS, AGENT_LABELS, defaultAntigravityCommand, defaultHermesCommand } from './config.js';
 import { adapterOf, agentOf, agentList, isAgentId } from './agents/index.js';
 import * as registry from './registry.js';
-import { commandExists, defaultCommand, registerProject, unregisterProject, restoreProjectEntry, fileConfig, isTrivialConfig, projectApproval, agentItems } from './registry.js';
+import { commandExists, defaultCommand, registerProject, unregisterProject, restoreProjectEntry, fileConfig, isTrivialConfig, projectApproval, agentItems, commandSignature } from './registry.js';
 import { approvalView } from './approval-view.js';
 import { agentState, missingAgentMessage, findBin, AGENT_SETUP } from './agents.js';
 import { daemonPid } from './daemon.js';
@@ -30,12 +30,32 @@ import { renameSession } from './rename.js';
 import { inboxItems, runIOInfo } from './io.js';
 import { learnStamp } from './learn.js';
 import { normalizeIO, checkPinnedFiles, formInherited, isKnownModel } from './config.js';
-import { chatActiveMinutes, journalEnabled, journalHours, mainAgentOf, globalMainAgent, setMainAgent, reviewAgentFor } from './config.js';
-import { journalView, requestJournal, sourceGroups, sourceTitle } from './journal.js';
+import { chatActiveMinutes, journalEnabled, journalHours, journalModel, mainAgentOf, globalMainAgent, setMainAgent, reviewAgentFor } from './config.js';
+import { journalView, requestJournal, requestBackfill, sourceGroups, sourceTitle, journalTimeline, journalTimelineAll, journalWriter } from './journal.js';
 import { reviewView, startReview, reviewAct } from './review.js';
 import { runFacts, foldMissed, taskState, similarNotes, runVerdict } from './autostate.js';
 import { agentHealth, checkTonight } from './preflight.js';
 import { billingItems } from './billing.js';
+import * as assistant from './assistant.js';
+import { assistantRaw, assistantDir, isAssistantDir } from './assistant-env.js';
+import { armDraftWatchers } from './assistant-watch.js';
+export { isAssistantDir } from './assistant-env.js';
+/** 173 e2: the one spelling of the Assistant's folder the automations' data is keyed by. */
+export const homeKey = () => assistantRaw();
+/** 174: the project label of everything that comes from the Assistant's folder (the Inbox's automations). */
+export const HOME_LABEL = 'Inbox · Assistant';
+/**
+ * 174: the engine of the Inbox's automations when its runs may be shown (it exists, its domek.json is not waiting for
+ * approval – like a project's, nothing of it is trusted then). null otherwise.
+ */
+function homeEngine(hub) {
+  try {
+    const e = hub.syncAssistant?.() || null;
+    return e && !e.pending ? e : null;
+  } catch {
+    return null;
+  }
+}
 
 // ---------- guards: only registered projects, only real run files ----------
 
@@ -44,6 +64,14 @@ export const isKnown = (hub, dir) => typeof dir === 'string' && hub.dirs().inclu
 
 /** The engine of a registered project – never creates one (hub.get would start a scheduler for any folder). */
 export function engineOf(hub, dir) {
+  if (isAssistantDir(dir)) {
+    // 173 e2: the Inbox's automations – the Assistant's folder (created on first use), its own engine
+    assistantDir();
+    const e = hub.engineAt?.(dir);
+    if (!e) throw new Error('the Assistant\'s automations are not available here');
+    if (e.checkApproval()) throw new Error('the Assistant\'s domek.json changed outside domek.sh – approve it in the Inbox first');
+    return e;
+  }
   if (!isKnown(hub, dir)) throw new Error('unknown project – add the folder first');
   if (isPending(hub, dir)) throw new Error('this project waits for approval – approve it first');
   const e = hub.engines.get(dir);
@@ -272,6 +300,7 @@ export function snapshot(hub, now = new Date()) {
     canApprove: canApprove(),
     learnAt: learnStamp(), // the Learn progress changed (also on another device) → the page reloads it
     projects,
+    homeDir: assistantRaw(), // 173 e2: the Assistant's folder – the Inbox's automations (never in `projects`)
   };
 }
 
@@ -305,6 +334,20 @@ export function pendingInfo(hub, dir) {
 
 export function approveProject(hub, dir, sig = null) {
   if (!canApprove()) return { ok: false, error: 'approving projects is not supported by this version' };
+  if (isAssistantDir(dir)) {
+    // 173 e2: the Assistant's domek.json changed outside domek.sh – approving it pins what the Inbox showed
+    const e = hub.engineAt?.(dir);
+    if (!e?.checkApproval()) return { ok: false, error: 'the Assistant\'s automations are not waiting for approval' };
+    if (typeof sig !== 'string' || !sig) return { ok: false, error: 'reload the page and review the automations again' };
+    try {
+      registry.approveProject(dir, sig);
+      e.reload();
+      hub.onChange?.();
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  }
   if (!isPending(hub, dir)) return { ok: false, error: 'this project is not waiting for approval' };
   // only what the window showed (an old page that sends no signature reloads and shows the tasks again)
   if (typeof sig !== 'string' || !sig) return { ok: false, error: 'reload the page and review the tasks again – the file changed since it was shown' };
@@ -321,8 +364,14 @@ export function approveProject(hub, dir, sig = null) {
 
 /** Main panel: tasks of one project (with the last run of each) and its whole history. */
 export function projectView(hub, dir, now = new Date()) {
-  if (!hub.dirs().includes(dir)) return { dir, name: path.basename(dir), missing: true, schedules: [], runs: [] };
-  const e = hub.engines.get(dir);
+  // 173 e2: the Assistant's folder – the Inbox's automations (home: true; no folder yet = nothing yet, not missing)
+  const home = isAssistantDir(dir);
+  if (home) {
+    const he = hub.engineAt?.(dir);
+    if (!he) return { dir: assistantRaw(), name: 'Assistant', home: true, command: defaultCommand(), commandOk: true, schedules: [], runs: [] };
+    dir = he.projectDir;
+  } else if (!hub.dirs().includes(dir)) return { dir, name: path.basename(dir), missing: true, schedules: [], runs: [] };
+  const e = home ? hub.engineAt(dir) : hub.engines.get(dir);
   if (!e) return { dir, name: path.basename(dir), missing: true, error: fs.existsSync(dir) ? 'the project is still loading' : 'the project folder does not exist', schedules: [], runs: [] }; // no file is fine
   const runs = listRuns(dir);
   const fold = foldMissed(runs);
@@ -362,7 +411,9 @@ export function projectView(hub, dir, now = new Date()) {
   });
   return {
     dir,
-    name: path.basename(dir),
+    name: home ? 'Assistant' : path.basename(dir),
+    ...(home ? { home: true, pending: e.checkApproval() || null } : {}),
+    ...(home && e.pending ? { pendingSig: commandSignature(fileConfig(dir).config || {}) } : {}),
     command: e.command,
     commandOk: commandExists(e.command),
     configError: e.configError,
@@ -416,7 +467,86 @@ export function journalUpdateNow(hub, dir) {
   }
   return { ok: true, action: 'queued' };
 }
+/**
+ * 169 e2 "Build history": entries for the past days (opts: { action: 'start' | 'stop', days, budgetUsd }). The request
+ * goes through journal.backfill like "Update now"; the lock owner (this process or the daemon) picks it up.
+ * → { ok, action, backfill } · { ok:false, error }
+ */
+export function journalBackfillFor(hub, dir, opts = {}) {
+  let e;
+  try {
+    e = engineOf(hub, dir);
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+  const o = opts && typeof opts === 'object' ? opts : {};
+  if (o.action !== 'stop' && !(journalEnabled(e.lastGood?.config) && journalHours() > 0)) return { ok: false, error: 'the journal is off for this project' };
+  try {
+    requestBackfill(dir, { action: o.action === 'stop' ? 'stop' : 'start', days: o.days, budgetUsd: o.budgetUsd });
+    let action = 'queued';
+    if (e.isOwner) action = e.journalStep(new Date()).action;
+    hub.onChange?.();
+    return { ok: true, action, backfill: journalView(dir, { limit: 0 }).backfill };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
 const readJournalError = (dir) => journalView(dir, { limit: 0 }).lastError?.message || null;
+
+/**
+ * 169: the Timeline view – a page of entries with their sources spelled out, the activity not written up yet ("Now", on
+ * the first page) and who writes the next entry. opts: { before, limit } (src/journal.js journalTimeline).
+ */
+export function journalTimelineFor(hub, dir, opts = {}) {
+  let e;
+  try {
+    e = engineOf(hub, dir);
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+  const config = e.lastGood?.config;
+  const enabled = journalEnabled(config) && journalHours() > 0;
+  try {
+    const writer = journalWriter({ agent: mainAgentOf(config), command: e.command, model: journalModel() });
+    const o = opts && typeof opts === 'object' ? opts : {};
+    return { ok: true, ...journalTimeline(dir, { before: typeof o.before === 'string' ? o.before : null, limit: o.limit, enabled, writer }), intervalHours: journalHours() };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
+
+/**
+ * 173: the sources of the Inbox's timeline – every registered project (its newest activity from projectStats, the
+ * journal on / off) + the Assistant's folder when it has a journal or conversations (never created here).
+ */
+export function timelineSources(hub, now = new Date()) {
+  const hours = journalHours() > 0;
+  const out = hub.dirs().map((dir) => {
+    const e = hub.engines.get(dir);
+    let lastActivity = null;
+    try {
+      lastActivity = projectStats(dir, e, now).lastActivity || null;
+    } catch {}
+    return { dir, name: path.basename(dir), enabled: hours && journalEnabled(e?.lastGood?.config), lastActivity };
+  });
+  const a = assistantRaw();
+  if (fs.existsSync(dataPath(a))) out.push({ dir: a, name: 'Assistant', assistant: true, enabled: hours });
+  return out;
+}
+
+/** 173: the timeline of all projects (+ the Assistant's conversations), page by page. opts: { before, limit, project }. */
+export function journalTimelineAllFor(hub, opts = {}) {
+  const o = opts && typeof opts === 'object' ? opts : {};
+  try {
+    const sources = timelineSources(hub);
+    // a filter is one of the sources – never a path the page made up
+    const project = typeof o.project === 'string' && o.project ? o.project : null;
+    if (project && !sources.some((s) => s.dir === project)) return { ok: false, error: 'not a known project' };
+    return { ok: true, ...journalTimelineAll(sources, { before: typeof o.before === 'string' ? o.before : null, limit: o.limit, project }), intervalHours: journalHours() };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
 
 // ---------- 049: main agent + check domek ----------
 
@@ -802,6 +932,10 @@ export function saveTask(hub, dir, editId, values) {
   const c = checkTaskValues(values, { webhook });
   if (!c.ok) return c;
   const v = c.v;
+  // 174: the Inbox's automations run on Claude Code only – domek-control (--all) is given to Claude's runs alone
+  const home = isAssistantDir(dir);
+  if (home && v.agent && v.agent !== 'claude') return { ok: false, field: 'agent', error: 'Inbox automations use Claude Code – they need domek.sh tools' };
+  if (home) v.agent = 'claude'; // saved explicitly: a default agent of the file cannot turn it into another
   try {
     const e = engineOf(hub, dir);
     const cur = (editId && e.schedules.find((x) => x.id === editId)) || {};
@@ -876,7 +1010,7 @@ export function deleteHistoryEntry(dir, runId) {
  * → { ok, runIds } | { ok: false, error }
  */
 export function acceptNote(hub, dir, runId, undo = false) {
-  if (!isKnown(hub, dir)) return { ok: false, error: 'unknown project' };
+  if (!isKnown(hub, dir) && !isAssistantDir(dir)) return { ok: false, error: 'unknown project' };
   const r = findRun(dir, runId);
   if (!r) return { ok: false, error: 'entry not found' };
   if (!r.scheduleId) return { ok: false, error: 'not a run of an automation' };
@@ -1280,12 +1414,15 @@ export function chatEventsFor(dir, chatId, since) {
  */
 export function runDecideFor(hub, dir, runId, requestId, decision) {
   try {
-    if (!isKnown(hub, dir) || isPending(hub, dir)) return { ok: false, error: 'unknown project' };
+    // 174: a run of the Inbox's automations (the Assistant's folder) – its own engine, its approval as "pending"
+    const home = isAssistantDir(dir) ? homeEngine(hub) : null;
+    if (home) dir = home.projectDir;
+    else if (!isKnown(hub, dir) || isPending(hub, dir)) return { ok: false, error: 'unknown project' };
     const r = decideDeferred(dir, runId, typeof requestId === 'string' ? requestId : null, decision);
     if (!r.ok) return r;
     let c = { ok: false };
     try {
-      const engine = hub.engines?.get(dir);
+      const engine = home || hub.engines?.get(dir);
       c = engine ? engine.continueDeferred(runId) : { ok: false, error: 'project not loaded' };
     } catch (e) {
       c = { ok: false, error: e.message };
@@ -1335,6 +1472,152 @@ export async function chatEndFor(hub, dir, chatId) {
     return { ok: false, error: e.message };
   }
 }
+// ---------- the Assistant (168, src/assistant.js) ----------
+
+/** Open the Assistant: its current conversation (started when there is none; fresh: a new one). → { ok, dir, chatId, agent }. */
+export function assistantOpenFor(hub, opts) {
+  try {
+    // 175: preset – a new conversation whose first message (a text of src/assistant.js PRESETS) goes out at once
+    const preset = opts?.preset ?? null;
+    if (preset != null && !assistant.isPreset(preset)) return { ok: false, error: 'unknown preset' };
+    if (preset) {
+      const r = assistant.newAssistantChat();
+      if (!r.ok) return r;
+      hub.onChange?.();
+      armDraftWatchers();
+      const s = chat.chatSend(r.dir, r.chatId, assistant.PRESETS[preset], { onChange: () => hub.onChange?.() });
+      if (s?.ok) hub.onChange?.();
+      return s?.ok ? { ...r, sent: true } : { ...r, sent: false, sendError: s?.error || 'could not send' };
+    }
+    // 170: chatId – one conversation of the left column (it becomes the current one)
+    const r = opts?.fresh ? assistant.newAssistantChat() : opts?.chatId != null ? (validRunId(opts.chatId) ? assistant.useAssistantChat(opts.chatId) : { ok: false, error: 'invalid conversation id' }) : assistant.ensureAssistant();
+    if (r.ok && r.created) hub.onChange?.();
+    if (r.ok) armDraftWatchers(); // its drafts folder can be watched now (e2)
+    return r;
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+}
+/** The Assistant's drafts (pending; all: also the decided ones), newest first. */
+export function assistantDraftsFor(opts) {
+  try {
+    const drafts = assistant.listDrafts({ all: !!opts?.all }).map(assistant.draftView);
+    // e2: the folder and the current conversation – the page knows the Assistant's chat without starting one
+    const chatId = assistant.currentAssistantChat();
+    return { ok: true, drafts, pending: assistant.pendingDraftCount(), ...(chatId ? { dir: assistantRaw(), chatId } : {}) };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+}
+/** Send a draft (edits: { text } | { answers } – changed before sending). */
+export async function assistantDraftApproveFor(hub, id, edits) {
+  try {
+    const r = await assistant.approveDraft(id, edits && typeof edits === 'object' ? edits : null);
+    hub.onChange?.();
+    return r;
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+}
+export function assistantDraftEditFor(hub, id, edits) {
+  try {
+    const r = assistant.editDraft(id, edits);
+    if (r.ok) hub.onChange?.();
+    return r;
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+}
+export function assistantDraftRejectFor(hub, id) {
+  try {
+    const r = assistant.rejectDraft(id);
+    if (r.ok) hub.onChange?.();
+    return r;
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+}
+/**
+ * 170: the Assistant's conversations for the left column (under the Inbox, like a project's sessions) – kept apart
+ * from Active / Recent (never a project, never in "Needs you", automatic tabs or Continue). The same states as a
+ * project's chat in activeView: waiting (an approval) · working (a turn) · open (its turn is done); 177: an ended one
+ * is never listed (closed with End like a project's session – search and the timeline still find it). Shown: the
+ * current conversation and every live one (asks, works, open in a tab of this client, active in the last
+ * chatActiveMinutes) plus the `limit` newest others; more = how many others are left out ("Show more"). Nothing
+ * auto-ends the Assistant's chats, so the idle open ones count against the limit too. Fixed order: newest started first.
+ */
+export const ASSISTANT_SHOW = 3;
+export function assistantChatsView(now = new Date(), opts = {}) {
+  const none = { dir: null, current: null, chats: [], more: 0, total: 0 };
+  const dir = assistantRaw();
+  if (!fs.existsSync(dir)) return none;
+  let runs;
+  try {
+    runs = listRuns(dir);
+  } catch {
+    return none;
+  }
+  const t = now.getTime();
+  const inTabs = openChatIds(opts);
+  const freshMs = chatActiveMinutes() * 60_000;
+  const current = assistant.currentAssistantChat();
+  // listRuns leaves out a chat nobody wrote in – the current one is listed all the same ("+" → it shows at once)
+  if (current && !runs.some((r) => r.id === current)) {
+    try {
+      const r = readRun(dir, current);
+      if (r && r.kind === 'session' && r.mode === 'chat') runs = [...runs, { ...r, id: current }];
+    } catch {}
+  }
+  const all = [];
+  for (const r of runs) {
+    if (r.kind !== 'session' || r.mode !== 'chat') continue;
+    const open = !!r.chat?.open;
+    // 177: an ended conversation leaves the list, like an ended session under its project (the history keeps it)
+    if (!open) continue;
+    const asks = open ? chatApprovals(r).length : 0;
+    const busy = open && chatBusy(r);
+    const lastMs = chat.chatLastActivity(dir, r);
+    const live = open && (asks > 0 || busy || inTabs.has(r.id) || t - lastMs < freshMs);
+    all.push({
+      type: 'chat',
+      assistant: true,
+      dir,
+      project: 'Assistant',
+      runId: r.id,
+      agent: r.agent || 'claude',
+      title: r.prompt || (r.nameLocked && r.name) ? sessionTitle(r) : 'New conversation',
+      state: !open ? 'ended' : asks ? 'waiting' : busy ? 'working' : 'open',
+      open,
+      live: !!live,
+      current: r.id === current,
+      approvals: asks,
+      startedAt: r.startedAt || null,
+      lastAt: lastMs ? new Date(lastMs).toISOString() : null,
+      finishedAt: open ? null : r.finishedAt || null,
+    });
+  }
+  all.sort((a, b) => String(b.startedAt || '').localeCompare(String(a.startedAt || '')) || String(b.runId).localeCompare(String(a.runId)));
+  const limit = Number.isInteger(opts?.assistantLimit) ? Math.max(ASSISTANT_SHOW, Math.min(500, opts.assistantLimit)) : ASSISTANT_SHOW;
+  let others = 0;
+  const chats = all.filter((a) => a.live || a.current || others++ < limit);
+  return { dir, current, chats, more: Math.max(0, others - limit), total: all.length };
+}
+/** 170: the Assistant's conversations (the API of the left column and of the phone's drawer). */
+export function assistantChatsFor(opts) {
+  try {
+    return { ok: true, ...assistantChatsView(new Date(), opts && typeof opts === 'object' ? opts : {}) };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+}
+const pendingDrafts = () => {
+  try {
+    return assistant.pendingDraftCount();
+  } catch {
+    return 0;
+  }
+};
+
 /**
  * External sessions (external.js): the transcript in the chat view, and "continue" = a domek chat with --resume.
  * The callers check that dir is a registered project; the id is validated (and its cwd checked) in external.js.
@@ -1423,7 +1706,7 @@ function liveTitles() {
   };
 }
 /** Open chats (a turn in flight or not) of every approved project, with their pending approvals (mode ask). */
-function eachProjectRuns(hub, fn) {
+function eachProjectRuns(hub, fn, { home = false } = {}) {
   const pend = new Set(snapshotPending(hub));
   for (const dir of hub.dirs()) {
     if (pend.has(dir)) continue; // nothing of a project waiting for approval is trusted yet
@@ -1433,7 +1716,15 @@ function eachProjectRuns(hub, fn) {
     } catch {
       continue;
     }
-    fn(dir, path.basename(dir), runs);
+    fn(dir, path.basename(dir), runs, false);
+  }
+  // 174 (home): + the runs of the Inbox's automations – not the Assistant's conversations (they have their own list
+  // under the Inbox, 170, and their own view)
+  const he = home ? homeEngine(hub) : null;
+  if (he) {
+    try {
+      fn(he.projectDir, HOME_LABEL, listRuns(he.projectDir).filter((r) => r.kind !== 'session'), true);
+    } catch {}
   }
 }
 /** the sleeping terminal sessions of every approved project – [{ dir, run }] (a host adopts them after a restart). */
@@ -1489,13 +1780,13 @@ export function activeView(hub, liveTerms = [], now = new Date(), opts = {}) {
   const termRuns = new Set(liveTerms.filter((x) => x.runId).map((x) => `${x.dir}\n${x.runId}`));
   const named = new Map(); // dir\nrunId → the user's name of a history entry (a live terminal shows it too)
   const sessRuns = new Map(); // dir\nrunId → a session entry (035 e3: a live terminal is titled by its first prompt)
-  eachProjectRuns(hub, (dir, project, runs) => {
-    dirs.add(dir);
+  eachProjectRuns(hub, (dir, project, runs, home) => {
+    if (!home) dirs.add(dir); // (live terminals: of projects only)
     for (const r of runs) {
       if (r.nameLocked && r.name) named.set(`${dir}\n${r.id}`, r.name);
       if (r.kind === 'session') sessRuns.set(`${dir}\n${r.id}`, r);
-      // a session (or run) an agent started over MCP – the row shows who
-      const base = { dir, project, runId: r.id, agent: r.agent || 'claude', startedAt: r.startedAt || null, named: !!r.nameLocked, ...(r.origin?.by === 'mcp' ? { origin: r.origin } : {}) };
+      // a session (or run) an agent started over MCP – the row shows who; 174: home = a run of the Inbox's automations
+      const base = { dir, project, runId: r.id, agent: r.agent || 'claude', startedAt: r.startedAt || null, named: !!r.nameLocked, ...(r.origin?.by === 'mcp' ? { origin: r.origin } : {}), ...(home ? { home: true } : {}) };
       if (r.kind === 'session' && r.mode === 'chat' && r.chat?.open) {
         const asks = chatApprovals(r).length;
         const lastMs = chat.chatLastActivity(dir, r);
@@ -1524,7 +1815,7 @@ export function activeView(hub, liveTerms = [], now = new Date(), opts = {}) {
         active.push({ ...base, type: 'run', title: r.name || 'Run', scheduleId: r.scheduleId ?? null, state: waiting ? 'waiting' : 'working' });
       }
     }
-  });
+  }, { home: true });
   // every live terminal carries lastAt (its last output / input) when known – the left column (139) and the
   // automatic tabs measure idleness from it, not from the session's start
   for (const x of liveTerms) {
@@ -1549,7 +1840,12 @@ export function activeView(hub, liveTerms = [], now = new Date(), opts = {}) {
   const recentMore = Math.max(0, ended - limit);
   // the projects with something in the Inbox – always in the left column's short list
   const inboxDirs = [...new Set(box.items.map((i) => i.dir).filter(Boolean))];
-  return { now: now.toISOString(), active, recent: shown, recentMore, inbox, inboxDirs, newOutputs: box.newOutputs };
+  // 170: the Assistant's conversations – their own list (under the Inbox), not part of active / recent
+  let asst = null;
+  try {
+    asst = assistantChatsView(now, opts);
+  } catch {}
+  return { now: now.toISOString(), active, recent: shown, recentMore, inbox, inboxDirs, newOutputs: box.newOutputs, assistantDrafts: box.assistantDrafts, assistant: asst && asst.dir ? { dir: asst.dir, current: asst.current, chats: asst.chats, more: asst.more } : null };
 }
 
 /**
@@ -1562,7 +1858,10 @@ export function activeView(hub, liveTerms = [], now = new Date(), opts = {}) {
  */
 export function inboxView(hub, liveTerms = []) {
   const items = [];
-  eachProjectRuns(hub, (dir, project, runs) => {
+  let homeRuns = null;
+  eachProjectRuns(hub, (dir, project, runs, home) => {
+    const hm = home ? { home: true } : {}; // 174: an item of the Inbox's automations (the Assistant's folder)
+    if (home) homeRuns = runs;
     for (const r of runs) {
       if (r.kind !== 'session' || r.mode !== 'chat' || !r.chat?.open) continue;
       for (const a of chatApprovals(r)) {
@@ -1574,9 +1873,9 @@ export function inboxView(hub, liveTerms = []) {
       const call = r.kind !== 'session' && r.status === 'waiting_approval' && !deferExpired(r) ? deferredCall(r) : null;
       if (!call) continue;
       const a = { id: call.hash, tool: call.tool, ...describeCall(call.tool, call.input), at: call.at };
-      items.push({ type: 'approval', key: `defer:${r.id}:${call.hash}`, dir, project, source: { kind: 'run', runId: r.id, title: r.name || 'Run', agent: 'claude' }, what: `${a.title || a.tool}`, since: call.at, runId: r.id, deferRun: true, automation: r.name || null, requestId: call.hash, approval: a });
+      items.push({ type: 'approval', key: `defer:${r.id}:${call.hash}`, dir, project, ...hm, source: { kind: 'run', runId: r.id, title: r.name || 'Run', agent: 'claude' }, what: `${a.title || a.tool}`, since: call.at, runId: r.id, deferRun: true, automation: r.name || null, requestId: call.hash, approval: a });
     }
-  });
+  }, { home: true });
   // questions of a live claude in a terminal (any process: the app's own PTYs or serve's)
   const shown = new Set(hub.dirs().filter((d) => !snapshotPending(hub).includes(d)));
   const titleOf = liveTitles();
@@ -1617,20 +1916,54 @@ export function inboxView(hub, liveTerms = []) {
   // dir mapped back to the hub's spelling (io keeps the canonical path), projects waiting for approval left out
   const pend = new Set(snapshotPending(hub));
   const dirs = hub.dirs().filter((d) => !pend.has(d));
-  const byCanon = new Map(dirs.map((d) => [registry.canon(d), d]));
+  // 174: + the Assistant's folder (the Inbox's automations) – its requests and billing stops, labelled as the Inbox's
+  const he = homeEngine(hub);
+  const hd = he ? he.projectDir : null;
+  const ioDirs = hd ? [...dirs, hd] : dirs;
+  const byCanon = new Map(ioDirs.map((d) => [registry.canon(d), d]));
+  const homed = (it) => (hd && it.dir === hd ? { ...it, project: HOME_LABEL, home: true } : it);
   // one card per project whose run was stopped for paid API / extra usage (src/billing.js)
-  items.push(...billingItems(dirs));
-  for (const it of inboxItems({ projects: dirs })) {
+  items.push(...billingItems(ioDirs).map(homed));
+  for (const it of inboxItems({ projects: ioDirs })) {
     if (it.type === 'output') continue; // new outputs are not something to do – the project / run shows them
     const dir = byCanon.get(it.dir);
-    if (dir) items.push({ ...it, dir });
+    if (dir) items.push(homed({ ...it, dir }));
   }
   // an agent signed out for unattended runs (src/preflight.js) – one card for the agent, not one per automation
   for (const [agent, hs] of Object.entries(agentHealth())) {
     if (!hs?.loggedOut) continue;
     items.push({ type: 'agent', key: `agent:${agent}:logged-out`, dir: null, project: null, source: { kind: 'agent', agent, title: AGENT_LABELS[agent] || agent }, agent, what: 'signed out – its automations do not start', reason: hs.reason || null, since: hs.since || null, checkedAt: hs.checkedAt || null });
   }
-  return { items, ...inboxCounts(items) };
+  // 168: drafts of the Assistant waiting for the user – a number next to the counter (cards: the Assistant's view)
+  return { items, ...inboxCounts(items), assistantDrafts: pendingDrafts(), homeSig: homeSignature(hub, homeRuns) };
+}
+
+/**
+ * 174: what the Inbox's Automations card shows, as one short string – its domek.json (mtime, size), its approval,
+ * the engine's automations and its latest runs (id, status, verifier). The page fetches the full projectView of the
+ * Assistant's folder only when this moves (or once a minute for the next-run times), not on every 2.5 s poll.
+ * runs: the folder's non-session runs when already listed (inboxView), else listed here. null = no such folder.
+ */
+export function homeSignature(hub, runs = null) {
+  const e = typeof hub.syncAssistant === 'function' ? hub.syncAssistant() : null;
+  if (!e) return null;
+  let file = '';
+  try {
+    const st = fs.statSync(configPath(e.projectDir));
+    file = `${st.mtimeMs}:${st.size}`;
+  } catch {}
+  let list = runs;
+  if (!list) {
+    try {
+      list = listRuns(e.projectDir).filter((r) => r.kind !== 'session');
+    } catch {
+      list = [];
+    }
+  }
+  const parts = [file, e.pending || '', e.configError || '', e.schedules.map((s) => `${s.id}:${s.enabled ? 1 : 0}`).join(','), list.length, ...list.slice(0, 40).map((r) => `${r.id}:${r.status}:${r.verify?.state || ''}:${r.finishedAt || ''}`)];
+  let h = 0;
+  for (const ch of parts.join('|')) h = (Math.imul(h, 31) + ch.charCodeAt(0)) | 0;
+  return `${list.length}.${(h >>> 0).toString(36)}`;
 }
 
 /**

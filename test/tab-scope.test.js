@@ -31,10 +31,10 @@ test('project scope: the Overview + the tabs of the selected project only, in th
   assert.deepEqual(keys(z.visibleTabs(list, 'overview', '/u/me/empty')), ['overview']);
 });
 
-test('All projects: every window, no Overview; the Inbox joins the selected project’s bar', () => {
+test('All projects: every window, no Overview; the Inbox has its own bar', () => {
   const all = ['all', 'term:1', `file:${N}:README.md`, 'term:2', 'file:out:r1:x.md', `chat:${A}:c1`, 'inbox'];
   assert.deepEqual(keys(z.visibleTabs(list, 'all', A)), all);
-  assert.deepEqual(keys(z.visibleTabs(list, 'inbox', N)), ['overview', `file:${N}:README.md`, 'term:2', 'inbox']);
+  assert.deepEqual(keys(z.visibleTabs(list, 'inbox', N)), ['inbox']); // 182: no tab of the selected project
   assert.deepEqual(keys(z.visibleTabs(list, 'overview', N)), ['overview', `file:${N}:README.md`, 'term:2']); // Inbox tab hidden
   assert.equal(z.allScope({ type: 'all' }), true);
   assert.equal(z.allScope({ type: 'inbox' }), false);
@@ -93,6 +93,61 @@ test('every project remembers its last tab; a closed or moved tab falls back to 
   assert.equal(z.lastTab(list, { [A]: 'term:2' }, A), 'overview'); // not of this project
   assert.equal(z.lastTab(list, {}, A), 'overview');
   assert.equal(z.lastTab(list, null, A), 'overview');
+});
+
+// 182: the Inbox is the "home project" (173) – its bar is the Inbox + the Assistant's conversations (folder H)
+const H = '/u/me/.domek/assistant';
+const homeList = [
+  ...list,
+  { key: `chat:${H}:a1`, type: 'chat', dir: H, id: 'a1' },
+  { key: `chat:${H}:a2`, type: 'chat', dir: H, id: 'a2' },
+];
+const inboxBar = ['inbox', `chat:${H}:a1`, `chat:${H}:a2`];
+
+test('Inbox scope: the Inbox + the Assistant’s conversations, never the selected project’s tabs', () => {
+  assert.deepEqual(keys(z.visibleTabs(homeList, 'inbox', A, H)), inboxBar);
+  assert.deepEqual(keys(z.visibleTabs(homeList, 'inbox', N, H)), inboxBar); // whichever project was selected before
+  // a conversation of the Assistant active (opened from the sidebar or the Inbox): the same bar
+  assert.deepEqual(keys(z.visibleTabs(homeList, `chat:${H}:a2`, A, H)), inboxBar);
+  // the Inbox tab opened after a conversation: still first on the bar (like a project's Overview)
+  const late = [...homeList.filter((t) => t.key !== 'inbox'), { key: 'inbox', type: 'inbox' }];
+  assert.deepEqual(keys(z.visibleTabs(late, `chat:${H}:a1`, N, H)), inboxBar);
+  // without the Inbox tab open: just the conversations
+  const noInbox = homeList.filter((t) => t.key !== 'inbox');
+  assert.deepEqual(keys(z.visibleTabs(noInbox, `chat:${H}:a1`, A, H)), [`chat:${H}:a1`, `chat:${H}:a2`]);
+  assert.equal(z.scopeOf({ type: 'inbox' }, H), 'inbox');
+  assert.equal(z.scopeOf({ type: 'chat', dir: H }, H), 'inbox');
+  assert.equal(z.scopeOf({ type: 'chat', dir: A }, H), 'project');
+  assert.equal(z.scopeOf({ type: 'chat', dir: H }, null), 'project'); // the folder not known yet
+  assert.equal(z.scopeOf({ type: 'all' }, H), 'all');
+  assert.equal(z.isGlobal({ type: 'chat', dir: H }, H), true);
+  assert.equal(z.isGlobal({ type: 'chat', dir: A }, H), false);
+});
+
+test('Inbox scope: the projects’ tabs stay open behind it and come back with their project', () => {
+  // the Assistant's conversations are not on a project's bar, the project's are back
+  assert.deepEqual(keys(z.visibleTabs(homeList, 'term:1', A, H)), ['overview', 'term:1', `chat:${A}:c1`]);
+  // All projects still shows everything
+  assert.equal(z.visibleTabs(homeList, 'all', A, H).length, homeList.length - 1);
+  // a project's last tab survives a visit to the Inbox (Inbox tabs are not remembered)
+  const last = {};
+  z.remember(last, homeList[2], A, H); // term:1
+  z.remember(last, { key: 'inbox', type: 'inbox' }, A, H);
+  z.remember(last, homeList[8], A, H); // an Assistant's conversation
+  assert.deepEqual(J(last), { [A]: 'term:1' });
+  assert.equal(z.lastTab(homeList, last, A), 'term:1');
+});
+
+test('Inbox scope: closing a conversation and Cmd/Ctrl+1..9 stay on the Inbox’s bar', () => {
+  const bar = z.visibleTabs(homeList, `chat:${H}:a2`, A, H);
+  assert.equal(J(z.neighbour(bar, `chat:${H}:a2`)).key, `chat:${H}:a1`);
+  assert.equal(J(z.neighbour(bar, `chat:${H}:a1`)).key, `chat:${H}:a2`);
+  assert.equal(J(z.nthTab(bar, 1)).key, 'inbox');
+  assert.equal(J(z.nthTab(bar, 3)).key, `chat:${H}:a2`);
+  assert.equal(z.nthTab(bar, 4), null);
+  // the only conversation, no Inbox tab: nothing on the bar takes over (app.js then opens the Inbox)
+  const one = z.visibleTabs(homeList.filter((t) => t.key !== 'inbox' && t.key !== `chat:${H}:a2`), `chat:${H}:a1`, A, H);
+  assert.equal(z.neighbour(one, `chat:${H}:a1`), null);
 });
 
 test('the page loads the helper before app.js and serve / the PWA ship it', () => {

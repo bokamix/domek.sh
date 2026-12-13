@@ -21,7 +21,7 @@ import { recordRunLimits } from './limits.js';
 import { guardBefore, guardAfter } from './guard-files.js';
 import { watchBilling, finishBilling } from './billing.js';
 import { runSettingsEnabled, deferEnabled, writeRunSettings, clearRunSettings, readPending, readDecision, writeDecision, claimDeferResume, dropDecision, DEFER_EXPIRE_MS } from './run-settings.js';
-import { prepareRunIO,runIO, inputsDir, ioInstructions, pinnedValue, createRequest, savePrompt, readPrompt, settleIO, undelivered, readAnswer, claimResume, takeAnswers, IO_TOOLS } from './io.js';
+import { prepareRunIO,runIO, inputsDir, ioInstructions, pinnedValue, createRequest, savePrompt, readPrompt, settleIO, undelivered, readAnswer, claimResume, takeAnswers, IO_TOOLS, ASSISTANT_RUN_TOOLS, ASSISTANT_RUN_DENIED } from './io.js';
 
 /** CLI command as [binary, ...leading-args]. */
 export function commandParts(command) {
@@ -324,7 +324,9 @@ export function claudeRunArgs({ projectDir, run, resume, io, pre }) {
   else args.push('--session-id', run.sessionId, '--name', `⏰ ${run.name}`);
   // the run's own tools (no --strict-mcp-config: the user's MCP servers still load); allowed in every permission
   // mode – one comma-joined value, always followed by another flag
-  if (io) args.push('--mcp-config', io.mcpConfig, '--allowedTools', IO_TOOLS.join(','));
+  // 173 e2: + the Assistant's domek-control in a run of its folder (no one to ask about it in -p)
+  if (io) args.push('--mcp-config', io.mcpConfig, '--allowedTools', [...IO_TOOLS, ...(io.assistant ? ASSISTANT_RUN_TOOLS : [])].join(','));
+  if (io?.assistant) args.push('--disallowedTools', ASSISTANT_RUN_DENIED.join(','));
   // a data folder in ~/.domek/projects/ is outside the project – the run's own folders there are added
   // (outbox, its uploads, webhook inputs, the task's pinned copies); never the whole data folder (domek.json, records)
   for (const d of outsideDataDirs(projectDir, run, io)) args.push('--add-dir', d);

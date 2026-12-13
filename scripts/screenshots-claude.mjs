@@ -15,6 +15,8 @@ let input = '';
 let n = 0;
 process.stdin.on('data', (d) => (input += d));
 process.stdin.on('end', async () => {
+  if (/journal/i.test(at('--system-prompt') || '')) return journalEntry();
+  if ((at('--name') || '').includes('check domek')) return review();
   if (a.includes('--json-schema')) return verdict();
   const sid = at('--session-id') || at('--resume');
   await new Promise((r) => setTimeout(r, 2500 + Math.random() * 2000)); // a run that takes a few seconds, not "0 s"
@@ -112,6 +114,33 @@ process.stdin.on('end', async () => {
   }
   return done('Done.', 0.01, 1);
 });
+
+// "Recently" in the project view: the journal entry (src/journal.js, --output-format json, one result line)
+function journalEntry() {
+  out({ type: 'result', subtype: 'success', total_cost_usd: 0.003, structured_output: {
+    title: 'Flaky checkout test fixed, Apple Pay behind a flag',
+    summary: 'The checkout e2e test waited a fixed 500 ms for the payment iframe; it now waits for the Pay button and passes 20/20. The dependency audit found one high issue, but no upgrade PR was opened.',
+    points: ['Apple Pay button added behind a feature flag (#212)', 'orders API retries on 502 from the payment provider', 'path-to-regexp 6.3.0 upgrade still open (ReDoS)'],
+  } });
+}
+
+// "Suggestions" (check domek, src/review.js): a read-only run that ends with proposals as structured output
+async function review() {
+  const sid = at('--session-id');
+  await new Promise((r) => setTimeout(r, 1500));
+  out({ type: 'system', subtype: 'init', session_id: sid, model: 'claude-sonnet-4-6' });
+  const lines = input.split('\n');
+  const ref = (re) => (lines.find((l) => re.test(l)) || '').match(/\[ref=([^\]]+)\]/)?.[1];
+  const audit = ref(/Dependency audit|deps-audit/);
+  const chat = ref(/checkout test|flaky/);
+  out({ type: 'result', subtype: 'success', is_error: false, result: '', total_cost_usd: 0.05, num_turns: 4, duration_ms: 41000, session_id: sid, permission_denials: [], structured_output: {
+    summary: 'Runs and chats mostly finish on their own; the weak spots are permissions for the audit and fixed timeouts in e2e tests.',
+    proposals: [
+      { category: 'permissions', title: 'Let the Dependency audit open its pull request', why: 'The task asks for a PR with the safe upgrades, but gh pr create needs approval in this mode, so the audit only lists them.', evidence: audit ? [audit] : [], change: { kind: 'allowed-tools', scheduleId: 'deps-audit', rule: 'Bash(gh pr create:*)' } },
+      { category: 'instructions', title: 'No fixed timeouts in e2e tests', why: 'The flaky checkout test waited a fixed 500 ms. A line in CLAUDE.md keeps agents from writing new waits like that.', evidence: chat ? [chat] : [], change: { kind: 'file-edit', file: 'CLAUDE.md', diff: '@@ -2 +2,2 @@\n Next.js storefront. Run `npm test` before every commit.\n+In e2e tests wait for an element, never page.waitForTimeout().\n' } },
+    ],
+  } });
+}
 
 function verdict() {
   const v = (status, summary, steps, suggestions = []) => out({ type: 'result', subtype: 'success', total_cost_usd: 0.002, structured_output: { status, summary, steps, suggestions } });

@@ -5,6 +5,45 @@ and the project uses [Semantic Versioning](https://semver.org/) (while in 0.x: m
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-13
+
+### Added
+- **The Assistant in the Inbox.** One chat that sees every project and its sessions: ask what is going on, search past
+  sessions, get a session summarized or have a message written to it. Nothing reaches a session on its own – messages,
+  answers and new sessions wait as drafts you Send, Edit or Cancel. Its conversations sit under the Inbox in the left
+  column and close like a project's sessions.
+- **"What next?"** – one click starts a new Assistant conversation that sums up your open sessions and recent runs and
+  suggests the next 3–5 steps.
+- **Project timeline.** The project's Overview now shows what happened day by day – conversations, automation runs
+  and commits, written up by the project's default agent. "Build history" fills in up to 30 days back, with a cost
+  limit and a Stop button.
+- **The Inbox is your home project.** A greeting, a timeline across all projects and the Assistant, and automations
+  of its own (Claude Code with the domek.sh tools) – e.g. "every day at 9:00, summarize what happened in all
+  projects". Their questions and approvals show up in Needs you.
+- **What's new** – this page: the app opens it once after an update; it is always one click away.
+
+### Changed
+- **Projects in the left column are alphabetical** and stay in place; a project idle for 7 days moves under
+  "Show more". Sessions under a project keep a stable order too.
+- **macOS: the app is called domek.sh** in the menu bar, the Dock and Cmd+Tab.
+- **The Inbox has its own tabs** – the Inbox and your Assistant conversations; a project's tabs stay open in the
+  background and come back when you pick the project.
+- **Messages follows Claude Code after `/clear`, `/resume` and compaction** – it switches to the current
+  conversation with a "New conversation" divider, and a "Working in background" bar shows agents still running after
+  the turn ended.
+- **One meaning for every state.** A failed run is shown as failed everywhere, even when the verifier passed; a run that
+  finished with a warning is "done – check this" (⚠) everywhere.
+- **Errors in plain words.** Errors and dialogs say what happened and what to do; the technical details sit under
+  "Details". The Agents screen got clearer cards and a "Connect domek.sh tools" button.
+
+### Fixed
+- The "was updated – Restart" bar can be clicked in the desktop app (the window's drag area no longer covers it).
+- Resizing the left column or a panel always ends cleanly; the terminal resizes once, when you let go.
+- End session after a lost connection to the server really ends the session, without a false "ended".
+- A sub-agent that has handed back its report no longer hangs as "waiting"; a session silent for 2 hours shows as
+  "no news" instead.
+- An Assistant draft saved right after the app started watching no longer gets lost on macOS.
+
 ## [0.0.2] - 2026-12-09
 
 ### Added
@@ -40,5 +79,6 @@ and the project uses [Semantic Versioning](https://semver.org/) (while in 0.x: m
 - **Report a bug** builds a report locally (secrets and paths masked), lets you review it and opens a GitHub issue –
   nothing is sent by the app. Local diagnostic logs in `~/.domek/logs` (no message content).
 
-[Unreleased]: https://github.com/bokamix/domek.sh/compare/v0.0.2...HEAD
+[Unreleased]: https://github.com/bokamix/domek.sh/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/bokamix/domek.sh/compare/v0.0.2...v0.1.0
 [0.0.2]: https://github.com/bokamix/domek.sh/releases/tag/v0.0.2

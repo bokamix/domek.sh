@@ -12,6 +12,7 @@ import { ensureDaemon, daemonPid, ensureServe, stopDaemon, stopAutoServe } from 
 import { watchCode, recordProcess, runningProcesses, codeStale, diskStamp, startStamp } from '../src/codestamp.js';
 import { startAutoUpdates } from '../src/auto-update.js';
 import { updateActions } from '../src/update-actions.js';
+import { whatsNew } from '../src/whats-new.js';
 import * as data from './data.js';
 import * as term from './terminal.js';
 import { envVar, APP_NAME, LEGACY_APP_NAMES } from '../src/brand.js';
@@ -19,11 +20,12 @@ import { createRemoteTerms, annotateRemote } from '../src/remote-terms.js';
 import * as diag from '../src/diag.js';
 import { createInboxEvents } from '../src/inbox-events.js';
 import { watchShell, shellDirs } from '../src/shell-watch.js';
+import { watchDrafts } from '../src/assistant-watch.js';
 
 // local diagnostic logs (~/.domek/logs): crashes, IPC errors and timings, memory, the renderer's reports
 diag.initDiag({ proc: 'desktop-main', memory: true });
 // IPC methods that are slow by nature (other programs, dialogs, the network) – "slow" only past 10 s
-const IPC_SLOW_BY_NATURE = /^ccs:(runUpdate|stopOldProcesses|updateStatus|hermesSubagents|setHermesSubagents|agents|reviewStart|journalUpdate|pickFolder|diagExport|bugReport|bugSaveDiagnostics|outputOpen|startDaemon|rescan)$/;
+const IPC_SLOW_BY_NATURE = /^ccs:(runUpdate|stopOldProcesses|updateStatus|hermesSubagents|setHermesSubagents|agents|reviewStart|journalUpdate|journalTimeline|journalTimelineAll|journalBackfill|pickFolder|diagExport|bugReport|bugSaveDiagnostics|outputOpen|startDaemon|rescan)$/;
 
 // when `domek serve` hosts the shared sessions, the app's terminals live there (the same PTY as `domek claude` and
 // the phone); without it the app keeps its own PTYs as before
@@ -429,6 +431,10 @@ function wireIpc() {
   const notKnown = { ok: false, error: 'unknown project' };
   /** Methods that act on a project: refused for folders that are not registered projects. */
   const onProject = (fn) => (e, dir, ...rest) => (known(dir) ? fn(e, dir, ...rest) : notKnown);
+  // 168: the chat methods also take the Assistant's folder (a chat outside the projects, src/assistant.js)
+  const onChat = (fn) => (e, dir, ...rest) => (known(dir) || data.isAssistantDir(dir) ? fn(e, dir, ...rest) : notKnown);
+  // 173 e2: the automations and their runs also take the Assistant's folder (the Inbox's automations) – one spelling
+  const onTask = (fn) => (e, dir, ...rest) => (known(dir) ? fn(e, dir, ...rest) : data.isAssistantDir(dir) ? fn(e, data.homeKey(), ...rest) : notKnown);
 
   handle('ccs:initial', () => ({ select, screenshot: !!SHOT }));
   handle('ccs:setTheme', (_e, mode) => {
@@ -453,16 +459,16 @@ function wireIpc() {
   });
   // history entries hosted by a live PTY of this app get live: <pty id> (● live, "Open terminal" = attach)
   handle('ccs:project', async (_e, dir) => annotateRemote(term.termHost(hub).annotateProject(projectView(hub, dir)), await remote.list()));
-  handle('ccs:run', async (_e, dir, runId) => (known(dir) ? annotateRemote(term.termHost(hub).annotateRun(dir, runView(dir, runId)), await remote.list(), dir) : null));
-  handle('ccs:runNow', onProject((_e, dir, id) => runNow(hub, dir, id)));
-  handle('ccs:setEnabled', onProject((_e, dir, id, enabled) => toggleEnabled(hub, dir, id, !!enabled)));
+  handle('ccs:run', async (_e, dir, runId) => (known(dir) || data.isAssistantDir(dir) ? ((dir = known(dir) ? dir : data.homeKey()), annotateRemote(term.termHost(hub).annotateRun(dir, runView(dir, runId)), await remote.list(), dir)) : null));
+  handle('ccs:runNow', onTask((_e, dir, id) => runNow(hub, dir, id)));
+  handle('ccs:setEnabled', onTask((_e, dir, id, enabled) => toggleEnabled(hub, dir, id, !!enabled)));
   // task form
   handle('ccs:formOptions', () => data.FORM_OPTIONS);
   handle('ccs:preview', (_e, text) => data.previewSchedule(text));
-  handle('ccs:taskForm', onProject((_e, dir, id) => data.taskForm(hub, dir, id)));
-  handle('ccs:saveTask', onProject((_e, dir, editId, values) => data.saveTask(hub, dir, editId, values || {})));
+  handle('ccs:taskForm', onTask((_e, dir, id) => data.taskForm(hub, dir, id)));
+  handle('ccs:saveTask', onTask((_e, dir, editId, values) => data.saveTask(hub, dir, editId, values || {})));
   // opts.deleteFiles: also .domek/files/<id>/ (files pinned to the task – the page asks first)
-  handle('ccs:deleteTask', onProject(async (_e, dir, id, opts) => {
+  handle('ccs:deleteTask', onTask(async (_e, dir, id, opts) => {
     const r = data.deleteTask(hub, dir, id);
     if (r.ok && opts?.deleteFiles === true) (await import('../src/taskfiles.js')).removeTaskFiles(dir, id);
     return r;
@@ -472,18 +478,21 @@ function wireIpc() {
   handle('ccs:cloneSchedule', onProject((_e, dir, id, opts) => (opts?.toDir == null || known(opts.toDir) ? data.cloneTask(hub, dir, id, opts || {}) : notKnown)));
   // history
   handle('ccs:journalUpdate', onProject((_e, dir) => data.journalUpdateNow(hub, dir)));
+  handle('ccs:journalTimeline', onProject((_e, dir, opts) => data.journalTimelineFor(hub, dir, opts))); // 169
+  handle('ccs:journalTimelineAll', (_e, opts) => data.journalTimelineAllFor(hub, opts)); // 173: the Inbox's timeline
+  handle('ccs:journalBackfill', onProject((_e, dir, opts) => data.journalBackfillFor(hub, dir, opts))); // 169 e2: Build history
   // main agent + check domek
   handle('ccs:setMainAgent', onProject((_e, dir, agent) => data.setMainAgentFor(hub, dir, agent)));
   handle('ccs:reviewStart', onProject((_e, dir) => data.reviewStartFor(hub, dir)));
   handle('ccs:reviewAct', onProject((_e, dir, proposalId, action) => data.reviewActFor(hub, dir, proposalId, action)));
-  handle('ccs:deleteRun', onProject((_e, dir, runId) => data.deleteHistoryEntry(dir, runId)));
-  handle('ccs:acceptNote', onProject((_e, dir, runId, undo) => data.acceptNote(hub, dir, runId, !!undo))); // 069 J
+  handle('ccs:deleteRun', onTask((_e, dir, runId) => data.deleteHistoryEntry(dir, runId)));
+  handle('ccs:acceptNote', onTask((_e, dir, runId, undo) => data.acceptNote(hub, dir, runId, !!undo))); // 069 J
   // a session hosted by domek serve is renamed there (its live terminal's title too); else here
   handle('ccs:renameSession', onProject(async (_e, dir, ref, name) => (await remote.rename(dir, ref, name)) || term.termHost(hub).renameSession(dir, ref, name)));
-  handle('ccs:stopRun', onProject((_e, dir, runId) => term.termHost(hub).stopRun(dir, runId))); // a kept terminal of this app ends here
+  handle('ccs:stopRun', onTask((_e, dir, runId) => term.termHost(hub).stopRun(dir, runId))); // a kept terminal of this app ends here
   handle(
     'ccs:copyResume',
-    onProject(async (_e, dir, runId) => {
+    onTask(async (_e, dir, runId) => {
       const r = data.resumeCommandFor(dir, runId);
       if (r.ok) await clipboard.writeText(r.command); // Electron 44+: Promise-based (await also works on the old sync API)
       return r;
@@ -521,7 +530,7 @@ function wireIpc() {
     const v = viewerOf(e);
     const sz = size && typeof size === 'object' ? size : null;
     // an agent's installer / sign-in runs in this app's own PTY (this Mac, not a project's shared session)
-    if (remote.available() && kind !== 'agent-install' && kind !== 'agent-login') {
+    if (remote.available() && kind !== 'agent-install' && kind !== 'agent-login' && kind !== 'agent-connect') {
       const r = await remote.open(v.key, v.send, dir, kind, ref, sz);
       // unreachable, or a serve of one project (--dir) that does not know this one → the app's own PTY
       if (r.ok || !(r.unreachable || r.error === 'unknown project')) return r;
@@ -539,7 +548,15 @@ function wireIpc() {
   on('pty:write', (e, id, d) => (mine(e, id) ? remote.write(e.sender.id, id, d) : host.write(e.sender.id, id, d)));
   on('pty:resize', (e, id, cols, rows) => (mine(e, id) ? remote.resize(e.sender.id, id, cols, rows) : host.resize(e.sender.id, id, cols, rows)));
   on('pty:detach', (e, id) => (mine(e, id) ? remote.detach(e.sender.id, id) : host.detach(e.sender.id, id)));
-  on('pty:kill', (e, id) => (mine(e, id) ? remote.kill(e.sender.id, id) : host.kill(e.sender.id, id)));
+  on('pty:kill', (e, id) => {
+    if (mine(e, id)) return remote.kill(e.sender.id, id);
+    // 166: a terminal of the serve this page is not attached to (any more – its connection was lost): attached, then ended
+    if (typeof id === 'string' && !host.terms.has(id) && remote.available()) {
+      const v = viewerOf(e);
+      return void remote.end(v.key, v.send, id).catch(() => {});
+    }
+    host.kill(e.sender.id, id);
+  });
   handle('pty:messages', (e, id, since) => (mine(e, id) ? remote.messages(e.sender.id, id, since) : host.messages(e.sender.id, id, since)));
   handle('pty:subagent', (e, id, agentId) => (mine(e, id) ? remote.subagent(e.sender.id, id, agentId) : host.subagent(e.sender.id, id, agentId)));
   // the page shows this terminal now; the Inbox's reply / answer to a question (a session of this app or of the serve)
@@ -587,7 +604,7 @@ function wireIpc() {
   handle('ccs:answerInput', async (_e, runId, rid, answer) => (await ioApi()).answerInput(hub, runId, rid, answer));
   handle('ccs:answerUpload', async (_e, runId, rid, name, bytes, text) => (await ioApi()).uploadAnswer(hub, runId, rid, name, bytes ? Buffer.from(bytes) : null, text));
   handle('ccs:markOutputSeen', async (_e, runId, name) => (await ioApi()).markOutputSeen(hub, runId, name));
-  handle('ccs:paidApiDecide', async (_e, dir, allow) => (hub.dirs().includes(dir) ? (await import('../src/billing.js')).decidePaidApi(dir, allow === true) : { ok: false, error: 'unknown project' })); // 093
+  handle('ccs:paidApiDecide', async (_e, dir, allow) => (hub.dirs().includes(dir) || data.isAssistantDir(dir) ? (await import('../src/billing.js')).decidePaidApi(hub.dirs().includes(dir) ? dir : data.homeKey(), allow === true) : { ok: false, error: 'unknown project' })); // 093 · 174: + the Inbox's automations
   handle('ccs:dismissMissing', async (_e, runId, name) => (await ioApi()).dismissMissing(hub, runId, name));
   // preview: images as data: URLs (the window's CSP allows data: images), text as text, PDF / other files open outside
   handle('ccs:outputPreview', async (_e, runId, name) => {
@@ -619,18 +636,26 @@ function wireIpc() {
   // chat sessions (src/chat.js) – the same as the domek serve API
   handle('ccs:chatOptions', () => data.CHAT_OPTIONS);
   handle('ccs:chatStart', onProject((_e, dir, opts) => data.chatStartFor(hub, dir, opts)));
-  handle('ccs:chatSend', onProject((_e, dir, chatId, text) => data.chatSendFor(hub, dir, chatId, text)));
-  handle('ccs:chatEvents', onProject((_e, dir, chatId, since) => data.chatEventsFor(dir, chatId, since)));
-  handle('ccs:chatDecide', onProject((_e, dir, chatId, requestId, decision) => data.chatDecideFor(hub, dir, chatId, requestId, decision)));
+  handle('ccs:chatSend', onChat((_e, dir, chatId, text) => data.chatSendFor(hub, dir, chatId, text)));
+  handle('ccs:chatEvents', onChat((_e, dir, chatId, since) => data.chatEventsFor(dir, chatId, since)));
+  handle('ccs:chatDecide', onChat((_e, dir, chatId, requestId, decision) => data.chatDecideFor(hub, dir, chatId, requestId, decision)));
   handle('ccs:termDecide', (_e, key, requestId, decision) => data.termDecideFor(hub, key, requestId, decision));
-  handle('ccs:chatStop',onProject((_e, dir, chatId) => data.chatStopFor(hub, dir, chatId)));
-  handle('ccs:chatEnd', onProject((_e, dir, chatId) => data.chatEndFor(hub, dir, chatId)));
+  handle('ccs:chatStop', onChat((_e, dir, chatId) => data.chatStopFor(hub, dir, chatId)));
+  handle('ccs:chatEnd', onChat((_e, dir, chatId) => data.chatEndFor(hub, dir, chatId)));
+  // 168: the Assistant – open (→ { dir, chatId } for the chat view), its drafts and Send / Edit / Cancel
+  handle('ccs:assistantOpen', (_e, opts) => data.assistantOpenFor(hub, opts));
+  handle('ccs:assistantDrafts', (_e, opts) => data.assistantDraftsFor(opts));
+  handle('ccs:assistantChats', (_e, opts) => data.assistantChatsFor(opts)); // 170
+  handle('ccs:assistantDraftApprove', (_e, id, edits) => data.assistantDraftApproveFor(hub, id, edits));
+  handle('ccs:assistantDraftEdit', (_e, id, edits) => data.assistantDraftEditFor(hub, id, edits));
+  handle('ccs:assistantDraftReject', (_e, id) => data.assistantDraftRejectFor(hub, id));
   // sessions of the folder started outside domek (src/external.js)
   handle('ccs:externalSession', onProject((_e, dir, agent, id, since) => data.externalSessionFor(dir, agent, id, since)));
-  handle('ccs:subagentThread', onProject((_e, dir, kind, ref, agentId) => data.subagentThreadFor(dir, kind, ref, agentId)));
+  handle('ccs:subagentThread', onChat((_e, dir, kind, ref, agentId) => data.subagentThreadFor(dir, kind, ref, agentId)));
   handle('ccs:externalContinue', onProject((_e, dir, agent, id, text, opts) => data.externalContinueFor(hub, dir, agent, id, text, opts)));
   // "Update available" badge (src/update-actions.js – the same as domek serve)
   handle('ccs:updateStatus', () => updates.updateStatus());
+  handle('ccs:whatsNew', () => whatsNew({ runs: startStamp().version })); // 176: CHANGELOG.md of this copy
   handle('ccs:dismissUpdate', (_e, version) => updates.dismissUpdate(version));
   handle('ccs:runUpdate', () => updates.runUpdate());
   handle('ccs:restartApp', () => updates.restartApp());
@@ -752,8 +777,8 @@ function wireIpc() {
   const uploads = () => import('../src/uploads.js');
   // files pinned to an automation (src/taskfiles.js) → <data>/files/<task>/
   const taskfiles = () => import('../src/taskfiles.js');
-  handle('ccs:taskFiles', onProject(async (_e, dir, id) => (await taskfiles()).taskFiles(dir, id)));
-  handle('ccs:deleteTaskFile', onProject(async (_e, dir, id, name) => (await taskfiles()).deleteTaskFile(dir, id, name)));
+  handle('ccs:taskFiles', onTask(async (_e, dir, id) => (await taskfiles()).taskFiles(dir, id)));
+  handle('ccs:deleteTaskFile', onTask(async (_e, dir, id, name) => (await taskfiles()).deleteTaskFile(dir, id, name)));
   handle('ccs:pickTaskFiles', onProject(async (_e, dir, id) => {
     const tf = await taskfiles();
     if (!tf.findTask(dir, id)) return { ok: false, error: 'no such task' };
@@ -960,6 +985,8 @@ app.whenReady().then(() => {
       win?.webContents.send('ccs:changed');
     }, 300);
   };
+  // 168 e2: a draft of the Assistant (its domek-control is another process) → the page refreshes at once
+  watchDrafts(() => hub?.onChange?.());
   wireIpc();
   installMenu();
   createWindow();

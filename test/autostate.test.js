@@ -83,6 +83,37 @@ test('runVerdict: delivered and remarks are separate; stopped and timeout are no
   assert.equal(outcome({ status: 'stopped' }), 'stopped');
 });
 
+test('180: one run state – error wins over the verifier, a remark is warning (⚠), the same in hub and autostate', () => {
+  const V = (status) => ({ state: 'done', status, summary: `verifier says ${status}` });
+  const cases = [
+    [{ status: 'error', error: 'error_during_execution', verify: V('done') }, 'error'], // error + pass
+    [{ status: 'error', error: 'error_during_execution', verify: V('warning') }, 'error'], // error + warn
+    [{ status: 'success', result: 'ok', verify: V('warning') }, 'warning'], // ok + warn
+    [{ status: 'success', result: 'ok', verify: V('done') }, 'done'], // ok + pass
+    [{ status: 'running' }, 'running'],
+    [{ status: 'success', result: 'ok' }, 'done'],
+    [{ status: 'success', result: 'ok', verify: V('error') }, 'error'],
+    [{ status: 'interrupted', verify: V('done') }, 'error'],
+    [{ status: 'success', result: 'ok', verify: { ...V('warning'), accepted: true } }, 'done'], // "Not a problem" – plain done
+    [{ status: 'success', verify: { state: 'checking' } }, 'checking'],
+    [{ status: 'waiting_input' }, 'waiting'],
+    [{ status: 'waiting_approval' }, 'waiting'],
+    [{ status: 'waiting_limit' }, 'missed'],
+    [{ status: 'blocked_config' }, 'missed'],
+    [{ status: 'skipped' }, 'missed'],
+    [{ status: 'stopped' }, 'stopped'],
+  ];
+  for (const [r, want] of cases) {
+    assert.equal(A.runOutcome(r), want, JSON.stringify(r));
+    assert.equal(outcome(r), want, `hub.outcome ${JSON.stringify(r)}`);
+  }
+  // the automation's status line and its bar read the same run the same way
+  const errPass = A.runVerdict(cases[0][0]);
+  assert.equal(errPass.state, 'failed');
+  const okWarn = A.runVerdict(cases[2][0]);
+  assert.deepEqual([okWarn.state, !!okWarn.note], ['done', true]);
+});
+
 test('similarNotes: the same remark in other words (path folder or shared words); different remarks are not', () => {
   const a = 'The agent saved a helper script to ~/.hermes/cache/scratch/review.py, outside the allowed folders.';
   const b = 'Rule broken: scratch script written in ~/.hermes/cache/scratch/x.py';
@@ -120,7 +151,7 @@ test('taskState: missed + catch-up are one entry, runCount = entries, last resul
   assert.deepEqual(st.history.map((h) => h.notes), [true, true, false, false, true]);
   assert.equal(st.history[3].missedCount, 1);
   assert.equal(st.status, 'notes');
-  assert.match(st.line, /^Done today 07:00 · Daily · 1 remark$/);
+  assert.match(st.line, /^Done today 07:00 – check this · Daily$/);
   assert.deepEqual(st.lastResult, { id: 'r7', at: runs[0].startedAt, when: 'today 07:00', text: 'Daily' });
   assert.equal(st.last.delivered, true);
   assert.match(st.last.note, /scratch/);

@@ -1,15 +1,17 @@
 // Which projects the left column (and the phone's drawer – the same list) shows at once – pure, no DOM.
 // A classic script like tab-scope.js: the page gets window.zbProjSplit, the tests load it with node:vm.
-//  - Active = something happened in the project in the last 48 h: a run (manual, scheduled, webhook), a session of any
-//    agent, a chat turn (snapshot: lastActivity), or a live / recent session the Active list knows about.
-//  - Always shown, whatever the time: the selected project, a project with a live session or a running automation,
-//    with an item in the Inbox, waiting for approval (found on disk), pinned (★ – the user asked for it), added in the
-//    last 48 h, or whose latest warning / failure is from the last 48 h (an older one does not keep it on top –
-//    its ⚠ / ✗ count of 7 days still shows once the list is expanded).
-//  - The rest goes under "Show more (N)", in the same order as the list. Nothing active: the 3 most recent projects.
+// 172: the list is alphabetical (the shown name, case and accents ignored) – a state change or new activity never moves
+// a row; a project only crosses between the top and "Show more" when it passes the ACTIVE_DAYS line.
+//  - Active = something happened in the project in the last ACTIVE_DAYS (7) days: a run (manual, scheduled, webhook),
+//    a session of any agent, a chat turn (snapshot: lastActivity), or a live / recent session the Active list knows.
+//  - Always shown, whatever the time: the selected project, a project with a live / open session or a running
+//    automation, with an item in the Inbox, waiting for approval (found on disk), pinned (★ – the user asked for it)
+//    or added in the last ACTIVE_DAYS.
+//  - The rest goes under "Show more (N)", alphabetical too. Nothing active: the 3 most recent projects.
 //  - A filter text searches every project (the split is ignored).
 (function (root) {
-  const WINDOW_MS = 48 * 3600e3;
+  const ACTIVE_DAYS = 7;
+  const WINDOW_MS = ACTIVE_DAYS * 24 * 3600e3;
   const MIN_SHOWN = 3;
   const ms = (v) => {
     const t = Date.parse(v || '');
@@ -27,8 +29,7 @@
     if (p.pending && p.hasConfig !== false) return 'pending'; // a folder without automations waiting for approval is not urgent
     if (o.pinned?.has?.(p.dir)) return 'pinned';
     if (now - ms(p.addedAt) < WINDOW_MS) return 'added';
-    if (p.lastProblem && now - ms(p.lastProblem.startedAt) < WINDOW_MS) return 'problem';
-    if (now - lastSeen(p, extra) < WINDOW_MS) return 'active';
+    if (now - lastSeen(p, extra) < WINDOW_MS) return 'active'; // a warning / failure is a run – activity too
     return null;
   }
   /**
@@ -43,7 +44,7 @@
     if (q) return { list: ps.filter((p) => String(p.name || '').toLowerCase().includes(q) || String(p.dir || '').toLowerCase().includes(q)), more: 0, expanded: false, short: new Set(), filtered: true };
     const short = new Set(ps.filter((p) => reason(p, o, now, o.seen)).map((p) => p.dir));
     if (!short.size) {
-      // nothing in 48 h: the few most recent ones, so the column is never empty
+      // nothing in ACTIVE_DAYS: the few most recent ones, so the column is never empty
       [...ps].sort((a, b) => lastSeen(b, o.seen) - lastSeen(a, o.seen)).slice(0, MIN_SHOWN).forEach((p) => short.add(p.dir));
     }
     const more = ps.length - short.size;
@@ -51,17 +52,13 @@
     return { list: expanded ? ps : ps.filter((p) => short.has(p.dir)), more, expanded, short, filtered: false };
   }
   /**
-   * the display order – pinned (★) first, then the newest activity first (lastSeen: runs, chats, agents' sessions
-   * outside domek.sh, Active / Recent rows); a tie or no activity → by name, then by folder. Deterministic, so a refresh
-   * with the same data gives the same order (no jumping rows); the selected project keeps its place.
-   * o: { pinned: Set<dir>, seen: Map<dir, ms> }
+   * 172: the display order – alphabetical by the shown name (localeCompare, sensitivity base: case and accents
+   * ignored, Polish letters in place), a tie → by folder. Nothing else (state, activity, ★) moves a row.
    */
-  function order(projects, o = {}) {
+  function order(projects) {
     const ps = Array.isArray(projects) ? projects : [];
-    const pin = (p) => (o.pinned?.has?.(p.dir) ? 1 : 0);
-    const t = new Map(ps.map((p) => [p.dir, lastSeen(p, o.seen)]));
-    const nm = (p) => String(p.name || '').toLowerCase();
-    return [...ps].sort((a, b) => pin(b) - pin(a) || t.get(b.dir) - t.get(a.dir) || (nm(a) < nm(b) ? -1 : nm(a) > nm(b) ? 1 : 0) || (a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0));
+    const nm = (p) => String(p.name || p.dir?.split('/').filter(Boolean).pop() || '');
+    return [...ps].sort((a, b) => nm(a).localeCompare(nm(b), undefined, { sensitivity: 'base' }) || (a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0));
   }
   /** The newest moment per project from the Active / Recent lists (state.act) – a live chat's turn, an ended session. */
   function seenFromActivity(act) {
@@ -73,7 +70,7 @@
     }
     return m;
   }
-  root.zbProjSplit = { split, order, lastSeen, reason, seenFromActivity, WINDOW_MS, MIN_SHOWN };
+  root.zbProjSplit = { split, order, lastSeen, reason, seenFromActivity, ACTIVE_DAYS, WINDOW_MS, MIN_SHOWN };
 })(typeof window !== 'undefined' ? window : globalThis);
 
 // the "By project" sessions layout (the default; Settings → Appearance → Sessions layout, pref `sessionsLayout`)
@@ -113,7 +110,8 @@
 
   /**
    * An idle / open / sleeping session untouched for at least staleMs is considered stale idle:
-   * still kept under its project, but folded by default so it does not compete with live work.
+   * the Overview / Catch up "Older idle" section (groupCatchup) and the auto tabs (wantsTab) use it; the left column's
+   * project tree does not (164: every open session stays visible there).
    */
   function isStaleIdle(a, now = Date.now(), staleMs = STALE_IDLE_MS) {
     if (!a || isUrgent(a) || isWorking(a)) return false;
@@ -144,23 +142,42 @@
     );
   }
 
-  /** Count live, non-sleeping, non-stale AI agent sessions in a list of same-project items. */
-  function countActiveAgents(items, now = Date.now(), staleMs = STALE_IDLE_MS) {
+  /** When the session started (startedAt / since) – fixed for its whole life, unlike lastAt. */
+  function startAt(a) {
+    return Math.max(ms(a?.startedAt), ms(a?.since));
+  }
+
+  const sessKey = (a) => `${a?.type || ''}:${a?.runId || a?.pty || ''}`;
+
+  /**
+   * 164: the fixed order of sessions under a project – the newest started on top, a tie → title, then key.
+   * State and lastAt never move a row (the dot / the look of the row says the state).
+   */
+  function sortByStart(list) {
+    return [...list].sort(
+      (a, b) =>
+        startAt(b) - startAt(a) ||
+        String(a.title || '').localeCompare(String(b.title || '')) ||
+        (sessKey(a) < sessKey(b) ? -1 : sessKey(a) > sessKey(b) ? 1 : 0),
+    );
+  }
+
+  /** Count open, non-sleeping AI agent sessions in a list of same-project items (age does not matter, 164). */
+  function countActiveAgents(items) {
     let n = 0;
     for (const a of items) {
-      if (isAgentSession(a) && a.state !== 'sleeping' && !isStaleIdle(a, now, staleMs)) n++;
+      if (isAgentSession(a) && a.state !== 'sleeping') n++;
     }
     return n;
   }
 
   /**
    * Build the grouped sidebar / mobile Projects model from the active list.
-   * o: { now, selected, expandedMap (plain object dir -> bool), visibleDirs (iterable), staleMs }
+   * o: { now, selected, expandedMap (plain object dir -> bool), visibleDirs (iterable) }
+   * 164: every open session stays visible under its project, in sortByStart order; no folding by age.
    */
   function groupByProject(active, o = {}) {
     const list = Array.isArray(active) ? active : [];
-    const now = o.now ?? Date.now();
-    const staleMs = o.staleMs ?? STALE_IDLE_MS;
     const selected = o.selected || null;
     const expMap = o.expandedMap && typeof o.expandedMap === 'object' ? o.expandedMap : {};
     const visible = o.visibleDirs ? new Set(o.visibleDirs) : null;
@@ -177,33 +194,25 @@
     const orphans = [];
 
     for (const [dir, items] of raw.entries()) {
-      const sorted = sortItems(items, now, staleMs);
-      const freshItems = [];
-      const staleItems = [];
+      const sorted = sortByStart(items);
       let urgent = 0;
       let working = 0;
 
       for (const a of sorted) {
         if (isUrgent(a)) urgent++;
         if (isWorking(a)) working++;
-        if (isStaleIdle(a, now, staleMs)) staleItems.push(a);
-        else freshItems.push(a);
       }
 
-      const activeAgents = countActiveAgents(sorted, now, staleMs);
+      const activeAgents = countActiveAgents(sorted);
       const hasOverride = Object.prototype.hasOwnProperty.call(expMap, dir);
-      // open by default when something there is not 2 h+ idle (urgent / working are never stale) or it is selected
-      const expanded = hasOverride ? !!expMap[dir] : dir === selected || freshItems.length > 0;
+      // 164: open by default whenever it has sessions (their age does not fold it); the user's own fold stays
+      const expanded = hasOverride ? !!expMap[dir] : dir === selected || sorted.length > 0;
 
       const group = {
         dir,
         items: sorted,
-        freshItems,
-        staleItems,
         urgent,
         working,
-        fresh: freshItems.length,
-        stale: staleItems.length,
         activeAgents,
         sharedWarning: activeAgents >= 2,
         expanded,
@@ -214,7 +223,7 @@
     }
 
     // the "Needs you" strip is needsYou(active) – the app builds it apart (renderLive), the groups here
-    return { byDir, orphans: sortItems(orphans, now, staleMs) };
+    return { byDir, orphans: sortByStart(orphans) };
   }
 
   /**
@@ -262,7 +271,7 @@
       .map((g) => {
         const sorted = sortItems(g.items, now, staleMs);
         const key = g.dir || g.project || '';
-        const activeAgents = countActiveAgents(allByDir.get(key) || sorted, now, staleMs);
+        const activeAgents = countActiveAgents(allByDir.get(key) || sorted);
         const working = sorted.filter(isWorking).length;
         const latest = sorted.reduce((m, x) => Math.max(m, activityAt(x)), 0);
         return {
@@ -288,13 +297,12 @@
     return sortItems((Array.isArray(active) ? active : []).filter(isUrgent), now, staleMs);
   }
 
-  /** Compact pill label for a collapsed project row ("1 waiting", "2 working", "2 active", "3 idle"). */
+  /** Compact pill label for a collapsed project row ("1 waiting", "2 working", "3 idle"). */
   function summaryPill(g) {
     if (!g || !g.items.length) return null;
     if (g.urgent) return { cls: 'warn', text: `${g.urgent} waiting`, count: g.items.length };
     if (g.working) return { cls: 'live', text: `${g.working} working`, count: g.items.length };
-    if (g.fresh) return { cls: 'ok', text: `${g.fresh} active`, count: g.items.length };
-    return { cls: 'idle', text: `${g.stale} idle`, count: g.items.length };
+    return { cls: 'idle', text: `${g.items.length} idle`, count: g.items.length };
   }
 
   // ---------- 141: sessions get their tab on the bar by themselves ----------
@@ -408,6 +416,7 @@
     wantsTab,
     autoTabs,
     isStaleIdle,
+    sortByStart,
     groupByProject,
     groupCatchup,
     needsYou,

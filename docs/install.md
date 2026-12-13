@@ -83,6 +83,10 @@ terminal). Installed without it? `domek app` asks to install the desktop app the
 installs without asking). On a server without a display use `domek serve` instead (the same UI in a browser). Prefer
 the terminal? `domek` alone opens the terminal dashboard.
 
+On macOS `domek app` runs a copy of Electron named “domek.sh” (`~/.domek/desktop-app/domek.sh.app`, made on the
+first start and again after an Electron update; ad-hoc signed), so the menu bar, Dock and Cmd+Tab show domek.sh
+instead of “Electron”. If the copy cannot be made, the app starts on plain Electron as before.
+
 **Custom sessions.** **⌨ New session** (`t`) in a project starts a session that is not an automation:
 
 - **Chat** (desktop app and `domek serve` in a browser / on the phone): Claude Code as a chat – only the messages are

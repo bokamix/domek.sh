@@ -20,6 +20,9 @@ if (ownPage) contextBridge.exposeInMainWorld('ccs', {
   run: (dir, runId) => ipcRenderer.invoke('ccs:run', dir, runId),
   runNow: (dir, id) => ipcRenderer.invoke('ccs:runNow', dir, id),
   journalUpdate: (dir) => ipcRenderer.invoke('ccs:journalUpdate', dir), // project journal "Update now"
+  journalTimeline: (dir, opts) => ipcRenderer.invoke('ccs:journalTimeline', dir, opts), // 169: the Timeline view, page by page
+  journalTimelineAll: (opts) => ipcRenderer.invoke('ccs:journalTimelineAll', opts), // 173: the Inbox's timeline (all projects)
+  journalBackfill: (dir, opts) => ipcRenderer.invoke('ccs:journalBackfill', dir, opts), // 169 e2: Build history (start / stop)
   // main agent + check domek
   setMainAgent: (dir, agent) => ipcRenderer.invoke('ccs:setMainAgent', dir, agent),
   reviewStart: (dir) => ipcRenderer.invoke('ccs:reviewStart', dir),
@@ -75,6 +78,13 @@ if (ownPage) contextBridge.exposeInMainWorld('ccs', {
   chatStop: (dir, chatId) => ipcRenderer.invoke('ccs:chatStop', dir, chatId),
   termDecide: (key, requestId, decision) => ipcRenderer.invoke('ccs:termDecide', key, requestId, decision),
   chatEnd: (dir, chatId) => ipcRenderer.invoke('ccs:chatEnd', dir, chatId),
+  // the Assistant (168)
+  assistantOpen: (opts) => ipcRenderer.invoke('ccs:assistantOpen', opts),
+  assistantDrafts: (opts) => ipcRenderer.invoke('ccs:assistantDrafts', opts),
+  assistantChats: (opts) => ipcRenderer.invoke('ccs:assistantChats', opts), // 170
+  assistantDraftApprove: (id, edits) => ipcRenderer.invoke('ccs:assistantDraftApprove', id, edits),
+  assistantDraftEdit: (id, edits) => ipcRenderer.invoke('ccs:assistantDraftEdit', id, edits),
+  assistantDraftReject: (id) => ipcRenderer.invoke('ccs:assistantDraftReject', id),
   // sessions of the folder started outside ccs
   externalSession: (dir, agent, id, since) => ipcRenderer.invoke('ccs:externalSession', dir, agent, id, since),
   subagentThread: (dir, kind, ref, agentId) => ipcRenderer.invoke('ccs:subagentThread', dir, kind, ref, agentId),
@@ -98,6 +108,7 @@ if (ownPage) contextBridge.exposeInMainWorld('ccs', {
   onPtyReset: listen('pty:reset'),
   // update badge
   updateStatus: () => ipcRenderer.invoke('ccs:updateStatus'),
+  whatsNew: () => ipcRenderer.invoke('ccs:whatsNew'), // 176: What's new (CHANGELOG.md)
   dismissUpdate: (version) => ipcRenderer.invoke('ccs:dismissUpdate', version),
   runUpdate: () => ipcRenderer.invoke('ccs:runUpdate'),
   restartApp: () => ipcRenderer.invoke('ccs:restartApp'),

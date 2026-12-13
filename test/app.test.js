@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { hasDisplay, electronBin, desktopDir, npmEnv, electronEnv } from '../src/app.js';
+import { hasDisplay, electronBin, desktopDir, npmEnv, electronEnv, macBundle, MAC_BUNDLE_ID } from '../src/app.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const bin = path.join(root, 'bin', 'domek.js');
@@ -83,6 +83,82 @@ test('electronBin: CCS_ELECTRON_BIN wins; no node_modules → null; resolves ele
   assert.equal(electronBin(d2, {}), null, 'binary not downloaded yet');
   fs.writeFileSync(fakeBin, '');
   assert.equal(electronBin(d2, {}), fakeBin);
+});
+
+test('macBundle: renamed Electron copy on macOS, made once, renewed on change, fallback on errors', () => {
+  // a fake Electron.app; cp/plutil/codesign through an injected runner (no real tools, works on Linux CI too)
+  const dist = path.join(tmp, 'mb', 'dist');
+  const src = path.join(dist, 'Electron.app');
+  fs.mkdirSync(path.join(src, 'Contents', 'MacOS'), { recursive: true });
+  fs.mkdirSync(path.join(src, 'Contents', 'Resources', 'en.lproj'), { recursive: true });
+  fs.writeFileSync(path.join(src, 'Contents', 'MacOS', 'Electron'), 'bin');
+  fs.writeFileSync(path.join(src, 'Contents', 'Info.plist'), '<plist/>');
+  fs.writeFileSync(path.join(src, 'Contents', 'Resources', 'electron.icns'), 'eicon');
+  fs.writeFileSync(path.join(src, 'Contents', 'Resources', 'en.lproj', 'InfoPlist.strings'), 'CFBundleName = "Electron";');
+  fs.writeFileSync(path.join(dist, 'version'), '45.5.0');
+  const icon = path.join(tmp, 'mb', 'icon.icns');
+  fs.writeFileSync(icon, 'ours');
+  const srcBin = path.join(src, 'Contents', 'MacOS', 'Electron');
+  const home2 = path.join(tmp, 'mb', 'home');
+  let calls = [];
+  let failOn = null;
+  const run = (cmd, args) => {
+    calls.push([path.basename(cmd), ...args]);
+    if (failOn && cmd.endsWith(failOn)) return false;
+    if (cmd === '/bin/cp') fs.cpSync(args[1], args[2], { recursive: true });
+    return true;
+  };
+  const opts = { home: home2, iconPath: icon, env: {}, platform: 'darwin', run, running: () => false };
+  const target = path.join(home2, 'desktop-app', 'domek.sh.app');
+  const want = path.join(target, 'Contents', 'MacOS', 'domek.sh');
+
+  // not macOS / $DOMEK_ELECTRON_BIN / not inside an .app → unchanged, nothing run
+  assert.equal(macBundle(srcBin, { ...opts, platform: 'linux' }), srcBin);
+  assert.equal(macBundle(srcBin, { ...opts, env: { DOMEK_ELECTRON_BIN: srcBin } }), srcBin);
+  assert.equal(macBundle('/usr/bin/electron', opts), '/usr/bin/electron');
+  assert.equal(calls.length, 0);
+
+  // first start: the copy
+  assert.equal(macBundle(srcBin, opts), want);
+  assert.ok(fs.existsSync(want), 'executable renamed');
+  assert.ok(!fs.existsSync(path.join(target, 'Contents', 'MacOS', 'Electron')));
+  assert.equal(fs.readFileSync(path.join(target, 'Contents', 'Resources', 'app.icns'), 'utf8'), 'ours');
+  assert.ok(!fs.existsSync(path.join(target, 'Contents', 'Resources', 'en.lproj', 'InfoPlist.strings')), 'localized name removed');
+  const plistSets = calls.filter((c) => c[0] === 'plutil').map((c) => `${c[2]}=${c[4]}`);
+  assert.deepEqual(plistSets, ['CFBundleName=domek.sh', 'CFBundleDisplayName=domek.sh', `CFBundleIdentifier=${MAC_BUNDLE_ID}`, 'CFBundleExecutable=domek.sh', 'CFBundleIconFile=app.icns']);
+  assert.ok(calls.some((c) => c[0] === 'codesign' && c.includes('--force') && c.includes('-')), 'ad-hoc signature');
+  assert.ok(fs.existsSync(path.join(home2, 'desktop-app', 'stamp.json')), 'stamp beside the bundle');
+  assert.deepEqual(fs.readdirSync(path.join(home2, 'desktop-app')).sort(), ['domek.sh.app', 'stamp.json'], 'no temp folder left');
+
+  // second start: nothing copied
+  calls = [];
+  assert.equal(macBundle(srcBin, opts), want);
+  assert.equal(calls.length, 0);
+
+  // Electron updated → made anew, unless the old copy is running (then used as it is)
+  fs.writeFileSync(path.join(dist, 'version'), '46.0.0');
+  assert.equal(macBundle(srcBin, { ...opts, running: () => true }), want);
+  assert.equal(calls.length, 0);
+  assert.equal(macBundle(srcBin, opts), want);
+  assert.ok(calls.some((c) => c[0] === 'cp'));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(home2, 'desktop-app', 'stamp.json'), 'utf8')).version, '46.0.0');
+
+  // a new icon → made anew
+  calls = [];
+  fs.writeFileSync(icon, 'ours, new and longer');
+  assert.equal(macBundle(srcBin, opts), want);
+  assert.ok(calls.some((c) => c[0] === 'cp'));
+
+  // codesign fails → the original Electron, temp folder removed, old copy and stamp untouched
+  fs.writeFileSync(path.join(dist, 'version'), '47.0.0');
+  failOn = 'codesign';
+  assert.equal(macBundle(srcBin, opts), srcBin);
+  assert.deepEqual(fs.readdirSync(path.join(home2, 'desktop-app')).sort(), ['domek.sh.app', 'stamp.json']);
+  // copy fails → the original Electron
+  fs.rmSync(path.join(home2, 'desktop-app'), { recursive: true, force: true });
+  failOn = 'cp';
+  assert.equal(macBundle(srcBin, opts), srcBin);
+  assert.ok(!fs.existsSync(target));
 });
 
 test('desktopDir / npmEnv / electronEnv', () => {

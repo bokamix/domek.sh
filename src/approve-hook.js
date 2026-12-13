@@ -6,10 +6,11 @@
 //                                         (the question in the terminal decides – never a denial from here);
 //                                         AskUserQuestion → a question card, answered with updatedInput.answers
 //   approve-hook.js --term <key> --done   Stop / UserPromptSubmit: the turn is over – what still waits is cancelled
+//   approve-hook.js --term <key> --session SessionStart: the conversation it is in now (session.json, 179)
 // Always exits 0: a hook error must never block claude.
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { TERM_KEY_RE, TERMINAL_ONLY_TOOLS, readTerminalMeta, waitTerminal, finishRequest, cancelPending, writeTurn, readTurn, clearTurn } from './approve.js';
+import { TERM_KEY_RE, TERMINAL_ONLY_TOOLS, readTerminalMeta, waitTerminal, finishRequest, cancelPending, writeTurn, readTurn, clearTurn, noteTermSession } from './approve.js';
 import { lastAssistantText } from './inbox-wait.js';
 import { guardToolCall } from './guard-commands.js';
 import { homeDir } from './registry.js';
@@ -87,9 +88,20 @@ export async function runHook(argv = process.argv.slice(2), { stdin = readStdin,
     }
     return;
   }
+  if (argv.includes('--session') || ev?.hook_event_name === 'SessionStart') {
+    // never prints anything: SessionStart's stdout goes into claude's context
+    try {
+      noteTermSession(key, ev);
+    } catch {}
+    return;
+  }
   if (argv.includes('--done')) {
     // never prints anything: UserPromptSubmit's stdout would go into the prompt, Stop's could keep claude going
     const name = ev && typeof ev === 'object' ? String(ev.hook_event_name || '') : '';
+    // 179: these come from the main conversation only – which one it is now (a /clear without SessionStart support)
+    try {
+      if (name === 'Stop' || name === 'UserPromptSubmit') noteTermSession(key, ev);
+    } catch {}
     if (name !== 'Notification') cancelPending(key);
     try {
       // the turn is over – the Inbox may say "waits for your answer" (src/inbox-wait.js); a new prompt ends that

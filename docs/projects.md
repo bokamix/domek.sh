@@ -16,8 +16,8 @@ creates its config in `~/.domek/projects/`). Folders get there:
   `~/Library/Mobile Documents`) and `~/Downloads` unless the folder is a git repository, folders that no longer exist
   and folders you hid. Such a folder is ready at once; one with hooks / MCP servers (`.claude/settings*.json`, `.mcp.json`) or its
   own `domek.json` waits for approval like any folder found automatically. Its newest session counts as the
-  project's last activity (the app's left column shows the last 48 h, the rest under **Show more**; the list – also the
-  TUI dashboard and `domek projects` – is ordered by last activity, newest first, ★ pinned ones on top in the app),
+  project's last activity (the app's left column shows the projects active in the last 7 days, the rest under **Show more**,
+  both alphabetical; the TUI dashboard and `domek projects` are ordered by last activity, newest first),
 - automatically – domek.sh searches for `domek.json` with Spotlight (macOS, every minute) and by walking
   your home directory (depth 5, every 10 minutes, skipping `node_modules`, `Library`, build folders and dot-folders);
   only files that look like ours (an object with a `"schedules"` array) count,
@@ -109,6 +109,9 @@ the runs.
 `journalHours` – the [project journal](#project-journal) gets a new entry at most this often (hours, default 3,
 `0` = off for every project).
 
+`journalModel` – the Claude model that writes the project journal (`haiku` by default; `sonnet`, `opus`, … or a full
+`claude-…` name; an unknown name → `haiku`). Used when the project's main agent is Claude Code, or when the journal falls back to it; Hermes Agent writes with its own default model.
+
 `mcpRunsPerHour` – how many runs and sessions agents may start over MCP (`domek mcp`: `run_task`, `start_session`) in
 one hour, all projects together (default 20, `0` = no limit). Above it they are refused with a message that says so.
 
@@ -127,19 +130,29 @@ Set `DOMEK_NO_DISCOVERY=1` to turn discovery off (it also turns off the daily ne
 ### Project journal
 
 Every project keeps a journal: at most every 3 hours (`journalHours`), and only when something happened since the
-last entry, a small model (Claude `haiku`, `--max-budget-usd 0.10`, no tools) writes a new entry – a headline, 1–3
+last entry, the project's **main agent** writes a new entry (Claude Code: a small model – `journalModel`, default `haiku`, `--max-budget-usd 0.10`, no tools; Hermes Agent: its one-shot mode with its default model; Google Antigravity has no such mode – its projects are written up by Claude Code) – each entry says who wrote it – a headline, 1–3
 sentences and a few points – about what happened since the previous one. The material: the conversations in the
 folder (sessions and chats of domek.sh and Claude Code / Hermes sessions started outside it – their summaries, or the
 last prompts and answers, shortened), the automation runs (status, verifier note) and the git commits. Shell
 terminals are listed only as a fact: their content is never sent to a model. Entries are only added
 (`.domek/journal.jsonl`); a failed call writes nothing and is retried after the interval. Written by the process
-that runs the project's schedules (`domek serve`, the daemon, the app), never twice. The project view shows the
-newest entry on top (open it for the whole timeline, with links to the sessions and runs) and **Update now**; All
-projects shows its headline on the project's card. `"journal": false` in `domek.json` turns it off for a folder.
+that runs the project's schedules (`domek serve`, the daemon, the app), never twice. All projects shows the newest
+entry's headline on the project's card. The project's Overview shows the journal as its **Timeline**, under the
+automations and sessions (⋯ → Timeline scrolls to it): days with sticky headers, a *Now* node with what happened since the last entry (and **Update now**), every entry opened to its sources (sessions with one line of their summary – a click opens them –, automation runs with their status, commits with +/− lines), filters (Conversations / Automations / Commits) and older entries loading as you scroll.
+
+**Build history** (at the end of a short or empty timeline) writes entries for the days before the journal: at most
+the last 30 days, only days with conversations, runs or commits, one model call per day, newest day first, with a
+progress bar and **Stop**. Only what lies before the journal's oldest entry is written, and nothing an entry already
+links to is told again – entries never overlap and a second run adds nothing new. The cost is capped at $1.00 in all:
+each call counts its reported cost, or its whole `--max-budget-usd` (0.10) when it reports none, and no call starts
+unless a whole cap still fits under the limit (it stops at the limit; **Continue** writes the older days). Hermes Agent
+has no cost flag of its own: as the writer its input is cut shorter (16 000 characters instead of 40 000) and every call
+counts as a whole 0.10. Entries written this way are marked in the file (`"backfill": true`) and sorted by their time
+like the others. `"journal": false` in `domek.json` turns it off for a folder.
 
 ### Check domek
 
-**Check domek** in the project view (card **Suggestions**, under *Recently*) asks the project's **main agent** – Claude Code
+**Check domek** in the project view (card **Suggestions**, above the Timeline) asks the project's **main agent** – Claude Code
 or Hermes Agent (a project whose main agent is Google Antigravity is reviewed by Claude Code: agy has no read-only
 mode domek.sh could rely on, and no chat for Apply / Discuss), chosen in the project's **⋯** menu (`"mainAgent"` in `domek.json`, else `"mainAgent"` in
 `~/.domek/config.json`, else Claude Code) – where the agents went wrong in this folder and what to improve. Only on a

@@ -200,6 +200,10 @@ test('P0 #1, #2, #3, #4 & P1 #7: paired session login, revoke, rotate, TCP-tunne
       ws.send(JSON.stringify({ t, req: reqId, args }));
     });
   const instRes = await wsCall('pty:open', [projA, 'agent-install', 'claude', null], 1);
+  // 181: Connect domek.sh tools is a setup terminal too – this machine only
+  const connRes = await wsCall('pty:open', [projA, 'agent-connect', 'claude', null], 1);
+  assert.equal(connRes.ok, false);
+  assert.match(connRes.error, /only allowed on the computer/);
   assert.equal(instRes.ok, false);
   assert.match(instRes.error, /only allowed on the computer/i);
 

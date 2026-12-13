@@ -10,7 +10,8 @@
 - `uploads/<id>/` – chat attachments and files sent with a webhook request; `files/<task id>/` – files pinned to a task
   (`domek files`, the app); deleting a task keeps them unless you confirm (API: `deleteTask(dir, id, { deleteFiles: true })`)
 - `journal.jsonl` – the [project journal](projects.md#project-journal) (one entry per line); `journal-state.json` – its last
-  attempt / error and the model call in flight
+  attempt / error, the model call in flight and Build history's progress (`backfill`); `journal.backfill` – a Build
+  history start / stop request waiting for the process that owns the project
 - `review.json` – [check domek](projects.md#check-domek): the reviews, their proposals and what you did with them, the dismissed ones
 - `names.json` – names given by hand to sessions started outside domek.sh (session id → name)
 - `runs/<id>.jsonl` – the full `claude -p --output-format stream-json` stream

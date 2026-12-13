@@ -217,6 +217,28 @@ export function noteSessionId(dir, runId, sessionId) {
   return true;
 }
 
+/**
+ * 179: a live Claude terminal went on in another conversation (/clear, /resume): the entry points at the current one
+ * (sleep / wake / Continue resume it) and keeps the chain (sessionIds, in order; sessionSources: id → how it began),
+ * so the stored transcript, the history and search cover all of them. → true when the entry changed.
+ */
+export function noteSessionChain(dir, runId, ids, sources = null) {
+  const run = readRun(dir, runId);
+  const list = Array.isArray(ids) ? ids.filter((id) => /^[0-9a-f-]{36}$/i.test(String(id))) : [];
+  if (!run || run.kind !== 'session' || run.status !== 'running' || !list.length) return false;
+  const last = list[list.length - 1];
+  const known = Array.isArray(run.sessionIds) ? run.sessionIds : run.sessionId ? [run.sessionId] : [];
+  const chain = [...known.filter((id) => !list.includes(id)), ...list];
+  const src = { ...(run.sessionSources || {}) };
+  for (const id of chain) if (sources?.[id] && sources[id] !== 'startup') src[id] = sources[id];
+  if (run.sessionId === last && chain.join(',') === known.join(',') && JSON.stringify(src) === JSON.stringify(run.sessionSources || {})) return false;
+  run.sessionId = last;
+  if (chain.length > 1) run.sessionIds = chain;
+  if (Object.keys(src).length) run.sessionSources = src;
+  saveRun(dir, run);
+  return true;
+}
+
 /** Saves the "running" entry once the terminal process is up. */
 export function startSession(dir, plan, pid) {
   const run = { ...plan.run, pid: pid ?? null, startedAt: new Date().toISOString() };
@@ -393,6 +415,14 @@ const INTERIM_NOTE_RE = /<note>[^<]*\bbackground work\b[^<]*<\/note>/i;
 const INTERIM_SUMMARY_RE = /<summary>[^<]*\bwaiting on (?:its|their) own background work\b[^<]*<\/summary>/i;
 /** Is one <task-notification> block an interim one (the agent waits on its own background work)? */
 export const isInterimNotice = (block) => INTERIM_NOTE_RE.test(block) || INTERIM_SUMMARY_RE.test(block);
+// 167: an interim notice whose <result> opens with "This agent's report was delivered to you as a message from "<id>"
+// (its SubagentHandback call)" – the agent handed its report back and only its own background work (maybe hung) is
+// left: for the user it is done. Anchored at the start of the first <result> (an agent's own text may quote the
+// sentence); the result may be cut ("…"), so no closing tag is needed.
+const FIRST_RESULT_RE = /<result>([\s\S]{0,400})/;
+const DELIVERED_RE = /^\s*This agent['’]s report was delivered to you as a message from "[^"\n<]{1,200}" \(its SubagentHandback\b/i;
+/** Has an interim notice's agent already delivered its report (SubagentHandback)? */
+export const isDeliveredNotice = (block) => DELIVERED_RE.test(FIRST_RESULT_RE.exec(String(block || ''))?.[1] || '');
 export { lastNotice } from './bg/claude.js';
 // what a notice adds for a background command – when, its exit code, its output file
 // ("Background command "X" failed with exit code 1" / "completed (exit code 0)"; a resumed session's "stopped" has no file)
@@ -405,7 +435,7 @@ function noticeInfoOf(n, at) {
     at: typeof at === 'string' ? at : null,
     ...(code != null ? { exitCode: Number(code) } : {}),
     ...(file ? { outputFile: file } : {}),
-    ...(n.status === 'completed' && isInterimNotice(b) ? { interim: true } : {}),
+    ...(n.status === 'completed' && isInterimNotice(b) && !isDeliveredNotice(b) ? { interim: true } : {}),
   };
 }
 // a Bash call that went to the background (run_in_background, or Ctrl+B) answers at once with its task id and the

@@ -11,7 +11,7 @@ import { cloneSchedule } from './clone.js';
 import { upsertSchedule, removeSchedule, setEnabled, PERMISSION_MODES, CONFIG_NAME, MODEL_ALIASES, TASK_AGENTS, AGENT_LABELS, configPath, saveConfig, emptyConfig, updateConfig, configLocation } from './config.js';
 import { registerProject, unregisterProject, approveProject, defaultCommand, commandExists, canon, fileConfig, isTrivialConfig, projectApproval, agentItems } from './registry.js';
 import { approvalView, approvalLines, plain } from './approval-view.js';
-import { projectStats, sortByActivity } from './hub.js';
+import { projectStats, sortByActivity, outcome } from './hub.js';
 import { listRuns, readStream, deleteRun, markStopRequested } from './store.js';
 import { uploadedFiles, removeTaskFiles } from './taskfiles.js';
 import { stopRun, resumeCommand, copyToClipboard, openInNewWindow, openInTerminal, commandParts } from './runner.js';
@@ -47,7 +47,10 @@ function shown(r, frame) {
   const spin = SPIN[frame % SPIN.length];
   if (r.status === 'running') return { icon: spin, color: 'yellow', label: 'running' };
   if (r.verify?.state === 'checking') return { icon: spin, color: 'cyan', label: 'checking' };
-  if (r.verify?.state === 'done' && VERDICT[r.verify.status]) return VERDICT[r.verify.status];
+  // 180: the run's own error wins over the verifier (a done verdict on an error run is not a ✓)
+  const o = outcome(r);
+  if (r.verify?.state === 'done' && (o === 'done' || o === 'warning')) return VERDICT[o];
+  if (o === 'error' && r.status === 'success') return VERDICT.error;
   return STATUS[r.status] || STATUS.error;
 }
 const TRIGGER = { schedule: 'scheduled', manual: 'manual', 'catch-up': 'catch-up', webhook: 'webhook', custom: 'session' };

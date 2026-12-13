@@ -172,8 +172,11 @@ test('runUpdate never exits: no git and no .zenobot-install.json → notInstalle
   assert.ok(logs.some((l) => l.startsWith('downloading ')));
 });
 
-test('the app version is 0.0.2', () => {
-  assert.equal(currentVersion(root), '0.0.2');
+// the version of package.json (bumped at every release) – not a literal that breaks on the next bump
+const PKG_VERSION = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
+test('the app version is the one in package.json', () => {
+  assert.match(PKG_VERSION, /^\d+\.\d+\.\d+/);
+  assert.equal(currentVersion(root), PKG_VERSION);
 });
 
 test('zenobot update --check: newer / same version, and help mentions it', () => {
@@ -183,11 +186,11 @@ test('zenobot update --check: newer / same version, and help mentions it', () =>
   setRemote('9.9.9');
   let r = ccs('update', '--check');
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(r.stdout.trim(), 'update available: 0.0.2 → 9.9.9 – run: domek update');
-  setRemote('0.0.2');
+  assert.equal(r.stdout.trim(), `update available: ${PKG_VERSION} → 9.9.9 – run: domek update`);
+  setRemote(PKG_VERSION);
   r = ccs('update', '--check');
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(r.stdout.trim(), 'up to date (0.0.2)');
+  assert.equal(r.stdout.trim(), `up to date (${PKG_VERSION})`);
   env.CCS_UPDATE_URL = path.join(tmp, 'missing.json');
   r = ccs('update', '--check');
   assert.equal(r.status, 1);

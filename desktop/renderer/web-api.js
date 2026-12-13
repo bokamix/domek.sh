@@ -456,6 +456,9 @@
     run: api('run'),
     runNow: api('runNow'),
     journalUpdate: api('journalUpdate'),
+    journalTimeline: api('journalTimeline'),
+    journalTimelineAll: api('journalTimelineAll'),
+    journalBackfill: api('journalBackfill'),
     setMainAgent: api('setMainAgent'),
     reviewStart: api('reviewStart'),
     reviewAct: api('reviewAct'),
@@ -584,6 +587,13 @@
     chatStop: api('chatStop'),
     termDecide: api('termDecide'),
     chatEnd: api('chatEnd'),
+    // the Assistant (168)
+    assistantOpen: api('assistantOpen'),
+    assistantDrafts: api('assistantDrafts'),
+    assistantChats: api('assistantChats'), // 170
+    assistantDraftApprove: api('assistantDraftApprove'),
+    assistantDraftEdit: api('assistantDraftEdit'),
+    assistantDraftReject: api('assistantDraftReject'),
     externalSession: api('externalSession'),
     subagentThread: api('subagentThread'),
     externalContinue: api('externalContinue'),
@@ -699,6 +709,7 @@
     },
     // update badge
     updateStatus: api('updateStatus'),
+    whatsNew: api('whatsNew'), // 176
     dismissUpdate: api('dismissUpdate'),
     runUpdate: api('runUpdate'),
     restartApp: api('restartApp'),

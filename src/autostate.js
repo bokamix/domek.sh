@@ -134,6 +134,21 @@ export function runVerdict(r) {
 }
 
 /**
+ * 180: THE state of a run in one word, for every list (Recent activity, the phone, the timeline, the TUI, counts) –
+ * built on runVerdict, so a row and an automation's status line never disagree about the same run:
+ *  done | warning (done, the verifier has a remark – ⚠, never a green ✓) | error | missed | running | checking |
+ *  waiting (for input / approval) | stopped.
+ * The run's own failure always wins over the verifier: an error run stays an error whatever the verdict says (the
+ * verdict is at most a note in the details); a remark the user accepted ("Not a problem") is plain done.
+ */
+const OUTCOME_OF = { running: 'running', checking: 'checking', waiting: 'waiting', 'waiting-approval': 'waiting', missed: 'missed', skipped: 'missed', 'waiting-limit': 'missed', blocked: 'missed', stopped: 'stopped', failed: 'error' };
+export function runOutcome(r) {
+  const v = runVerdict(r);
+  if (v.state === 'done') return v.note ? 'warning' : 'done';
+  return OUTCOME_OF[v.state] || 'error';
+}
+
+/**
  * Missed + catch-up = one entry (P1-5). A "missed" record whose last missed time is the time a catch-up run caught up
  * (same task, same scheduledFor) is folded into that run. In: runs (any order). → { hidden: Set(id of folded missed
  * records), folded: Map(catch-up run id → { missedCount, missedId }) }
@@ -325,7 +340,7 @@ export function taskState(s, runs, { now = new Date(), fold = null, sched = null
   else if (lf?.state === 'blocked') [status, line] = ['blocked', `Not started ${at(lastE)}: ${oneLine(lf.error, 140)}`];
   else if (streak) [status, line] = ['failing', streak.text];
   else if (lf?.state === 'failed') [status, line] = ['failed', `Failed ${at(lastE)}: ${reasonText(lf.reason, lf.error)}`];
-  else if (lf?.state === 'done') [status, line] = [lf.note ? 'notes' : 'ok', `Done ${at(lastE)}${lf.resultLine ? ` · ${oneLine(lf.resultLine, 100)}` : ''}${lf.note ? ' · 1 remark' : ''}`];
+  else if (lf?.state === 'done') [status, line] = [lf.note ? 'notes' : 'ok', `Done ${at(lastE)}${lf.note ? ' – check this' : ''}${lf.resultLine ? ` · ${oneLine(lf.resultLine, 100)}` : ''}`]; // 180: a remark = ⚠ "check this"
   else if (lf?.state === 'stopped') [status, line] = ['stopped', `Stopped by you ${at(lastE)}`];
   else [status, line] = ['never', 'Never run'];
   return {

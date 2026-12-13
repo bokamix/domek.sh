@@ -251,6 +251,16 @@ running and the UI shows the error.
 | `updateChannel` | `"stable"` | `"beta"` = also beta / pre-releases. |
 | `updateMode` | not set | `"auto"` = new versions install by themselves when nothing runs (only an install that follows the releases or npm – never a developer checkout); `"manual"` = the badge and **Update now**. Not set = not asked yet (behaves as manual; the app asks once). Also `domek update --mode auto\|manual`, Settings → General → Updates. See [automatic updates](install.md). |
 
+## Project journal in `~/.domek/config.json`
+
+The [project journal and its timeline](projects.md#project-journal) are written by each project's main agent (`"mainAgent"`):
+Claude Code, or Hermes Agent in its one-shot mode; a Google Antigravity project is written up by Claude Code.
+
+| Field | Default | What it does |
+|---|---|---|
+| `journalHours` | `3` | a new entry at most this often (hours); `0` = the journal is off in every project. |
+| `journalModel` | `"haiku"` | the Claude model that writes the entries (`sonnet`, `opus`, … or a full `claude-…` name; an unknown name → `haiku`). Hermes Agent writes with its own default model. |
+
 ## Security settings in `~/.domek/config.json`
 
 App-wide, never in `domek.json`. All of them are off by default; turn one on only when you need it.

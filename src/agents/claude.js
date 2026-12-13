@@ -49,6 +49,35 @@ export default {
   nameArgs: (run) => claudeNameArgs(run),
   /** The transcript of an ended session → { t } (t: fromClaudeTranscript shape; no transcript = an empty one). */
   async readTranscript({ run }) {
+    // 179: a terminal that went through /clear or /resume – every conversation of it, a separator between them
+    const ids = Array.isArray(run.sessionIds) ? run.sessionIds.filter((id) => typeof id === 'string') : [];
+    if (ids.length > 1) {
+      const parts = [];
+      for (const id of ids) {
+        const p = claudeTranscriptPath(id);
+        if (!p) continue;
+        try {
+          parts.push({ id, t: fromClaudeTranscript(fs.readFileSync(p, 'utf8')) });
+        } catch {}
+      }
+      if (parts.length > 1) {
+        const t = { events: [], prompts: [], model: null, tokens: null, notices: {}, noticeInfo: {}, taskNotices: {}, bgSignals: [], systemNotes: 0 };
+        for (const [i, { id, t: x }] of parts.entries()) {
+          if (i) t.events.push({ type: 'zenobot', subtype: 'session', source: run.sessionSources?.[id] || null, text: 'New conversation' });
+          t.events.push(...x.events);
+          t.prompts.push(...x.prompts);
+          t.model = x.model || t.model;
+          if (x.tokens) t.tokens = { input: (t.tokens?.input || 0) + (x.tokens.input || 0), output: (t.tokens?.output || 0) + (x.tokens.output || 0) };
+          Object.assign(t.notices, x.notices);
+          Object.assign(t.noticeInfo, x.noticeInfo);
+          Object.assign(t.taskNotices, x.taskNotices);
+          t.bgSignals.push(...(x.bgSignals || []));
+          t.systemNotes += x.systemNotes || 0;
+        }
+        return { t };
+      }
+      if (parts.length === 1) return { t: parts[0].t };
+    }
     const p = claudeTranscriptPath(run.sessionId);
     if (p) {
       try {

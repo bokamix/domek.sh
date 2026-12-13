@@ -30,9 +30,17 @@ import { homeDir, privateDir, listProjects, canon } from './registry.js';
 import { projectDataPath, projectOutboxPath, dataInProject } from './migrate.js';
 import { envVar, envPair } from './brand.js';
 import { copyInto } from './uploads.js';
+import { isAssistantDir, assistantMcpServers, ASSISTANT_CONTROL_SERVER } from './assistant-env.js';
 
 export const IO_SERVER = 'domek';
 export const IO_TOOLS = ['submit_output', 'request_input', 'get_inputs'].map((t) => `mcp__${IO_SERVER}__${t}`);
+/**
+ * 173 e2: a run in the Assistant's folder (unattended – nobody approves a call) may read every project and save drafts
+ * (send_message / answer / start_session only save one there); it may never start another project's automation.
+ */
+const ASSISTANT_RUN_OK = ['list_projects', 'list_tasks', 'task_status', 'get_result', 'wait_run', 'list_sessions', 'start_session', 'send_message', 'read_messages', 'wait_reply', 'answer', 'search_sessions', 'session_summary', 'project_timeline', 'draft_status'];
+export const ASSISTANT_RUN_TOOLS = ASSISTANT_RUN_OK.map((t) => `mcp__${ASSISTANT_CONTROL_SERVER}__${t}`);
+export const ASSISTANT_RUN_DENIED = [`mcp__${ASSISTANT_CONTROL_SERVER}__run_task`];
 export const IO_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'io-mcp.js');
 export const REQ_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const RUN_ID_RE = /^[\w-][\w.-]*$/;
@@ -133,14 +141,17 @@ export function runIO(runId, { execPath = process.execPath } = {}) {
   const mcpConfig = path.join(ioDir(runId, true), 'mcp.json');
   const env = { ELECTRON_RUN_AS_NODE: '1', DOMEK_HOME: envVar('HOME') || homeDir(), DOMEK_IO_RUN: runId };
   if (envVar('INPUT_WAIT_MS')) env.DOMEK_INPUT_WAIT_MS = envVar('INPUT_WAIT_MS');
-  writeAtomic(mcpConfig, { mcpServers: { [IO_SERVER]: { type: 'stdio', command: execPath, args: [IO_SCRIPT, '--run', runId], env } } });
+  // 173 e2: a run of the Inbox's automations (the Assistant's folder) gets the Assistant's domek-control --all – its
+  // marker only in that server's env (never in the agent's), so its send_message / start_session only save drafts
+  const assistant = isAssistantDir(meta.project);
+  writeAtomic(mcpConfig, { mcpServers: { [IO_SERVER]: { type: 'stdio', command: execPath, args: [IO_SCRIPT, '--run', runId], env }, ...(assistant ? assistantMcpServers({ execPath }) : {}) } });
   try {
     privateDir(meta.outbox);
   } catch {}
   const childEnv = { ...envPair('OUTBOX', meta.outbox), ...envPair('RUN_ID', runId) };
   // request_input may wait longer than the default MCP tool call timeout
   if (!process.env.MCP_TOOL_TIMEOUT) childEnv.MCP_TOOL_TIMEOUT = String((meta.inputWaitMs || 600000) + 60_000);
-  return { outbox: meta.outbox, mcpConfig, env: childEnv };
+  return { outbox: meta.outbox, mcpConfig, env: childEnv, ...(assistant ? { assistant: true } : {}) };
 }
 
 /**

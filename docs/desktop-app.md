@@ -15,10 +15,39 @@ The desktop app (`domek app`) and the web UI (`domek serve`) share one layout �
   A chat has no process between messages (each message is one `claude -p --resume`), unlike a terminal, whose
   process lives until it ends – so an open chat costs nothing while idle; one idle for `chatAutoEndHours` is
   ended with a summary by the process that runs the project's schedules.
+- **Assistant** (168): one chat over all projects and their
+  sessions – it lists, searches and summarises them and the projects' journals, and prepares messages to sessions as
+  **drafts** you send (or edit, or cancel) with a click; nothing goes to a session by itself. A pinned **Assistant**
+  card sits on top of the Inbox (desktop and phone) and opens its chat (the ordinary chat view, titled *Assistant*,
+  with a strip: what it is, **New conversation**, and a note when it runs on Claude Code instead of your main agent).
+  Its drafts are cards in the Inbox (*From the Assistant*) and above the Assistant's field: where it goes (project ›
+  session, or a new session), the text, **Send** / **Edit** (in place; Cmd/Ctrl+Enter sends, Esc drops the edit) /
+  **Cancel**, and the state – sending, sent (Open session), cancelled, not sent (the error + Retry), interrupted.
+  Waiting drafts count in the Inbox counter (left column, the phone's tab bar, the window title). A message sent from
+  a draft is marked *from Assistant* in its session's chat (a live terminal cannot carry the mark). New drafts show at
+  once: the app and `domek serve` watch the drafts folder (`src/assistant-watch.js`) and refresh the page. Attachments
+  are off in the Assistant's chat for now. The number of waiting
+  drafts is `assistantDrafts` next to the Inbox counter. API (desktop IPC and `domek serve`): `assistantOpen({ fresh? })`
+  → `{ dir, chatId }` for the chat view, `assistantDrafts({ all? })` (also `dir` / `chatId` of the current
+  conversation, without starting one), `assistantDraftApprove(id, { text | answers }?)`,
+  `assistantDraftEdit(id, …)`, `assistantDraftReject(id)`. Details: [the Assistant](mcp.md#agents-driving-domeksh-domek-mcp).
+- **Inbox automations** (173 e2): the Inbox has its own **Automations** card (under the Assistant's card, above the
+  timeline) – the same card as a project's Overview: New automation (the form), the switch, ▶, the last runs, the
+  automation's window and its runs. They run in the Assistant's folder (`~/.domek/assistant`, never listed under
+  Projects) by the same scheduler as projects, with the Assistant's `domek-control --all`: they read every project, and
+  what they send to a session (send_message, answer, start_session) waits in the Inbox as a draft. Only Claude Code
+  runs get that MCP server, so the form locks the agent to Claude Code (174). A question (request_input) or a deferred
+  approval of their run is in "Needs you" like a project's (*Inbox · Assistant*); a run in progress shows in the left
+  column under the Inbox, next to the Assistant's conversations. Their runs show in the Inbox's timeline and in All projects → Next runs (*Inbox ·
+  Assistant*). A domek.json of that folder changed outside domek.sh does not run until you approve it in the card
+  (*Approve*, on this computer). The API takes the folder like a project's (`project`, `run`, `runNow`, `setEnabled`,
+  `taskForm`, `saveTask`, `deleteTask`, `stopRun`, `deleteRun`, `copyResume`); the snapshot names it `homeDir`. CLI:
+  `domek add|list|run … --dir @assistant`.
 - **Sessions layout – By project (the default):** the live sessions sit under their project's row instead of a
-  separate Active list. A project with something not idle for 2 h+ (or the selected one) is open; the chevron folds
-  it, folded it shows a pill (*1 waiting*, *2 working*, *2 active*, *3 idle*). Sessions idle for 2 h+ fold under
-  *N older idle* inside the project. **Needs you** under the Inbox lists the sessions waiting for your answer or
+  separate Active list. A project with open sessions (or the selected one) is open; the chevron folds it, folded it
+  shows a pill (*1 waiting*, *2 working*, *3 idle*). Every open session stays visible under its project, however
+  long idle, in a fixed order – the newest started on top; a change of state only changes the row's look, never its
+  place. **Needs you** under the Inbox lists the sessions waiting for your answer or
   approval and terminals whose host was lost, waiting first. When 2+ AI agents (not shells, not automation runs)
   work in one project folder, the project gets a ⚠ N mark – their edits can overwrite each other. Sessions of
   projects not in the list (under Show more or filtered out) show under **Other active**; Recent starts folded.

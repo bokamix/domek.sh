@@ -1,7 +1,7 @@
 // Scheduler engine – no UI. Used by the TUI and by `domek daemon`.
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadConfig, configPath, chatAutoEndHours, journalHours, journalEnabled, AGENT_LABELS, setEnabled } from './config.js';
+import { loadConfig, configPath, chatAutoEndHours, journalHours, journalEnabled, journalModel, mainAgentOf, AGENT_LABELS, setEnabled, globalMainAgent } from './config.js';
 import { WakeTracker } from './wake.js';
 import { failureStreak } from './autostate.js';
 import { journalTick } from './journal.js';
@@ -25,8 +25,11 @@ export const MAX_DUE = 1000; // backlog walked per task and tick
 const TICK_MS = 10 * 1000;
 
 export class Engine {
-  constructor(projectDir, { mode = 'tui', log = () => {}, onChange = () => {}, wake = null } = {}) {
+  constructor(projectDir, { mode = 'tui', log = () => {}, onChange = () => {}, wake = null, home = false } = {}) {
     this.projectDir = projectDir;
+    // 173 e2: the Assistant's folder (the Inbox's automations) – its journal always on, written by the global main
+    // agent; its conversations are never ended by the idle rule (they are the Assistant's history)
+    this.home = home;
     // 069 H: sleep gaps seen by this process's ticks + "fully awake?" (catch-ups wait out DarkWake; sleep is not run time)
     this.wake = wake || new WakeTracker();
     this.mode = mode;
@@ -522,7 +525,7 @@ export class Engine {
   /** Open chats idle for chatAutoEndHours (global config, 0 = never) are ended with a summary (031). */
   autoEndChats(now = new Date()) {
     const hours = chatAutoEndHours();
-    if (!hours) return [];
+    if (!hours || this.home) return [];
     return autoEndIdleChats(this.projectDir, listRuns(this.projectDir), {
       now: now.getTime(),
       limitMs: hours * 3_600_000,
@@ -537,7 +540,9 @@ export class Engine {
 
   /** the project journal – a new entry every few hours when something happened (src/journal.js). */
   journalStep(now = new Date(), { force = false } = {}) {
-    return journalTick(this.projectDir, { now, force, enabled: journalEnabled(this.lastGood.config), intervalMs: journalHours() * 3_600_000, command: this.command, log: this.log });
+    // 169: written by the project's main agent (Claude Code, or Hermes in its one-shot mode; anything else → Claude)
+    if (this.home) return journalTick(this.projectDir, { now, force, enabled: true, intervalMs: journalHours() * 3_600_000, command: defaultCommand(), agent: globalMainAgent(), model: journalModel(), log: this.log });
+    return journalTick(this.projectDir, { now, force, enabled: journalEnabled(this.lastGood.config), intervalMs: journalHours() * 3_600_000, command: this.command, agent: mainAgentOf(this.lastGood.config), model: journalModel(), log: this.log });
   }
 
   /** "Run now" (CLI, app, MCP control server). extra: fields saved on the run (e.g. { mcpDepth, via: 'mcp' }). */

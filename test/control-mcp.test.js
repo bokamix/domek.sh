@@ -165,7 +165,7 @@ test('protocol: initialize, tools/list (no "project" argument without --all), li
   assert.equal(init.result.serverInfo.name, 'domek-control');
   const list = await s.request('tools/list');
   const names = list.result.tools.map((t) => t.name);
-  assert.deepEqual(names, ['list_projects', 'list_tasks', 'task_status', 'get_result', 'run_task', 'wait_run', 'list_sessions', 'start_session', 'send_message', 'read_messages', 'wait_reply', 'answer']);
+  assert.deepEqual(names, ['list_projects', 'list_tasks', 'task_status', 'get_result', 'run_task', 'wait_run', 'list_sessions', 'start_session', 'send_message', 'read_messages', 'wait_reply', 'answer', 'search_sessions', 'session_summary', 'project_timeline']);
   for (const t of list.result.tools) assert.equal(t.inputSchema.properties.project, undefined, t.name);
   const projects = await s.tool('list_projects');
   assert.equal(projects.data.length, 1);

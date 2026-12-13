@@ -1,6 +1,6 @@
 {
   "name": "domek-desktop",
-  "version": "0.0.2",
+  "version": "0.1.0",
   "private": true,
   "description": "domek.sh desktop app (Electron) – the same projects, tasks and history as the domek TUI",
   "type": "module",

@@ -1,7 +1,9 @@
 // the Claude Code adapter of the background-work module – sub-agents (047) and background commands (133).
 // It turns what Claude Code writes into events of src/bg/core.js; the rules of 047 / 109 / 133 / 136 live here, once:
 //   – a <task-notification> is bound by its <task-id> (agentId / backgroundTaskId) or else by its <tool-use-id>; the
-//     later one wins (seq = line of the transcript); "completed" + "…waiting on its own background work" = waiting (109);
+//     later one wins (seq = line of the transcript); "completed" + "…waiting on its own background work" = waiting (109),
+//     unless its <result> says the report was delivered (SubagentHandback) – then done (167); a waiting one quiet for
+//     WAIT_STALE_LIVE_MS in a live session: unknown (167, as a quiet command of 133);
 //   – a block naming several <task-id> (a restart: "2 background agents didn't finish…") ends every one of them (D5);
 //   – SendMessage that resumes a sub-agent (toolUseResult.resumedAgentId) makes it work again until its next notice (D3);
 //   – meta.finished / meta.stoppedByUser (subagents/agent-<id>.meta.json) end a task with no end yet; against an interim
@@ -19,6 +21,11 @@ export const AGENT_ID_RE = /^[0-9a-f]{6,40}$/i;
 /** Without a notice and not finished: still running while its file moved within this time (a live parent: longer). */
 export const STALE_MS = 10 * 60_000;
 export const STALE_LIVE_MS = 30 * 60_000;
+/**
+ * A waiting sub-agent (109) in a live session: its file quiet this long → unknown (167; a later notice or move revives
+ * it). Longer than STALE_LIVE_MS: while it waits on its own background work (tests, a recording) its file does not move.
+ */
+export const WAIT_STALE_LIVE_MS = 2 * 3600_000;
 /** Without a notice and the session not live: a command still runs while its output file moved within this time. */
 export const SHELL_STALE_MS = 10 * 60_000;
 /** meta.finished counts against an interim notice only when the meta was written clearly after that notice… */
@@ -258,7 +265,10 @@ export function claudeSubagentTasks(entries, { transcriptPath = null, signals = 
       }
       events.push({ type: 'end', taskId: t.key, status, seq, weak: true, by: 'meta' });
     }
-    const task = settle(fold([...events, ...own], 'claude').get(t.key), { live, now, movedAt: st ? st.mtimeMs : null, liveMs: STALE_LIVE_MS, waitLiveMs: Infinity, staleMs: STALE_MS });
+    // 167: a waiting one whose file has not moved for WAIT_STALE_LIVE_MS in a live session – no news (unknown, no
+    // spinner) instead of waiting for ever; a quiet running one stays "stopped" as before
+    const folded = fold([...events, ...own], 'claude').get(t.key);
+    const task = settle(folded, { live, now, movedAt: st ? st.mtimeMs : null, liveMs: STALE_LIVE_MS, waitLiveMs: WAIT_STALE_LIVE_MS, staleMs: STALE_MS, quietLive: folded?.state === 'waiting' ? 'unknown' : 'stopped' });
     return {
       ...task,
       key: taskKey(sessionId, t.taskId || a.id),

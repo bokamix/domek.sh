@@ -152,6 +152,14 @@ try {
   await wait(4000);
   await api('chatSend', [web, c2.chatId, 'The checkout test is flaky on CI – find out why, fix it and push.']);
   await wait(10000);
+  // "Recently" (a journal entry) and "Suggestions" (check domek) in the project view – not empty cards on the pictures
+  console.log('journal', JSON.stringify(await api('journalUpdate', [web])), 'review', JSON.stringify(await api('reviewStart', [web])));
+  let pj = null;
+  for (let i = 0; i < 60; i++) {
+    await wait(1000);
+    pj = await api('project', [web]);
+    if (JSON.stringify(pj.journal || {}).includes('Flaky checkout') && pj.review?.lastDone) break;
+  }
   const pw = await api('project', [web]);
   const runOf = (id) => pw.runs.find((r) => r.scheduleId === id);
   console.log('runs', pw.runs.map((r) => `${r.scheduleId || r.mode}:${r.status}:${r.outcome}`).join(' '));
@@ -165,6 +173,8 @@ try {
   if (runOf('deps-audit')?.outcome !== 'warning') problems.push('the Dependency audit run has no warning');
   if (!JSON.stringify(inbox).includes('git push')) problems.push('no pending approval for git push in the Inbox');
   if (!JSON.stringify(io).includes('Which version')) problems.push('no pending release-notes question in the Inbox');
+  if (!JSON.stringify(pw.journal || {}).includes('Flaky checkout')) problems.push('no journal entry ("Recently") in acme-web');
+  if (!pw.review?.proposals?.length) problems.push('no check-domek suggestions in acme-web');
   if (problems.length) throw new Error(`demo data not ready: ${problems.join('; ')}`);
 
   const puppeteer = (await import(process.env.PUPPETEER || 'puppeteer-core')).default;

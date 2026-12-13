@@ -7,7 +7,7 @@ import { outcome } from './hub.js';
 import { listRuns } from './store.js';
 import { lastJournalEntry } from './journal.js';
 import { describeSchedule, formatWhen, nextRun, runsBetween } from './schedule.js';
-import { runSummary, snapshotPending, activeView } from './appdata.js';
+import { runSummary, snapshotPending, activeView, HOME_LABEL } from './appdata.js';
 import { foldMissed } from './autostate.js';
 import { limitsView } from './limits.js';
 
@@ -131,13 +131,14 @@ function upcomingRuns(hub, now, days, limit) {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   };
   const out = [];
-  for (const dir of hub.dirs()) {
-    if (pend.has(dir)) continue;
-    const e = hub.engines.get(dir);
+  // 173 e2: + the Inbox's automations (the Assistant's folder – its own engine, never a project)
+  const home = hub.assistant || null;
+  const sources = [...hub.dirs().filter((d) => !pend.has(d)).map((d) => [d, hub.engines.get(d), path.basename(d)]), ...(home ? [[home.projectDir, home, HOME_LABEL]] : [])];
+  for (const [dir, e, project] of sources) {
     for (const s of enabledSchedules(e)) {
       // per task up to the global limit – after merging and sorting that still gives the true first `limit`
       for (const at of runsBetween(s.parsed, now, new Date(end.getTime() - 1), limit)) {
-        out.push({ at: at.toISOString(), when: formatWhen(at, now), day: dayKey(at), dir, project: path.basename(dir), scheduleId: s.id, name: s.name, agent: s.agent || 'claude', scheduleLabel: describeSchedule(s.parsed), repeating: repeatsInDay(s.parsed), enabled: true, conflict: false, conflictWith: [] });
+        out.push({ at: at.toISOString(), when: formatWhen(at, now), day: dayKey(at), dir, project, ...(e === home ? { home: true } : {}), scheduleId: s.id, name: s.name, agent: s.agent || 'claude', scheduleLabel: describeSchedule(s.parsed), repeating: repeatsInDay(s.parsed), enabled: true, conflict: false, conflictWith: [] });
       }
     }
   }

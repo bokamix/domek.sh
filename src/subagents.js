@@ -30,7 +30,7 @@ const VIEW_MAX = 30 * 1024 * 1024;
 // only source of notices (135 e3b: the older maps noticeInfo / taskNotices are gone). Callers without signals: read
 // from noticeFile here.
 
-export { isInterimNotice, lastNotice } from './session.js';
+export { isInterimNotice, isDeliveredNotice, lastNotice } from './session.js';
 
 const fileNoticeCache = new Map(); // file → { key, signals }
 function fileNotices(file, sidechain) {
