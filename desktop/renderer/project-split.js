@@ -116,7 +116,7 @@
 
   /**
    * An idle / open / sleeping session untouched for at least staleMs is considered stale idle:
-   * the Overview / Catch up "Older idle" section (groupCatchup) and the auto tabs (wantsTab) use it; the left column's
+   * the auto tabs (wantsTab) use it; the left column's
    * project tree does not (164: every open session stays visible there).
    */
   function isStaleIdle(a, now = Date.now(), staleMs = STALE_IDLE_MS) {
@@ -266,72 +266,6 @@
     return { byDir, orphans: sortByStart(orphans) };
   }
 
-  /**
-   * Build the grouped Active / Catch up view model (used on mobile's Active bottom tab & desktop Catch up).
-   */
-  function groupCatchup(items, o = {}) {
-    const list = Array.isArray(items) ? items : [];
-    const now = o.now ?? Date.now();
-    const staleMs = o.staleMs ?? STALE_IDLE_MS;
-
-    const allByDir = new Map();
-    for (const it of list) {
-      if (!it) continue;
-      const key = it.dir || it.project || '';
-      if (!allByDir.has(key)) allByDir.set(key, []);
-      allByDir.get(key).push(it);
-    }
-
-    const needsYou = [];
-    const stale = [];
-    const byProj = new Map();
-
-    for (const it of list) {
-      if (!it) continue;
-      if (isUrgent(it)) {
-        needsYou.push(it);
-        continue;
-      }
-      if (isStaleIdle(it, now, staleMs)) {
-        stale.push(it);
-        continue;
-      }
-      const key = it.dir || it.project || '';
-      if (!byProj.has(key)) {
-        byProj.set(key, {
-          dir: it.dir || '',
-          project: it.project || (it.dir ? it.dir.split('/').filter(Boolean).pop() : 'Other'),
-          items: [],
-        });
-      }
-      byProj.get(key).items.push(it);
-    }
-
-    const projects = [...byProj.values()]
-      .map((g) => {
-        const sorted = sortItems(g.items, now, staleMs);
-        const key = g.dir || g.project || '';
-        const activeAgents = countActiveAgents(allByDir.get(key) || sorted);
-        const working = sorted.filter(isWorking).length;
-        const latest = sorted.reduce((m, x) => Math.max(m, activityAt(x)), 0);
-        return {
-          ...g,
-          items: sorted,
-          working,
-          activeAgents,
-          sharedWarning: activeAgents >= 2,
-          latest,
-        };
-      })
-      .sort((a, b) => b.working - a.working || b.latest - a.latest || a.project.localeCompare(b.project));
-
-    return {
-      needsYou: sortItems(needsYou, now, staleMs),
-      projects,
-      stale: sortItems(stale, now, staleMs),
-    };
-  }
-
   /** The "Needs you" strip: the urgent sessions, waiting ones first. */
   function needsYou(active, now = Date.now(), staleMs = STALE_IDLE_MS) {
     return sortItems((Array.isArray(active) ? active : []).filter(isUrgent), now, staleMs);
@@ -368,12 +302,70 @@
     return !!at && now - at < staleMs;
   }
 
+  // 186: output this close to the × is not new activity – showing / closing a terminal makes it print (attach, resize
+  // → the agent redraws; xterm's focus reports are input), so it reads "working" (output < 5 s) for a moment
+  const DISMISS_GRACE_MS = 15000;
+  // a closed session missing from Active (a refresh without it, a serve restart) keeps its × this long after last seen
+  const DISMISS_KEEP_MS = 24 * 3600e3;
+
+  /**
+   * 186: the keys one session is known by in the dismissed map: "<dir>\n<runId>" first (the same for its terminal
+   * under any pty, its chat, its "session" row – detached / elsewhere), then its tab key. x: an Active item or a tab.
+   */
+  function dismissKeys(x) {
+    if (!x || typeof x !== 'object') return [];
+    const out = [];
+    const id = x.runId || (x.type === 'chat' ? x.id : null);
+    if (x.dir && id) out.push(`${x.dir}\n${id}`);
+    const k = x.key || tabKeyOf(x);
+    if (k && !out.includes(k)) out.push(k);
+    return out;
+  }
+
+  /** What brings a closed tab back: 'waiting' (a question / a turn waiting for you; not a detached host), 'working', 'calm'. */
+  function dismissHeat(a) {
+    if (!a) return 'calm';
+    if (a.state === 'waiting' || (a.approvals || 0) > 0 || !!(a.waitingFor && a.waitingFor.kind !== 'unseen')) return 'waiting';
+    return isWorking(a) ? 'working' : 'calm';
+  }
+
+  /** × of a session's tab (x: its Active item, else the tab): { key: entry } to merge into the dismissed map. */
+  function dismissEntry(x, now = Date.now()) {
+    const k = dismissKeys(x)[0];
+    return k ? { [k]: { heat: dismissHeat(x), at: now, seen: now } } : {};
+  }
+
+  /** A copy of the dismissed map without the entries of x (a tab / item the user opened again). */
+  function undismiss(map, ...xs) {
+    const out = { ...(map && typeof map === 'object' ? map : {}) };
+    for (const x of xs) for (const k of dismissKeys(x)) delete out[k];
+    return out;
+  }
+
+  /** An entry of the map; before 186 it was the heat alone ({ key: 'calm' }) – no close time known. */
+  function entryOf(v) {
+    if (typeof v === 'string') return { heat: v === 'working' || v === 'waiting' ? v : 'calm', at: 0, seen: 0 };
+    if (!v || typeof v !== 'object') return null;
+    const at = Number(v.at) || 0;
+    return { heat: v.heat === 'working' || v.heat === 'waiting' ? v.heat : 'calm', at, seen: Number(v.seen) || at };
+  }
+
+  /** New activity since the ×: a turn that starts after it (not the blip of the close), a question / a wait after it. */
+  function freshActivity(a, heat, p) {
+    if (heat === 'calm' || heat === p.heat) return false;
+    if (heat === 'working') return activityAt(a) > p.at + DISMISS_GRACE_MS;
+    const since = ms(a.waitSince); // a turn that ended before the × and shows as waiting later is not new
+    return !since || since > p.at;
+  }
+
   /**
    * Which sessions of the Active list get a tab now. o: { now, staleMs, open (iterable of open tab keys),
-   * dismissed ({ key: heat when last seen } – the tabs closed by ×) }. Returns { add: items to open (at the end of
-   * the bar, never activated), dismissed: the new map }. A closed tab stays closed while its session keeps the heat it
-   * had (closed while working stays closed while it works); it comes back when the session turns working / waiting
-   * from another state – new activity. Sessions gone from the list (and ones open again) leave the map.
+   * dismissed (the tabs closed by ×: { key (dismissKeys): { heat, at: closed at, seen } }) }. Returns { add: items to
+   * open (at the end of the bar, never activated), dismissed: the new map }. A closed tab stays closed until its session
+   * has new activity after the × (freshActivity): it starts working DISMISS_GRACE_MS+ after the close from another
+   * state, or it waits for you (a question, a turn ended after the close). 186: one session under another key (a new
+   * pty, a "session" row) is the same entry; one missing from a refresh keeps it (DISMISS_KEEP_MS); a tab open again
+   * drops it.
    * o.auto: keys of the open tabs added automatically and never looked at – `drop` lists those whose session ended or
    * went 2 h+ idle (the tab leaves the bar the way it came; one the user opened stays).
    */
@@ -382,7 +374,9 @@
     const staleMs = o.staleMs ?? STALE_IDLE_MS;
     const open = new Set(o.open || []);
     const prev = o.dismissed && typeof o.dismissed === 'object' ? o.dismissed : {};
+    const has = (k) => Object.prototype.hasOwnProperty.call(prev, k) && !!entryOf(prev[k]);
     const dismissed = {};
+    const used = new Set();
     const add = [];
     const seen = new Set();
     const keep = new Set();
@@ -391,14 +385,29 @@
       if (!key || seen.has(key)) continue;
       seen.add(key);
       if (wantsTab(a, now, staleMs)) keep.add(key);
-      if (open.has(key)) continue;
-      const heat = heatOf(a);
-      if (Object.prototype.hasOwnProperty.call(prev, key)) {
-        if (heat !== 'calm' && heat !== prev[key]) add.push(a);
-        else dismissed[key] = heat;
+      const ks = dismissKeys(a);
+      const hit = ks.find(has);
+      for (const k of ks) used.add(k);
+      if (open.has(key)) continue; // open again – its entry leaves
+      if (hit === undefined) {
+        if (wantsTab(a, now, staleMs)) add.push(a);
         continue;
       }
-      if (wantsTab(a, now, staleMs)) add.push(a);
+      const p = entryOf(prev[hit]);
+      const heat = dismissHeat(a);
+      if (freshActivity(a, heat, p)) add.push(a);
+      else {
+        // working within the grace of the × (the blip) is no new baseline either: a turn that goes on past the grace
+        // still counts; seen moves only every 10 min (it feeds DISMISS_KEEP_MS – no localStorage write per refresh)
+        const blip = heat === 'working' && p.heat !== 'working';
+        dismissed[ks[0]] = { heat: blip ? p.heat : heat, at: p.at, seen: now - p.seen > 600e3 ? now : p.seen };
+      }
+    }
+    // not in this list: kept a while (a refresh without it must not forget the ×), unless its tab is open
+    for (const k of Object.keys(prev)) {
+      if (used.has(k) || open.has(k) || Object.prototype.hasOwnProperty.call(dismissed, k)) continue;
+      const p = entryOf(prev[k]);
+      if (p && now - p.seen < DISMISS_KEEP_MS) dismissed[k] = p;
     }
     const drop = [...new Set(o.auto || [])].filter((k) => !keep.has(k));
     return { add: sortItems(add, now, staleMs), drop, dismissed };
@@ -470,11 +479,13 @@
     heatOf,
     wantsTab,
     autoTabs,
+    dismissKeys,
+    dismissEntry,
+    undismiss,
     isStaleIdle,
     sortByStart,
     nestBranches,
     groupByProject,
-    groupCatchup,
     needsYou,
     summaryPill,
   };

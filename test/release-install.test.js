@@ -83,7 +83,12 @@ const writeApp = (dir, version) => {
   fs.mkdirSync(path.join(dir, 'bin'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'zenoblue', version, type: 'module' }, null, 2) + '\n');
   for (const b of ['zenoblue.js', 'zenobot.js', 'ccs.js']) fs.writeFileSync(path.join(dir, 'bin', b), `#!/usr/bin/env node\nconsole.log('${version}');\n`);
+  // a committed lockfile that differs between the versions (198: a rewritten one must not block the checkout)
+  fs.writeFileSync(path.join(dir, 'package-lock.json'), JSON.stringify({ name: 'zenoblue', version, lockfileVersion: 3, requires: true, packages: { '': { name: 'zenoblue', version } } }, null, 2) + '\n');
 };
+// what an older `npm install` (without --no-save) did to the lockfile of an install
+const dirtyLock = (dir) => fs.writeFileSync(path.join(dir, 'package-lock.json'), '{ "rewritten": "by npm" }\n');
+const lockClean = (dir) => git(dir, 'diff', '--quiet', 'HEAD', '--', 'package-lock.json').status === 0;
 writeApp(src, '1.0.0');
 git(src, 'init', '-q', '-b', 'main');
 git(src, 'add', '-A');
@@ -367,6 +372,78 @@ test('install.sh, git: a fresh clone of the release tag (marked); a developer ch
   assert.match(r.stdout, /\(git, updated\)/);
   assert.equal(state.hits.length, 0, 'the releases were not even asked');
   assert.equal(git(d.app, 'rev-parse', '--abbrev-ref', 'HEAD').stdout.trim(), 'main');
+});
+
+test('198: a lockfile rewritten by npm does not block install.sh / domek update; any other local change stops them with a clear message', async () => {
+  publish();
+  process.env.ZENOBLUE_RELEASES_URL = releasesUrl;
+  const clone = (name, ...args) => {
+    const dir = path.join(tmp, name, 'app');
+    fs.mkdirSync(path.dirname(dir), { recursive: true });
+    assert.equal(git(tmp, 'clone', '-q', ...args, `file://${src}`, dir).status, 0);
+    return dir;
+  };
+
+  // domek update, release checkout (detached tag): lockfile put back, moved to v1.4.0, lockfile still clean after npm
+  let app = clone('lock-rel', '--depth', '1', '--branch', 'v1.0.0');
+  dirtyLock(app);
+  const logs = [];
+  let r = await runUpdate({ dir: app, inherit: false, onLog: (l) => logs.push(l) });
+  assert.equal(r.ok, true, `${r.message}\n${logs.join('\n')}`);
+  assert.equal(version(app), '1.4.0');
+  assert.ok(logs.some((l) => /restored package-lock\.json/.test(l)), logs.join('\n'));
+  assert.ok(lockClean(app), 'npm install --no-save left the lockfile alone');
+  // another local change: not overwritten, a clear message
+  app = clone('lock-rel-other', '--depth', '1', '--branch', 'v1.0.0');
+  dirtyLock(app);
+  fs.appendFileSync(path.join(app, 'bin', 'zenoblue.js'), '// mine\n');
+  r = await runUpdate({ dir: app, inherit: false, onLog: () => {} });
+  assert.equal(r.ok, false);
+  assert.match(r.message, /git checkout v1\.4\.0 failed in .*local changes \(see: git -C/);
+  assert.equal(version(app), '1.0.0');
+  assert.match(fs.readFileSync(path.join(app, 'bin', 'zenoblue.js'), 'utf8'), /\/\/ mine/, 'the change is kept');
+
+  // domek update, branch checkout (git pull)
+  app = clone('lock-pull');
+  git(app, 'reset', '-q', '--hard', 'v1.0.0');
+  dirtyLock(app);
+  r = await runUpdate({ dir: app, inherit: false, onLog: () => {} });
+  assert.equal(r.ok, true, r.message);
+  assert.equal(version(app), '1.4.0');
+  assert.ok(lockClean(app));
+  app = clone('lock-pull-other');
+  git(app, 'reset', '-q', '--hard', 'v1.0.0');
+  fs.appendFileSync(path.join(app, 'bin', 'zenoblue.js'), '// mine\n');
+  r = await runUpdate({ dir: app, inherit: false, onLog: () => {} });
+  assert.equal(r.ok, false);
+  assert.match(r.message, /git pull failed in .*local changes/);
+
+  // install.sh over a git install of the public repo (the release path) and over a developer checkout (the branch path)
+  const gitconfig = `[url "file://${src}"]\n\tinsteadOf = https://github.com/bokamix/domek.sh.git\n`;
+  const shCase = (name, { publicRepo, other }) => {
+    const s = setup(name);
+    fs.writeFileSync(path.join(s.h, '.gitconfig'), gitconfig);
+    fs.mkdirSync(path.dirname(s.app), { recursive: true });
+    assert.equal(git(tmp, 'clone', '-q', '--branch', 'main', `file://${src}`, s.app).status, 0);
+    git(s.app, 'reset', '-q', '--hard', 'v1.0.0');
+    if (publicRepo) git(s.app, 'remote', 'set-url', 'origin', 'https://github.com/bokamix/domek.sh.git');
+    dirtyLock(s.app);
+    if (other) fs.appendFileSync(path.join(s.app, 'bin', 'zenoblue.js'), '// mine\n');
+    return s;
+  };
+  for (const publicRepo of [true, false]) {
+    let s = shCase(`lock-sh-${publicRepo}`, { publicRepo });
+    r = await runSh(s.env);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(version(s.app), '1.4.0');
+    assert.ok(lockClean(s.app), 'lockfile restored and not rewritten');
+    s = shCase(`lock-sh-other-${publicRepo}`, { publicRepo, other: true });
+    r = await runSh(s.env);
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /git checkout \S+ failed in .*local changes \(see: git -C/);
+    assert.doesNotMatch(r.stdout + r.stderr, /would be overwritten/, 'no raw git error on screen');
+    assert.equal(version(s.app), '1.0.0');
+  }
 });
 
 test('install.sh: ZENOBLUE_TARBALL + ZENOBLUE_TARBALL_SHA256 (no release lookup); the beta channel; a bad channel', async () => {

@@ -18,14 +18,11 @@ export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 export const ID_RE = /^[a-z0-9._-]+$/;
 /**
  * Agents of live sessions and the project's main agent: Claude Code (default), Hermes Agent (Nous Research) or Google
- * Antigravity CLI (`agy`, 052 e2).
+ * Antigravity CLI (`agy`, 052 e2) or OpenAI Codex CLI (`codex`, 187 e2).
  */
-export const AGENTS = ['claude', 'hermes', 'antigravity'];
-/**
- * Agents that can run a task (an automation): all of them + OpenAI Codex CLI (`codex`, 187 e1 – automations only;
- * its live sessions, main agent and setup come in e2, as for Antigravity in 052).
- */
-export const TASK_AGENTS = [...AGENTS, ...(experimentalCodex() ? ['codex'] : [])]; // 189: Codex only with DOMEK_EXPERIMENTAL_CODEX=1
+export const AGENTS = ['claude', 'hermes', 'antigravity', ...(experimentalCodex() ? ['codex'] : [])]; // 189: Codex only with DOMEK_EXPERIMENTAL_CODEX=1
+/** Agents that can run a task (an automation): all of them (187 e1 added Codex here first, automations only). */
+export const TASK_AGENTS = [...AGENTS];
 /**
  * Agents of a chat (chat.js: one headless run per message, files only) – Antigravity has live sessions only. A plain
  * list (this module loads before the registry); test/agent-adapters.test.js checks it against the adapters' chat part.

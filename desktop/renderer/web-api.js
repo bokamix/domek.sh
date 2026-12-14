@@ -1,6 +1,8 @@
 // window.ccs for a browser (domek serve): the same interface as desktop/preload.cjs, realised with
 // fetch (POST api/<method>, JSON array of arguments → { result }) and one WebSocket (pushes + the terminal).
 // In Electron the preload has already exposed window.ccs, so this file does nothing there.
+/** @typedef {import('../../types/window-ccs.d.ts').WindowCcsApi} WindowCcsApi */
+/** @typedef {import('../../types/domain.d.ts').WsEvent} WsEvent */
 (() => {
   if (window.ccs) return;
 
@@ -139,6 +141,12 @@
   let readsDown = false; // 153: a kept read found no server while the socket is down – the next ones do not wait again
   let readsDownAt = 0; // when the network was last tried for such a read
   const READS_RETRY_MS = 15000; // while down, one read asks the network again this often (the socket may stay down)
+  /**
+   * Calls a server RPC method over `POST api/<name>` with offline cache fallback for read calls.
+   * @param {string} name
+   * @param {...unknown} args
+   * @returns {Promise<any>}
+   */
   async function call(name, ...args) {
     const key = offCache ? OFF.readKey(name, args) || OFF.streamKey(name, args) : null;
     const kept = !!key;
@@ -374,7 +382,15 @@
   };
   const PING_WAIT_MS = 4000;
   const WRITE_WAIT_MS = 10000;
-  /** A request; with `wait` (ms) no answer in time counts as a dead connection (kick → reconnect) – never hangs. */
+  /**
+   * Sends a WebSocket request and resolves with the matching `reply` payload.
+   * With `wait` (ms), no answer in time counts as a dead connection (kick → reconnect) – never hangs.
+   * @param {WsEvent['t']} t
+   * @param {unknown[]} args
+   * @param {Record<string, unknown>} [extra]
+   * @param {number} [wait]
+   * @returns {Promise<any>}
+   */
   const request = (t, args, extra = {}, wait = 0) =>
     new Promise((ok) => {
       const req = ++seq;
@@ -394,7 +410,12 @@
    * 146: a write that must arrive (a message from Messages): only over an open connection – never queued and then
    * dropped as stale – and confirmed by the server, piece by piece.
    */
-  /** a big paste goes in pieces – one WebSocket message must stay under the server's limit (1 MiB) */
+  /**
+   * Writes text to a PTY in chunks so each WebSocket frame stays under the server's 1 MiB limit.
+   * @param {string} id
+   * @param {string} d
+   * @returns {void}
+   */
   function writePlain(id, d) {
     const s = String(d ?? '');
     const CHUNK = 65536;
@@ -405,7 +426,13 @@
       i = end;
     }
   }
-  /** key (146 e2): the piece's id – the server writes one key once, so a Retry after a lost reply is not typed twice */
+  /**
+   * Confirmed PTY write over an open socket; `key` deduplicates retries on the server.
+   * @param {string} id
+   * @param {string} d
+   * @param {string | null} [key]
+   * @returns {Promise<{ ok: boolean, offline?: boolean, timeout?: boolean, unconfirmed?: boolean, duplicate?: boolean, error?: string }>}
+   */
   async function writeAck(id, d, key = null) {
     const s = String(d ?? '');
     const CHUNK = 65536;
@@ -427,7 +454,11 @@
   }
   connect();
 
-  /** navigator.clipboard needs a secure context (https or localhost) – over plain http (e.g. a Tailscale IP) fall back. */
+  /**
+   * Copies text to the clipboard, falling back to `execCommand('copy')` on non-HTTPS origins.
+   * @param {string} text
+   * @returns {Promise<boolean>}
+   */
   async function copyText(text) {
     try {
       await navigator.clipboard.writeText(text);
@@ -449,6 +480,7 @@
   }
 
   const api = (name) => (...args) => call(name, ...args);
+  /** @type {WindowCcsApi} */
   window.ccs = {
     initial: api('initial'),
     snapshot: api('snapshot'),
@@ -504,9 +536,6 @@
     // the left column (021): live windows of all projects + the Inbox
     active: api('active'),
     inbox: api('inbox'),
-    // “What's going on?” (catchupAi starts the model summaries; poll catchup for them)
-    catchup: api('catchup'),
-    catchupAi: api('catchupAi'),
     // declared inputs / outputs (028): answer files go as a raw body to upload/answer, outputs come from output/…
     answerInput: api('answerInput'),
     answerUpload: async (runId, rid, name, bytes, text) => {
@@ -685,6 +714,7 @@
     bugReport: api('bugReport'),
     bugReportUrl: api('bugReportUrl'),
     bugSaveDiagnostics: api('bugSaveDiagnostics'), // the .tar.gz is saved on the server machine (its Downloads)
+    bugSend: api('bugSend'), // 190: "Send to domek.sh" – the server posts it to bugs.domek.sh
     webPush, // 092
     // dictation (057, src/dictation.js): models / settings over the JSON API; the recording (16 kHz WAV) as a raw body
     dictationStatus: api('dictationStatus'),

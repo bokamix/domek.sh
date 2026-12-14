@@ -170,10 +170,11 @@ domek context apply --global <code> [--item X] [--choice id] [--yes]   the same 
                              the agents' own CLIs; copies in ~/.domek/backup/ (in the app only on this computer, not
                              from a phone)
 domek context undo [--global]   put back the last applied fix (only while nobody changed those files since)
-domek bug [--title …] [--what …] [--repro …] [--no-errors] [--print]   report a bug: a masked report (version,
-                             system, agent versions, recent errors) saved in ~/.domek/reports and opened as a new
-                             GitHub issue in the browser – you review and submit it; --print: only print it and the
-                             link (alias: domek report; see docs/data-and-logs.md#reporting-bugs)
+domek bug [--title …] [--what …] [--repro …] [--no-errors] [--print|--send]   report a bug: a masked report
+                             (version, system, agent versions, recent errors) saved in ~/.domek/reports and opened as a
+                             new GitHub issue in the browser – you review and submit it; --print: only print it and the
+                             link; --send: print it and send it privately to the domek.sh team (bugs.domek.sh)
+                             (alias: domek report; see docs/data-and-logs.md#reporting-bugs)
 domek feature --idea "…" [--title …] [--print]   request a feature: your idea (no logs, no system details) opened
                              as a new GitHub issue in the browser – you review and submit it
 ```
@@ -181,12 +182,13 @@ domek feature --idea "…" [--title …] [--print]   request a feature: your ide
 `--dir <path>` selects the project folder (default: the nearest folder upwards with `domek.json`, or the
 current one).
 
-**What's going on?** (`domek catchup`, in the app the API calls `catchup` and `catchupAi`): one card per active
+**What's going on?** (`domek catchup`; for scripts and agents also the serve API calls `catchup` and `catchupAi` –
+the app itself has no such panel, the Inbox and the left column cover it): one card per active
 session – the same list as **Active** (live and sleeping terminals, open chats, runs in progress) – with its state in
 words and since when, your last message, the first line of the agent's last answer, its last tool and what it waits
 for (an approval, a question, a reply); a plain shell shows the last lines of its screen. A line on top sums it up
 ("2 working, 1 waits for you, 1 idle since 2 h"). Sessions idle or asleep for over a day are marked (`suggestEnd`) –
-nothing ends on its own. `--ai` (in the app: on request) adds 2–3 sentences per session written by Claude haiku
+nothing ends on its own. `--ai` (API: `catchupAi`) adds 2–3 sentences per session written by Claude haiku
 (`claude -p` without tools, like the journal); the summary is kept per session and asked again only when the
 conversation changed, at most two at a time, 90 s each; a failure keeps the data card. A shell's screen is never sent
 to a model.

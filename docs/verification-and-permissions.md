@@ -4,8 +4,8 @@
 
 When a task finishes, a small agent (`haiku` by default; read-only tools only: Read, Glob, Grep – no shell; domek.sh
 itself collects `git status`, the commits made since the run started and `git diff --stat` and hands them over;
-no CLAUDE.md, MCP or hooks; $0.10 budget cap) checks whether the task was **actually** done: it doesn't trust the
-agent's claims, it looks at the files and git. Result:
+no CLAUDE.md, MCP or hooks; $0.10 budget cap) reviews the changed files and git history to summarize what happened and
+confirm the run status. Result:
 
 - **done** – done and confirmed,
 - **warning** – partially done, with caveats, unconfirmed, or there were permission denials,

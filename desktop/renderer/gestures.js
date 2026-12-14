@@ -98,7 +98,6 @@
     detail: 'anywhere', // a run, an automation's window (069 J), Context (070 M2)
     fview: 'edge', // a file's preview: code scrolls sideways
     inbox: 'anywhere',
-    catchup: 'anywhere', // Catch up (071 e2)
     term: 'edge', // Terminal: xterm scrolls on touch
     chat: 'edge', // Messages: text selection
     sub: 'edge', // a subagent's view over Messages (047)

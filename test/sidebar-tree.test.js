@@ -93,22 +93,6 @@ test('shared folder collision warning: fires for 2+ open AI agents, ignores shel
   assert.equal(r.byDir.get('/p/calm').activeAgents, 2);
 });
 
-test('groupCatchup (mobile Active & desktop Catch up): Needs you on top, projects grouped with collision warning, stale idle folded', () => {
-  const items = [
-    { id: 'w1', dir: '/p/cc', project: 'cc', agent: 'claude', type: 'term', state: 'waiting', since: ago(0.5), waitingFor: { kind: 'approval', text: 'Run rm' }, title: 'Fix auth' },
-    { id: 'r1', dir: '/p/cc', project: 'cc', agent: 'hermes', type: 'term', state: 'working', since: ago(0.1), title: 'Refactor UI' },
-    { id: 'r2', dir: '/p/news', project: 'news', agent: 'claude', type: 'chat', state: 'open', since: ago(0.3), title: 'Digest' },
-    { id: 'old1', dir: '/p/tib', project: 'tib', agent: 'claude', type: 'term', state: 'idle', since: ago(18), title: 'Old chat' },
-  ];
-  const g = T.groupCatchup(items, { now: NOW });
-  assert.deepEqual(J(g.needsYou.map((x) => x.id)), ['w1']);
-  assert.deepEqual(J(g.projects.map((p) => p.project)), ['cc', 'news'], 'working project ranks before open-only project');
-  assert.equal(g.projects[0].sharedWarning, true, 'shared warning counts urgent + working agents in same project');
-  assert.equal(g.projects[0].activeAgents, 2);
-  assert.equal(g.projects[1].sharedWarning, false);
-  assert.deepEqual(J(g.stale.map((x) => x.id)), ['old1'], '18h idle folded into stale section');
-});
-
 test('orphans: active sessions outside visibleDirs are never lost', () => {
   const active = [S('hidden', '/p/filtered-out', { state: 'working' })];
   const r = T.groupByProject(active, { now: NOW, visibleDirs: ['/p/shown'] });

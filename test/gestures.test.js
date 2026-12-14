@@ -92,11 +92,11 @@ test('074: view → edge effect table – every layer of openLayers() is listed,
   const src = fs.readFileSync(path.join(root, 'desktop/renderer/app.js'), 'utf8');
   const body = src.slice(src.indexOf('function openLayers()'), src.indexOf('function closeLayer('));
   const pushed = [...body.matchAll(/L\.push\('([a-z]+)'\)/g)].map((m) => m[1]).filter((n) => n !== 'drawer');
-  // All projects, the Inbox and Catch up are tab screens of the phone's tab bar now, not layers (8 left)
+  // All projects and the Inbox are tab screens of the phone's tab bar now, not layers (8 left; Catch up gone in 194)
   assert.ok(pushed.length >= 8, `openLayers() parsed: ${pushed.join(', ')}`);
-  for (const screen of ['allp', 'inbox', 'catchup']) assert.ok(!pushed.includes(screen), `${screen} is a tab screen (085), not a layer`);
+  for (const screen of ['allp', 'inbox']) assert.ok(!pushed.includes(screen), `${screen} is a tab screen (085), not a layer`);
   // …and a swipe on them opens the drawer from anywhere, like on the project page
-  assert.match(src, /onPage: !top && !!target\.closest\?\.\('#main, #allp, #inbox, #catchup'\)/);
+  assert.match(src, /onPage: !top && !!target\.closest\?\.\('#main, #allp, #inbox'\)/);
   for (const name of pushed) assert.ok(g.LAYERS[name], `layer "${name}" of openLayers() has no row in G.LAYERS (gestures.js)`);
   assert.ok(body.lastIndexOf("L.push('drawer')") > body.lastIndexOf("L.push('modal')"), 'the drawer is the top layer (drawn above dialogs)');
   const views = [null, ...Object.keys(g.LAYERS)];
@@ -117,7 +117,7 @@ test('074: view → edge effect table – every layer of openLayers() is listed,
     assert.equal(mid, !top || g.LAYERS[top] === 'anywhere' ? 'open' : null, `${top}: a swipe mid-screen`);
   }
   // the windows the user named in 074, as they appear in openLayers()
-  for (const [view, layer] of Object.entries({ Overview: null, Terminal: 'term', Messages: 'chat', 'automation window': 'detail', run: 'detail', Context: 'detail', 'Catch up': null, Inbox: null, dialog: 'modal', 'file preview': 'fview', 'All projects': null })) {
+  for (const [view, layer] of Object.entries({ Overview: null, Terminal: 'term', Messages: 'chat', 'automation window': 'detail', run: 'detail', Context: 'detail', Inbox: null, dialog: 'modal', 'file preview': 'fview', 'All projects': null })) {
     assert.equal(g.swipeKind({ top: layer, edge: true }), 'open', view);
   }
   assert.equal(g.swipeKind({ top: 'drawer', edge: true }), 'close');

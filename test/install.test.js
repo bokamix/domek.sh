@@ -18,7 +18,8 @@ const pkg = path.join(tmp, 'fakepkg');
 for (const d of ['bin', 'desktop/build']) fs.mkdirSync(path.join(pkg, d), { recursive: true });
 fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({ name: 'domek.sh', version: '9.9.9', type: 'module', bin: { domek: 'bin/domek.js' } }));
 fs.writeFileSync(path.join(pkg, 'bin', 'domek.js'), "#!/usr/bin/env node\nimport fs from 'node:fs';\nif (process.env.STUB_LOG) fs.appendFileSync(process.env.STUB_LOG, process.argv.slice(2).join(' ') + '\\n');\nconsole.log('9.9.9');\n", { mode: 0o755 });
-fs.writeFileSync(path.join(pkg, 'desktop', 'package.json'), JSON.stringify({ name: 'domek-desktop', version: '9.9.9', private: true }));
+// postinstall leaves a marker: npm install --no-save (198) writes no package-lock.json to show it ran
+fs.writeFileSync(path.join(pkg, 'desktop', 'package.json'), JSON.stringify({ name: 'domek-desktop', version: '9.9.9', private: true, scripts: { postinstall: "node -e \"require('fs').writeFileSync('installed.txt', '')\"" } }));
 fs.writeFileSync(path.join(pkg, 'desktop', 'build', 'icon.icns'), 'icns');
 const pk = spawnSync('npm', ['pack', '--pack-destination', tmp, '--loglevel=error'], { cwd: pkg, encoding: 'utf8' });
 const tgz = pk.status === 0 ? path.join(tmp, pk.stdout.trim().split('\n').pop()) : null;
@@ -75,7 +76,8 @@ test('install.sh without a terminal: plain lines (no ANSI), numbered steps, desk
   assert.ok(fs.existsSync(path.join(s.env.DOMEK_HOME, 'install.log')), 'the details are in the log');
   if (isMac) {
     assert.match(r.stdout, /Desktop app installed/);
-    assert.ok(fs.existsSync(path.join(s.app, 'desktop', 'package-lock.json')), 'npm install ran in desktop/');
+    assert.ok(fs.existsSync(path.join(s.app, 'desktop', 'installed.txt')), 'npm install ran in desktop/');
+    assert.equal(fs.existsSync(path.join(s.app, 'desktop', 'package-lock.json')), false, 'npm install --no-save: no lockfile written');
     const plist = fs.readFileSync(path.join(s.launcher, 'Contents', 'Info.plist'), 'utf8');
     assert.match(plist, /sh\.domek\.launcher/);
     if (fs.existsSync('/usr/bin/plutil')) assert.equal(spawnSync('/usr/bin/plutil', ['-lint', path.join(s.launcher, 'Contents', 'Info.plist')]).status, 0);
@@ -103,7 +105,7 @@ test('install.sh DOMEK_DESKTOP=0 (and --no-app) skips Electron and the launcher;
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.doesNotMatch(r.stdout, /Desktop app/);
     assert.doesNotMatch(r.stdout + r.stderr, ANSI);
-    assert.equal(fs.existsSync(path.join(s.app, 'desktop', 'package-lock.json')), false, 'no npm install in desktop/');
+    assert.equal(fs.existsSync(path.join(s.app, 'desktop', 'installed.txt')), false, 'no npm install in desktop/');
     assert.equal(fs.existsSync(s.launcher), false);
     assert.match(r.stdout, /domek serve/, 'without the app: the browser UI');
   }

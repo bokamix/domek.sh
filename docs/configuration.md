@@ -213,8 +213,10 @@ Each task picks the agent that runs it with `"agent"` (or in the form: TUI, app 
   **Live sessions** (New session → Google Antigravity, desktop / web / phone): `agy --log-file <project>/.domek/runs/<id>.agylog`
   in a terminal; agy creates its conversation with the first message and names it in that log ("Created conversation
   <id>"), so the history entry learns the conversation id then (the log is removed when the session ends). **Messages**
-  reads the conversation from `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl` (your
-  messages, its answers, tool calls with their results; its reasoning is not shown); what you send there is typed into
+  reads the conversation from `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript_full.jsonl` (your
+  messages, its answers, tool calls with their results; its reasoning is not shown) – or from `transcript.jsonl` next
+  to it when there is no full one; Antigravity cuts long answers there, and Messages shows such a cut as a note
+  ("… N bytes cut by Antigravity …"), with a table or code block around it kept whole; what you send there is typed into
   its terminal. agy asks for permissions in its own terminal UI – Messages shows a note to answer them in Terminal.
   Stop sends Esc. **Continue** runs `agy --resume <conversation id>`. A session an agent starts over MCP
   (`start_session` with `agent: "antigravity"`) gets its first message as `--prompt-interactive=<prompt>`; without a

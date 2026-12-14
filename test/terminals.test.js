@@ -187,6 +187,93 @@ test('idle counts from the first output: a silent start gets the start grace, th
   t2.killAll();
 });
 
+test('197: focus reports and a redraw after a resize of a calm session are not activity (lastAt); real input / output is', async () => {
+  const procs = [];
+  const fakePty = {
+    spawn() {
+      const h = { data: [] };
+      const p = { pid: 1, writes: [], sizes: [], onData: (f) => h.data.push(f), onExit() {}, write: (d) => p.writes.push(d), resize: (c, r) => p.sizes.push([c, r]), kill() {}, emit: (d) => h.data.forEach((f) => f(d)) };
+      procs.push(p);
+      return p;
+    },
+  };
+  // "working" = activity < 5 s (fixed) – the test moves the clock on instead of waiting
+  const realNow = Date.now;
+  let shift = 0;
+  Date.now = () => realNow() + shift;
+  try {
+    const t = createTerminals(fakePty, { idleMs: () => 0, redrawMs: 300 });
+    const { id } = t.openSession({ exec: { file: 'x', args: [] }, cwd: tmp }, { cols: 100, rows: 30 });
+    const p = procs.at(-1);
+    const lastAt = () => t.list().find((x) => x.id === id).lastAt;
+    p.emit('ready\r\n> ');
+    shift += 6000; // calm
+    const calm = lastAt();
+    // focus reports: passed to the agent, not activity
+    t.write(id, '\x1b[I');
+    t.write(id, '\x1b[O\x1b[I', 'viewer');
+    t.write(id, '\x1b[I\x1b[?1;2c'); // + xterm's answer to DA (seen live)
+    t.write(id, '\x1b]11;rgb:1e1e/1e1e/1e1e\x07');
+    assert.deepEqual(p.writes, ['\x1b[I', '\x1b[O\x1b[I', '\x1b[I\x1b[?1;2c', '\x1b]11;rgb:1e1e/1e1e/1e1e\x07']);
+    assert.equal(lastAt(), calm, 'a focus report counted as activity');
+    // …and what the agent prints for it right away is a redraw
+    p.emit('\x1b[?25h');
+    assert.equal(lastAt(), calm, 'output right after a focus report counted');
+    // a resize (attach / tab shown) of a calm session: its redraw is not activity
+    shift += 6000;
+    t.resize(id, 120, 40, 'viewer');
+    assert.deepEqual(p.sizes.at(-1), [120, 40]);
+    p.emit('\x1b[2J\x1b[Hredraw\r\n> ');
+    shift += 200;
+    p.emit('more redraw');
+    assert.equal(lastAt(), calm, 'a redraw after a resize counted as activity');
+    const fresh = () => Date.now() - lastAt() < 50; // counted just now (a ms may pass between the calls)
+    // the window is over: output after it counts
+    shift += 400;
+    p.emit('a turn started by itself\r\n');
+    assert.ok(fresh(), 'output after the redraw window not counted');
+    // a working session (output < 5 s ago) keeps counting its output after a resize (a turn that runs)
+    shift += 1000;
+    t.resize(id, 100, 30, 'viewer');
+    p.emit('working 2\r\n');
+    assert.ok(fresh(), 'a running turn stopped counting after a resize');
+    // calm, resized, then typed in: the window closes, the answer counts
+    shift += 6000;
+    t.resize(id, 90, 30, 'viewer');
+    shift += 50;
+    t.write(id, 'go\r', 'viewer');
+    assert.ok(fresh(), 'typed text not counted');
+    shift += 100;
+    p.emit('answer\r\n');
+    assert.ok(fresh(), 'the answer to typed input inside the window not counted');
+    // focus report mixed with real keys = input
+    shift += 6000;
+    t.write(id, '\x1b[Ix');
+    assert.ok(fresh(), 'focus report + a key not counted');
+    shift += 6000;
+    t.write(id, '\x1b[1;2R'); // Shift+F3 – a key, though it looks like a cursor position report
+    assert.ok(fresh(), 'Shift+F3 not counted');
+    t.killAll();
+
+    // a sleeping session: a focus report is dropped – it does not wake it and is not activity
+    const t2 = createTerminals(fakePty, { idleMs: () => 0, redrawMs: 300 });
+    const old = Date.now() - 60_000;
+    let woke = 0;
+    t2.adopt({ id: 'tcalm', buf: 'x', total: 1, info: { agent: 'claude', cwd: tmp }, meta: { cwd: tmp }, last: old, respawn: () => (woke++, { exec: { file: 'x', args: [] }, cwd: tmp }) });
+    const n = procs.length;
+    t2.write('tcalm', '\x1b[I');
+    t2.write('tcalm', '\x1b[O');
+    const row = t2.list().find((x) => x.id === 'tcalm');
+    assert.equal(row.lastAt, old);
+    assert.equal(row.sleeping, true, 'woken by a focus report');
+    assert.equal(woke, 0);
+    assert.equal(procs.length, n);
+    t2.killAll();
+  } finally {
+    Date.now = realNow;
+  }
+});
+
 test('rename a live terminal (030): Active and a re-attach show the name, "" brings the automatic title back', { skip }, async () => {
   const { dir, srv } = await setup();
   const p = await page(srv);

@@ -21,11 +21,12 @@ import * as diag from '../src/diag.js';
 import { createInboxEvents } from '../src/inbox-events.js';
 import { watchShell, shellDirs } from '../src/shell-watch.js';
 import { watchDrafts } from '../src/assistant-watch.js';
+import { notchController } from './notch-window.js';
 
 // local diagnostic logs (~/.domek/logs): crashes, IPC errors and timings, memory, the renderer's reports
 diag.initDiag({ proc: 'desktop-main', memory: true });
 // IPC methods that are slow by nature (other programs, dialogs, the network) – "slow" only past 10 s
-const IPC_SLOW_BY_NATURE = /^ccs:(runUpdate|stopOldProcesses|updateStatus|hermesSubagents|setHermesSubagents|agents|reviewStart|journalUpdate|journalTimeline|journalTimelineAll|journalBackfill|pickFolder|diagExport|bugReport|bugSaveDiagnostics|outputOpen|startDaemon|rescan)$/;
+const IPC_SLOW_BY_NATURE = /^ccs:(runUpdate|stopOldProcesses|updateStatus|hermesSubagents|setHermesSubagents|agents|reviewStart|journalUpdate|journalTimeline|journalTimelineAll|journalBackfill|pickFolder|diagExport|bugReport|bugSaveDiagnostics|bugSend|outputOpen|startDaemon|rescan)$/;
 
 // when `domek serve` hosts the shared sessions, the app's terminals live there (the same PTY as `domek claude` and
 // the phone); without it the app keeps its own PTYs as before
@@ -91,6 +92,7 @@ let win = null;
 let tray = null;
 let appQuitting = false;
 let trayState = { inbox: 0, working: 0 };
+let notch = null; // 192: the notch overlay (desktop/notch-window.js), made in app.whenReady
 
 const winStateFile = () => path.join(app.getPath('userData'), 'window-state.json');
 function loadWinState() {
@@ -151,6 +153,10 @@ function updateTray() {
       { label: 'Command Palette…', accelerator: 'CommandOrControl+K', click: () => showWindow('palette') },
       { label: 'New Session…', click: () => showWindow('new-session') },
       { label: 'Settings…', accelerator: 'CommandOrControl+,', click: () => showWindow('settings') },
+      // 192: the notch overlay on / off – the same setting as Settings → General → Notch (both follow each other)
+      ...(process.platform === 'darwin' && notch?.state().supported
+        ? [{ type: 'separator' }, { label: 'Show Notch', type: 'checkbox', checked: !!notch.state().enabled, click: (item) => notch?.setEnabled(item.checked) }]
+        : []),
       { type: 'separator' },
       { label: 'Show Window', click: () => showWindow() },
       { label: `Quit ${APP_NAME}`, accelerator: 'CommandOrControl+Q', click: () => ((appQuitting = true), app.quit()) },
@@ -579,28 +585,6 @@ function wireIpc() {
   handle('ccs:setUnreadMark', (_e, key, on) => data.setUnreadMarkFor(key, on)); // 183: the same file as serve's
   handle('ccs:usage', (_e, opts) => data.usageFor(opts)); // 184: tokens and cost – the same summary as serve's
   handle('ccs:inbox', async () => data.inboxView(hub, [...host.terms.list(), ...(await remote.list())]));
-  // “What's going on?” – this app's own terminals read here, the serve's through its socket (pty:catchup)
-  const catchupDeps = async (opts) => {
-    const c = await import('../src/catchup.js');
-    const mineList = host.terms.list();
-    const remoteList = await remote.list();
-    const local = new Set(mineList.map((t) => t.id));
-    const detail = async (ids) => {
-      const own = await c.termDetails(host, ids.filter((id) => local.has(id)));
-      const far = ids.filter((id) => !local.has(id));
-      const r = far.length ? await remote.call('pty:catchup', [far]) : null; // null: no serve / an older one → plain rows
-      return [...own, ...(Array.isArray(r?.details) ? r.details : [])];
-    };
-    return { c, deps: { hub, liveTerms: [...mineList, ...remoteList], detail, opts } };
-  };
-  handle('ccs:catchup', async (_e, opts) => {
-    const { c, deps } = await catchupDeps(opts);
-    return c.catchupView(deps);
-  });
-  handle('ccs:catchupAi', async (_e, ids, opts) => {
-    const { c, deps } = await catchupDeps(opts);
-    return c.startCatchupAi(await c.buildCatchup(deps), ids, { onDone: () => hub.onChange?.() });
-  });
   // declared inputs / outputs (028, src/io-api.js – the same as domek serve): answers, uploads, seen, outputs
   const ioApi = () => import('../src/io-api.js');
   handle('ccs:answerInput', async (_e, runId, rid, answer) => (await ioApi()).answerInput(hub, runId, rid, answer));
@@ -892,6 +876,8 @@ function wireIpc() {
   // browser (window.open → setWindowOpenHandler → shell.openExternal), "Save full diagnostics…" → Downloads + Finder
   handle('ccs:bugReport', async (_e, o) => (await import('../src/bugreport.js')).bugReport({ mode: 'desktop', includeErrors: o?.includeErrors !== false }));
   handle('ccs:bugReportUrl', async (_e, o) => (await import('../src/bugreport.js')).bugReportUrl({ title: typeof o?.title === 'string' ? o.title : '', body: typeof o?.body === 'string' ? o.body : '', id: typeof o?.id === 'string' ? o.id : null, kind: o?.kind === 'feature' ? 'feature' : 'bug' }));
+  // 190: "Send to domek.sh" – posted from the main process to bugs.domek.sh, only after the click
+  handle('ccs:bugSend', async (_e, o) => (await import('../src/bugreport.js')).sendBugReport({ title: typeof o?.title === 'string' ? o.title : '', body: typeof o?.body === 'string' ? o.body : '', kind: o?.kind === 'feature' ? 'feature' : 'bug', mode: 'desktop' }));
   handle('ccs:bugSaveDiagnostics', async () => {
     const r = (await import('../src/bugreport.js')).saveDiagnostics({ outDir: app.getPath('downloads') });
     if (r.ok) shell.showItemInFolder(r.file);
@@ -915,6 +901,10 @@ function wireIpc() {
     return ov.overviewView(hub, { ...ov.overviewOptions(opts), openChats: ov.openChatList(opts?.openChats), liveTerms: [...host.terms.list(), ...(await remote.list())] });
   });
   // Native OS notifications, macOS Dock badge & Tray sync
+  // 192: the notch overlay – on / off (Settings → General) and its state, pushed by the page when its lists change
+  handle('ccs:notch', () => notch?.state() || { supported: false, enabled: false });
+  handle('ccs:setNotch', (_e, on) => notch?.setEnabled(!!on) || { supported: false, enabled: false });
+  on('ccs:notchData', (_e, d) => notch?.setData(d));
   handle('ccs:setBadge', (_e, inboxCount, workingCount) => {
     const inbox = Math.max(0, Number(inboxCount) || 0);
     const working = Math.max(0, Number(workingCount) || 0);
@@ -993,6 +983,27 @@ app.whenReady().then(() => {
   installMenu();
   createWindow();
   createTray();
+  // 192: a click on a session in the notch → this window on top with that session open (the OS notification's path)
+  notch = notchController({
+    settingsFile: path.join(app.getPath('userData'), 'notch.json'),
+    off: !!SHOT,
+    // on / off from the tray or Settings → the tray's checkbox and the page's Settings follow
+    onChange: (st) => {
+      updateTray();
+      if (win && !win.isDestroyed()) win.webContents.send('ccs:notchChanged', st);
+    },
+    onOpen: (key) => {
+      showWindow({ focusTag: `active:${key}` });
+      app.focus?.({ steal: true }); // the overlay never takes the focus, so the app must ask for it
+    },
+  });
+  updateTray(); // the tray was made before the notch: now with its "Show Notch" checkbox
+  // a hidden page's own timers are throttled by Chromium (down to once a minute) – a terminal's working → idle is not
+  // pushed, so while the notch is on the page gets a beat from here; it asks only while hidden (pollInboxHidden –
+  // hidden, minimized or covered: the page knows best)
+  setInterval(() => {
+    if (notch?.state().enabled && win && !win.isDestroyed()) win.webContents.send('ccs:notchTick');
+  }, 5000).unref?.();
   // an edited page file (desktop/renderer) → the page reloads itself (or offers Reload) – terminals live on here
   // and are attached again. Not in a scripted screenshot.
   if (!SHOT) watchShell(shellDirs(path.dirname(INDEX)), () => win?.webContents.send('ccs:shell', String(Date.now())));
@@ -1009,6 +1020,7 @@ app.on('before-quit', () => {
   appQuitting = true;
   saveWinState();
   tray?.destroy();
+  notch?.destroy();
   term.killAll();
   remote.close(); // the sessions of domek serve keep running (the phone, domek attach)
   hub?.stop();

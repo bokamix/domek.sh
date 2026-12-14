@@ -26,9 +26,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { splitCommand, defaultCommand } from './registry.js';
-import { defaultHermesCommand, defaultAntigravityCommand } from './config.js';
+import { defaultHermesCommand, defaultAntigravityCommand, defaultCodexCommand } from './config.js';
+import { codexBilling, codexHome } from './billing.js';
 import { cleanAgentEnv } from './agent-env.js';
-import { envVar, CMD } from './brand.js';
+import { envVar, CMD, experimentalCodex } from './brand.js';
 import { agentHealth } from './preflight.js';
 
 const home = () => os.homedir();
@@ -138,6 +139,20 @@ export function antigravitySignIn(env = process.env) {
   return { signedIn: null, how: 'sign-in state unknown – the token is kept in the system keyring' };
 }
 
+// ---------- OpenAI Codex CLI (187 e2) ----------
+// $CODEX_HOME/auth.json (src/billing.js codexBilling: which fields are there, never their values) – a ChatGPT sign-in
+// or an API key; CODEX_API_KEY in the environment. Without auth.json the credentials may sit in the OS keyring
+// (config.toml cli_auth_credentials_store = "keyring" | "auto") – then `codex login status` answers (statusArgs below,
+// run only for the Agents screen, like --version).
+/** → { signedIn: true|false|null, how } */
+export function codexSignIn(env = process.env) {
+  const b = codexBilling(env);
+  if (b) return { signedIn: true, how: b.label };
+  const toml = readText(path.join(codexHome(env), 'config.toml')) || '';
+  if (/^\s*cli_auth_credentials_store\s*=\s*["'](keyring|auto)["']/m.test(toml)) return { signedIn: null, how: 'sign-in state unknown – the credentials are kept in the system keyring' };
+  return { signedIn: false, how: 'not signed in – run codex login' };
+}
+
 /**
  * The agents. command(): the CLI domek.sh starts; install / signIn: the official commands (signIn args go after the
  * agent's own binary; hint – read in a terminal, appHint – the app's dialog); bins: where the official installer puts the binary (looked at when it is not on PATH yet).
@@ -174,7 +189,23 @@ export const AGENT_SETUP = {
     signIn: { args: [], hint: 'Start agy once and pick Google OAuth (or a Google Cloud project), then finish the sign-in in the browser. Quit agy when it is ready (/quit or Ctrl+C twice).', appHint: 'Opens Google Antigravity once: choose to sign in with Google and finish it in your browser, then close the window.', docs: 'https://antigravity.google/docs/install' },
     signInState: antigravitySignIn,
   },
+  // https://developers.openai.com/codex/cli (install: npm or Homebrew), /codex/auth (codex login, login status)
+  codex: {
+    id: 'codex',
+    label: 'OpenAI Codex',
+    description: 'OpenAI’s Codex CLI – GPT models with a ChatGPT plan or an API key. Runs automations and live sessions; the verifier and summaries still run on Claude Code.',
+    command: () => defaultCodexCommand(),
+    // npm's global bin (Homebrew's prefix on a Mac, or a user prefix) and the Homebrew cask's
+    bins: () => ['/opt/homebrew/bin/codex', '/usr/local/bin/codex', path.join(home(), '.npm-global', 'bin', 'codex'), path.join(home(), '.local', 'bin', 'codex')],
+    install: { command: 'npm install -g @openai/codex', docs: 'https://developers.openai.com/codex/cli', note: 'Official npm package (needs Node.js). On a Mac also: brew install --cask codex.' },
+    signIn: { args: ['login'], hint: 'Signs in through the browser with your ChatGPT account (Plus, Pro, Business…); or codex login --with-api-key reads an OpenAI API key from stdin. codex login status shows the state.', appHint: 'Opens the Codex sign-in in your browser – use your ChatGPT account (or sign in with an OpenAI API key).', docs: 'https://developers.openai.com/codex/auth' },
+    signInState: codexSignIn,
+    // when the files do not say (credentials in the keyring): `codex login status` – exit 0 = signed in
+    statusArgs: ['login', 'status'],
+  },
 };
+// 189: Codex only with DOMEK_EXPERIMENTAL_CODEX=1 – the same agents as the registry (src/agents/index.js)
+if (!experimentalCodex()) delete AGENT_SETUP.codex;
 export const AGENT_IDS = () => Object.keys(AGENT_SETUP);
 export const agentLabel = (id) => AGENT_SETUP[id]?.label || id;
 
@@ -186,9 +217,10 @@ export function agentsFromFlag(v) {
   if (v === undefined || v === null || v === false) return null;
   if (v === true || !String(v).trim()) return { error: '--agent needs a value: claude, hermes, antigravity or all' };
   const s = String(v).trim().toLowerCase();
-  if (s === 'all') return { ids: AGENT_IDS(), all: true };
+  // (the skill and the MCP server: ZENO_AGENTS – not Codex yet)
+  if (s === 'all') return { ids: AGENT_IDS().filter((x) => ZENO_AGENTS.includes(x)), all: true };
   const ids = [...new Set(s.split(',').map((x) => x.trim()).filter(Boolean).map((x) => (x === 'agy' ? 'antigravity' : x)))];
-  const bad = ids.find((x) => !AGENT_SETUP[x]);
+  const bad = ids.find((x) => !AGENT_SETUP[x] || !ZENO_AGENTS.includes(x));
   if (bad) return { error: `unknown agent "${bad.slice(0, 20)}" – use claude, hermes, antigravity (agy) or all` };
   return { ids, all: false };
 }
@@ -295,6 +327,34 @@ export function agentVersion(file) {
 export const forgetVersions = () => versions.clear();
 
 /**
+ * `<bin> login status` (Codex) – ≤ 5 s, cached per binary and its mtime for a minute → { ok, text } | null (did not
+ * run). Never calls a model; the output's first line is shown as is (it names the sign-in method, not a secret).
+ */
+const statuses = new Map(); // path → { mtime, at, r }
+export function agentLoginStatus(file, args) {
+  let mtime = 0;
+  try {
+    mtime = fs.statSync(file).mtimeMs;
+  } catch {
+    return Promise.resolve(null);
+  }
+  const c = statuses.get(file);
+  if (c && c.mtime === mtime && Date.now() - c.at < 60_000) return Promise.resolve(c.r);
+  return new Promise((resolve) =>
+    execFile(file, args, { timeout: 5000, maxBuffer: 64 * 1024, env: cleanAgentEnv(process.env, { NO_COLOR: '1' }) }, (err, stdout, stderr) => {
+      const line = `${stdout || ''}\n${stderr || ''}`.split('\n').map((l) => l.trim()).find(Boolean) || '';
+      // a timeout / a missing binary is "did not run" (null), a non-zero exit is "not signed in"
+      const r = err && (err.killed || typeof err.code !== 'number') ? null : { ok: !err, text: line.slice(0, 120) };
+      statuses.set(file, { mtime, at: Date.now(), r });
+      resolve(r);
+    }),
+  );
+}
+
+/** Agents with the domek skill and the domek-control MCP server (skill.js, agent-mcp.js) – Codex not yet. */
+export const ZENO_AGENTS = ['claude', 'hermes', 'antigravity'];
+
+/**
  * does the agent have the domek skill and the control MCP server (user-wide)? File reads only – no CLI is
  * started. → { skill: current|outdated|missing, mcp: current|different|disabled|missing, command } (command installs both).
  */
@@ -319,9 +379,15 @@ export async function agentsStatus({ env = process.env } = {}) {
       if (!st.installed) return { ...st, version: null };
       const a = AGENT_SETUP[id];
       if (st.signedIn === false && a.keychain && (await a.keychain())) Object.assign(st, { signedIn: true, signInHow: 'macOS Keychain', state: 'ready' });
+      // the files do not say (Codex: credentials in the keyring) – the agent's own status command, exit 0 = signed in
+      if (st.signedIn === null && a.statusArgs) {
+        const r = await agentLoginStatus(st.path, a.statusArgs);
+        if (r) Object.assign(st, { signedIn: r.ok, signInHow: r.text || (r.ok ? 'signed in' : 'not signed in'), state: r.ok ? 'ready' : 'signed-out' });
+      }
       let zeno = null;
       try {
-        zeno = await zenoIntegration(id);
+        // (the domek skill / MCP server for Codex: not yet – ZENO_AGENTS)
+        if (ZENO_AGENTS.includes(id)) zeno = await zenoIntegration(id);
       } catch {}
       // the last check before a run (src/preflight.js) found it signed out for unattended runs
       const health = agentHealth()[id] || null;

@@ -17,11 +17,12 @@ import { connect as connectServe } from './attach-cli.js';
 import * as chat from './chat.js';
 import { sessionTitleOf } from './session.js';
 import { decide, pendingRequests, readTurn } from './approve.js';
-import { mcpApprovals, loadConfig, mainAgentOf } from './config.js';
+import { mcpApprovals, loadConfig, mainAgentOf, AGENTS } from './config.js';
 import { adapterOf, chatAgentIds } from './agents/index.js';
 
-/** the agents of live sessions here (a chat is Claude / Hermes only). */
-const SESSION_AGENTS = ['claude', 'hermes', 'antigravity'];
+/** the agents of live sessions here (a chat is Claude / Hermes only; Antigravity and Codex: a terminal only). */
+const SESSION_AGENTS = AGENTS;
+const AGENT_CHOICE = `agent must be ${AGENTS.map((x) => `"${x}"`).join(', ').replace(/, ([^,]*)$/, ' or $1')}`;
 const agentOf = (a) => (SESSION_AGENTS.includes(a) ? a : 'claude');
 
 export const SESSION_WAIT_MAX_SEC = 300;
@@ -46,7 +47,7 @@ export function sessionTools(projectProp = {}) {
       name: 'start_session',
       description:
         'Starts a new agent session in the project with a first message, like "New session" in domek.sh. The user sees it in the app (Active, Messages) and can take it over. Returns session_id at once – then wait_reply(session_id).',
-      inputSchema: obj({ prompt: { type: 'string', description: 'The first message to the agent' }, agent: { type: 'string', enum: ['claude', 'hermes', 'antigravity'], description: "Default: the project's main agent (antigravity = Google Antigravity CLI, needs a running domek serve)" } }, ['prompt']),
+      inputSchema: obj({ prompt: { type: 'string', description: 'The first message to the agent' }, agent: { type: 'string', enum: [...AGENTS], description: "Default: the project's main agent (antigravity = Google Antigravity CLI, codex = OpenAI Codex CLI – both need a running domek serve)" } }, ['prompt']),
     },
     {
       name: 'send_message',
@@ -275,7 +276,7 @@ export function createSessions(ctl, { pollMs = 500, connect = connectServe, serv
     const prompt = typeof a.prompt === 'string' ? a.prompt.trim() : '';
     if (!prompt) throw new SessionError('Pass "prompt" (the first message).');
     if (prompt.length > 50_000) throw new SessionError('the prompt is too long (max 50000 characters)');
-    if (a.agent != null && !SESSION_AGENTS.includes(a.agent)) throw new SessionError('agent must be "claude", "hermes" or "antigravity"');
+    if (a.agent != null && !SESSION_AGENTS.includes(a.agent)) throw new SessionError(AGENT_CHOICE);
     const dir = ctl.pickProject(a.project);
     const refused = ctl.guard();
     if (refused) throw new SessionError(refused);

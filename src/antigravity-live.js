@@ -8,6 +8,12 @@
 //      args: { Key: "<JSON-encoded value>" } }], model?, input_tokens?, output_tokens?, cache_read_tokens?,
 //      truncated_fields? }. A PLANNER_RESPONSE is the model's answer and its tool calls; the GENERIC steps after it
 //      are what the tools gave back (not 1:1 – a call may give several, they have no ids).
+//    agy CUTS long steps in this file: the middle of a field becomes "\n<truncated N bytes>\n" and the step gets
+//    truncated_fields: ["content" | "tool_calls"].
+//  - …/logs/transcript_full.jsonl – the same steps (same step_index, type, status; checked on 27 conversations,
+//    2026-12-14) whole, without truncated_fields; tool-call args there are plain JSON values (a string, a number, an
+//    object…), not JSON-encoded strings. chunks/transcript_full/*.jsonl are 100 KB byte slices of the same file (not
+//    read here). Read first (195); transcript.jsonl is the fallback (an older agy, a conversation without one).
 //  - the CLI log: "server.go:…] Created conversation <uuid> (backend=…)" when a conversation starts – that is how a
 //    PTY of ours learns its conversation: we start agy with `--log-file <our file>` (the conversation is created with
 //    the first message, not at start-up).
@@ -19,7 +25,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { envVar } from './brand.js';
 import { chatEntries } from './chat.js';
-import { agyMessages, agyTaskStarted, agySubagentCreated, agyToolSignals, agyTasks, AGY_TASK_RE } from './bg/antigravity.js';
+import { agyMessages, agyTaskStarted, agySubagentCreated, agyToolSignals, agyTasks, AGY_TASK_RE, agyPickTranscript, agyNativeArgs, AGY_TRANSCRIPT_FULL, AGY_TRANSCRIPT_SHORT } from './bg/antigravity.js';
 import { bgPublic } from './bg/index.js';
 import { tailOutput, SHELL_REF_RE } from './shells.js';
 
@@ -31,7 +37,112 @@ const oneLine = (s, n) => {
 export const agyHome = () => envVar('AGY_HOME') || path.join(os.homedir(), '.gemini', 'antigravity-cli');
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const isConversationId = (id) => typeof id === 'string' && UUID.test(id);
-export const transcriptPathOf = (id, home = agyHome()) => (isConversationId(id) ? path.join(home, 'brain', id, '.system_generated', 'logs', 'transcript.jsonl') : null);
+const logsDirOf = (id, home) => path.join(home, 'brain', id, '.system_generated', 'logs');
+/** The transcript to read: transcript_full.jsonl when there is one, else transcript.jsonl (also when neither exists yet). */
+export const transcriptPathOf = (id, home = agyHome()) => (isConversationId(id) ? agyPickTranscript(logsDirOf(id, home)) : null);
+/** Both transcript files of a conversation: { full, short } or null. */
+export const transcriptFilesOf = (id, home = agyHome()) => (isConversationId(id) ? { full: path.join(logsDirOf(id, home), AGY_TRANSCRIPT_FULL), short: path.join(logsDirOf(id, home), AGY_TRANSCRIPT_SHORT) } : null);
+/** A head read (the title, the start time): the cut transcript.jsonl when there is one – smaller, its first lines are short. */
+const headPathOf = (id, home) => {
+  const f = transcriptFilesOf(id, home);
+  if (!f) return null;
+  try {
+    if (fs.statSync(f.short).isFile()) return f.short;
+  } catch {}
+  return f.full;
+};
+
+const stepIndex = (s) => (Number.isFinite(s?.step_index) ? s.step_index : -1);
+/**
+ * A conversation's steps from its transcript files (throws when there is none): transcript_full.jsonl when there is one.
+ * Should transcript.jsonl have moved later (a live turn agy has not put in the full one yet – never seen, a guard),
+ * its steps after the full one's last are added, and a last step whose status changed there is taken from it.
+ */
+export function readAgySteps(files) {
+  let full = null;
+  try {
+    full = fs.readFileSync(files.full, 'utf8');
+  } catch {}
+  if (full === null) return parseSteps(fs.readFileSync(files.short, 'utf8'));
+  const steps = parseSteps(full, { nativeArgs: true });
+  try {
+    if (fs.statSync(files.short).mtimeMs > fs.statSync(files.full).mtimeMs) {
+      const max = steps.reduce((m, s) => Math.max(m, stepIndex(s)), -1);
+      for (const s of parseSteps(fs.readFileSync(files.short, 'utf8'))) {
+        const i = stepIndex(s);
+        if (i > max) steps.push(s);
+        else if (i === max && i >= 0 && steps.at(-1) && stepIndex(steps.at(-1)) === i && s.status !== steps.at(-1).status) steps[steps.length - 1] = s;
+      }
+    }
+  } catch {}
+  return steps;
+}
+/** stat signature of both transcript files (a change in either → read again) and the newer mtime; key '' = no file. */
+function transcriptStat(files) {
+  const parts = [];
+  let mtime = 0;
+  for (const p of [files.full, files.short]) {
+    try {
+      const st = fs.statSync(p);
+      parts.push(`${st.size}:${st.mtimeMs}`);
+      mtime = Math.max(mtime, st.mtimeMs);
+    } catch {
+      parts.push('');
+    }
+  }
+  return { key: parts.some(Boolean) ? parts.join('|') : '', mtime };
+}
+
+/**
+ * A text agy cut in transcript.jsonl ("\n<truncated N bytes>\n" in the middle, 195) made readable: a note in place
+ * of the cut, a code block open there closed before it (and opened again after), a table cut in a row ended before it
+ * and its header repeated after it, so the rows that follow stay a table; the row piece after the cut padded to its
+ * column. A text without the marker comes back as it is.
+ */
+const CUT_RE = /\n<truncated (\d+) bytes>\n/;
+const FENCE_LINE = /^\s*```/;
+const TABLE_SEP = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+const pipesIn = (l) => (String(l).replace(/\\\|/g, '').match(/\|/g) || []).length;
+const cellsIn = (l) => String(l).trim().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).length;
+function joinCut(head, bytes, tail) {
+  const lines = head.split('\n');
+  const note = `*… ${bytes} bytes cut by Antigravity …*`;
+  const nl = tail.indexOf('\n');
+  const piece = nl < 0 ? tail : tail.slice(0, nl);
+  const rest = nl < 0 ? '' : tail.slice(nl + 1);
+  const fences = lines.filter((l) => FENCE_LINE.test(l));
+  if (fences.length % 2) {
+    const lang = fences.at(-1).replace(FENCE_LINE, '').trim().split(/\s/)[0] || '';
+    return `${head}\n\`\`\`\n\n${note}\n\n\`\`\`${lang}\n${tail}`;
+  }
+  // a table cut in a row: the lines with "|" before the cut, its header + separator at their top
+  let r = lines.length - 1;
+  while (r > 0 && lines[r - 1].trim() && lines[r - 1].includes('|')) r--;
+  const inTable = lines.at(-1).includes('|') && lines.length - r >= 3 && TABLE_SEP.test(lines[r + 1]) && lines[r].includes('|');
+  const rowsGoOn = piece.includes('|') || (rest.split('\n')[0] || '').trim().startsWith('|');
+  if (inTable && rowsGoOn) {
+    const header = `${lines[r]}\n${lines[r + 1]}`;
+    if (piece.includes('|')) {
+      let row = piece;
+      if (!piece.trim().startsWith('|')) {
+        // the cells of the row before the piece's own, so its cells stay under their columns
+        const own = pipesIn(piece) + 1 - (piece.trim().endsWith('|') ? 1 : 0);
+        row = `| ${'… | '.repeat(Math.max(0, cellsIn(lines[r]) - own))}…${piece}`;
+      }
+      return `${head}\n\n${note}\n\n${header}\n${row}\n${rest}`;
+    }
+    return `${head}\n\n${note}\n\n${piece.trim() ? `…${piece}\n\n` : ''}${header}\n${rest}`;
+  }
+  return `${head}\n\n${note}\n\n…${tail}`;
+}
+export function agyUncut(text) {
+  const s = String(text ?? '');
+  if (!CUT_RE.test(s)) return s;
+  const parts = s.split(CUT_RE); // [text, bytes, text, bytes, text…]
+  let out = parts[0];
+  for (let i = 1; i + 1 < parts.length; i += 2) out = joinCut(out, parts[i], parts[i + 1]);
+  return out;
+}
 
 /** The last "Created conversation <uuid>" of an agy log file (null: no such line / no file). Reads at most the last 4 MB. */
 export function conversationFromLog(file) {
@@ -174,14 +285,27 @@ export function agyTurnState(steps) {
   return { state: 'done', text: '' };
 }
 
-/** transcript.jsonl text → its steps (bad lines skipped). */
-export function parseSteps(text) {
+/**
+ * transcript text → its steps (bad lines skipped). nativeArgs: the text is transcript_full.jsonl, whose tool-call args
+ * are plain JSON values – they are encoded here the way transcript.jsonl keeps them (a JSON string each), so the rest
+ * reads one shape (a string arg that is itself valid JSON, e.g. "true" or a file's JSON body, stays a string).
+ */
+export function parseSteps(text, { nativeArgs = false } = {}) {
   const steps = [];
   for (const line of String(text || '').split('\n')) {
     if (!line.trim()) continue;
     try {
       const o = JSON.parse(line);
-      if (o && typeof o === 'object') steps.push(o);
+      if (!o || typeof o !== 'object') continue;
+      if (nativeArgs && Array.isArray(o.tool_calls)) {
+        for (const tc of o.tool_calls) {
+          if (!tc || typeof tc.args !== 'object' || !tc.args) continue;
+          const enc = {};
+          for (const [k, v] of Object.entries(tc.args)) if (v !== undefined) enc[k] = JSON.stringify(v);
+          tc.args = enc;
+        }
+      }
+      steps.push(o);
     } catch {}
   }
   return steps;
@@ -230,7 +354,7 @@ export function fromAntigravitySteps(steps, { asSubagent = false } = {}) {
     }
     if (s.type === 'USER_INPUT') {
       closeAll();
-      const t = agyUserText(content); // the user's text, not agy's system blocks
+      const t = agyUncut(agyUserText(content)); // the user's text, not agy's system blocks
       if (!t) return;
       prompts.push(t);
       events.push({ type: 'user', ccsPrompt: true, message: { content: [{ type: 'text', text: t }] } });
@@ -244,7 +368,7 @@ export function fromAntigravitySteps(steps, { asSubagent = false } = {}) {
         }
       }
       const c = [];
-      if (content.trim()) c.push({ type: 'text', text: content.trim() });
+      if (content.trim()) c.push({ type: 'text', text: agyUncut(content.trim()) });
       (Array.isArray(s.tool_calls) ? s.tool_calls : []).forEach((tc, i) => {
         const id = `s${s.step_index ?? events.length}-${i}`;
         const name = String(tc?.name || 'tool');
@@ -291,10 +415,10 @@ export function fromAntigravitySteps(steps, { asSubagent = false } = {}) {
 
 /** A whole conversation, for the history when the session ends: { events, prompts, model, tokens, sessionId } or null. */
 export function readAntigravityConversation(id, home = agyHome()) {
-  const p = transcriptPathOf(id, home);
-  if (!p) return null;
+  const files = transcriptFilesOf(id, home);
+  if (!files) return null;
   try {
-    const t = fromAntigravitySteps(parseSteps(fs.readFileSync(p, 'utf8')));
+    const t = fromAntigravitySteps(readAgySteps(files));
     return { ...t, sessionId: id };
   } catch {
     return null;
@@ -304,7 +428,7 @@ export function readAntigravityConversation(id, home = agyHome()) {
 /** The first user message of a conversation (a live title), or ''. */
 const firstPrompts = new Map(); // conversation id → its first message (found once, kept)
 export function antigravityFirstPrompt(id, home = agyHome()) {
-  const p = transcriptPathOf(id, home);
+  const p = headPathOf(id, home);
   if (!p) return '';
   if (firstPrompts.has(p)) return firstPrompts.get(p);
   try {
@@ -396,14 +520,18 @@ const fileUriPath = (u) => {
 };
 const stepTime = (id, home) => {
   // the first step's created_at = when the conversation started (the first 64 KB are enough)
-  const p = transcriptPathOf(id, home);
+  const p = headPathOf(id, home);
   try {
     const fd = fs.openSync(p, 'r');
     try {
       const buf = Buffer.alloc(Math.min(fs.fstatSync(fd).size, 64 * 1024));
       fs.readSync(fd, buf, 0, buf.length, 0);
-      const first = parseSteps(buf.toString('utf8').split('\n')[0])[0];
-      return typeof first?.created_at === 'string' ? first.created_at : null;
+      const line = buf.toString('utf8').split('\n')[0];
+      const first = parseSteps(line)[0];
+      if (typeof first?.created_at === 'string') return first.created_at;
+      // a first line longer than the head (a long first message): created_at comes before its content
+      const m = /"created_at"\s*:\s*"([^"\\]+)"/.exec(line);
+      return m ? m[1] : null;
     } finally {
       fs.closeSync(fd);
     }
@@ -437,7 +565,7 @@ export function agyFolders(home = agyHome()) {
 }
 /**
  * agy conversations whose folder is dir (its metadata cache + its prompt history), newest first:
- * [{ id, title, startedAt, lastAt (ISO), steps }]. Only those with a transcript (brain/<id>/…/transcript.jsonl).
+ * [{ id, title, startedAt, lastAt (ISO), steps }]. Only those with a transcript (brain/<id>/…/transcript_full.jsonl or transcript.jsonl).
  */
 export function agyConversationsIn(dir, home = agyHome()) {
   const ok = dirVariants([dir]);
@@ -494,21 +622,15 @@ function loadAgy(info, opts = {}) {
   const id = liveAgyConversation(info, opts);
   if (!id) return null;
   const c = (info.agyCache ||= { id: null });
-  const p = transcriptPathOf(id);
-  let key = '';
-  let mtime = 0;
-  try {
-    const st = fs.statSync(p);
-    key = `${st.size}:${st.mtimeMs}`;
-    mtime = st.mtimeMs;
-  } catch {}
+  const files = transcriptFilesOf(id);
+  const { key, mtime } = transcriptStat(files);
   if (c.id !== id) {
     const fresh = info.agyResumeId !== undefined && info.agyResumeId !== id;
     Object.assign(c, { id, key: '', mtime: 0, entries: [], signals: [], waiting: false, turn: { state: 'none', text: '' }, model: null, firstKey: fresh ? '' : null });
   }
   if (key && key !== c.key) {
     try {
-      const t = fromAntigravitySteps(parseSteps(fs.readFileSync(p, 'utf8')));
+      const t = fromAntigravitySteps(readAgySteps(files));
       Object.assign(c, { entries: chatEntries(t.events), signals: t.bgSignals, waiting: t.waiting, turn: t.turn, model: t.model, key, mtime });
     } catch {}
   }
@@ -608,7 +730,7 @@ export function agyBgView(signals, ref, { sessionId = null, live = false, now = 
   } catch {
     return { ok: false, error: 'no transcript for this sub-agent (yet)' };
   }
-  const steps = parseSteps(text);
+  const steps = parseSteps(text, { nativeArgs: agyNativeArgs(t.transcript) });
   const s = fromAntigravitySteps(steps, { asSubagent: true });
   const running = t.state === 'running';
   return { ...base, steps: steps.filter((x) => x?.type === 'PLANNER_RESPONSE').length, entries: chatEntries(s.events), working: running, subagents: [], bg: agySessionBg(s.bgSignals, { sessionId: r, live: running, now, home }) };

@@ -209,7 +209,8 @@
 
   // ---------- 137: Report a bug ----------
   // The report is built on the server / main process (src/bugreport.js – the same code as `domek bug`); here the
-  // user reads and edits it. Nothing is sent: "Open on GitHub" opens a new-issue link (title/body in the URL) in the
+  // user reads and edits it. Nothing is sent in the background: "Send to domek.sh" (190) has the server / main process
+  // post the preview's text to bugs.domek.sh, "Open on GitHub" opens a new-issue link (title/body in the URL) in the
   // browser, "Copy report" puts it on the clipboard, "Save full diagnostics…" packs the logs on the Mac.
   /** The issue body – the same template as composeBody() in src/bugreport.js. */
   function composeBody({ what = '', steps = '', env = '', errors = '', slow = '', includeErrors = true }) {
@@ -242,11 +243,47 @@
       status.className = `hint br-status ${cls}`;
       status.replaceChildren(...t);
     };
+    // 199: "Send to domek.sh" stays hidden (and Open on GitHub primary) until the server says sending works (r.sendReady)
     const openBtn = h('button', { class: 'btn primary br-open', type: 'button', disabled: true, onclick: () => {
       if (!v.url) return;
       window.open(v.url, '_blank', 'noopener,noreferrer'); // the browser opens it (desktop: the default browser)
       say('ok', mark('check', v.shortened ? `Opened on GitHub – the link carries a shortened report${v.savedTo ? `; the full one is saved at ${v.savedTo}` : ''}. Review it there and press Submit.` : 'Opened on GitHub – review it there and press Submit.'));
     } }, I('external', 14), 'Open on GitHub');
+    // 190: the same text, sent privately to bugs.domek.sh by the server / main process – only on this click
+    const sendBtn = h('button', { class: 'btn primary br-send', type: 'button', disabled: true, onclick: async () => {
+      if (!v.parts || v.sending || !window.ccs.bugSend) return;
+      v.sending = true;
+      sendBtn.disabled = true;
+      say('', 'Sending to domek.sh…');
+      let r;
+      try {
+        r = await window.ccs.bugSend({ title: titleOf(title.value, what.value), body: preview.value, mode: desktop ? 'desktop' : phone ? 'phone' : 'web' });
+      } catch (e) {
+        r = { ok: false, error: e.message };
+      } finally {
+        v.sending = false;
+      }
+      if (r?.ok) {
+        if (typeof r.body === 'string' && document.activeElement !== preview) preview.value = r.body; // what was sent (masked)
+        v.sentText = full();
+        say('ok', mark('check', `Sent – report #${r.id}. Thank you! Only the domek.sh team can read it.`));
+      } else {
+        sendBtn.disabled = false;
+        const msg = r?.error || 'Could not send the report.';
+        say('err', mark('error', msg), /Open on GitHub|Copy report/.test(msg) ? '' : ' Open on GitHub and Copy report still work.');
+      }
+    } }, I('upload', 14), 'Send to domek.sh');
+    sendBtn.hidden = true;
+    const showSend = () => {
+      if (!window.ccs.bugSend) return;
+      sendBtn.hidden = false;
+      openBtn.className = 'btn ghost br-open';
+      intro.replaceChildren('Nothing is sent automatically. Below is exactly what goes into the report – edit anything. ', h('b', {}, 'Send to domek.sh'), ' sends this text privately to the domek.sh team (no account needed); ', h('b', {}, 'Open on GitHub'), ' opens a public issue in your browser that you submit yourself.');
+    };
+    // the same text twice in a row is not sent again; any edit unlocks the button
+    const sendable = () => {
+      if (!v.sending) sendBtn.disabled = !v.parts || !preview.value.trim() || v.sentText === full();
+    };
     const full = () => `# ${titleOf(title.value, what.value)}\n\n${preview.value}`;
     const copyBtn = h('button', { class: 'btn ghost br-copy', type: 'button', onclick: async () => {
       let ok = false;
@@ -277,6 +314,7 @@
     // a fresh link for the current text (debounced); the button waits for it, so a click opens it at once (iOS)
     function link() {
       openBtn.disabled = true;
+      sendable();
       clearTimeout(v.timer);
       const seq = ++v.seq;
       v.timer = setTimeout(async () => {
@@ -292,6 +330,8 @@
         // the link carries the masked text (paths, tokens) – the preview shows the same, unless the user is typing in it
         if (typeof r.body === 'string' && r.body !== preview.value && document.activeElement !== preview) preview.value = r.body;
         openBtn.disabled = false;
+        sendable();
+        if (v.sending) return; // keep "Sending…" on screen
         if (r.shortened) say('warn', mark('warning', `Too long for a link – GitHub gets a shortened copy${r.savedTo ? `; the full report is saved at ${r.savedTo}` : ''}. Copy report gives you all of it.`));
         else if (status.classList.contains('warn')) say('', '');
       }, 350);
@@ -302,18 +342,19 @@
       link();
     }
     const field = (label, el, extra = null) => h('div', { class: 'field br-field' }, h('label', {}, label, extra), el);
+    const intro = h('div', { class: 'hint br-intro' }, 'Nothing is sent automatically. Below is exactly what goes into the report – edit anything. ', h('b', {}, 'Open on GitHub'), ' opens a public issue in your browser that you submit yourself.');
     const body = h(
       'div',
       { class: 'br-body' },
-      h('div', { class: 'hint br-intro' }, 'Nothing is sent automatically. Below is exactly what goes into the report – edit anything. ', h('b', {}, 'Open on GitHub'), ' opens a new issue in your browser; you submit it yourself.'),
+      intro,
       field('Title', title),
       field('What happened?', what),
       field('Steps to reproduce (optional)', steps),
       h('label', { class: 'chk-row br-errs' }, withErr, errLbl),
-      h('div', { class: 'field br-field' }, h('div', { class: 'br-prev-head' }, h('label', {}, 'Report preview – this exact text goes into the issue'), resetBtn), preview),
+      h('div', { class: 'field br-field' }, h('div', { class: 'br-prev-head' }, h('label', {}, 'Report preview – this exact text is sent'), resetBtn), preview),
       status,
     );
-    const foot = h('div', { class: 'br-foot' }, saveBtn, h('span', { class: 'spacer' }), copyBtn, openBtn);
+    const foot = h('div', { class: 'br-foot' }, saveBtn, h('span', { class: 'spacer' }), copyBtn, openBtn, sendBtn);
     openModal(dialogBox('Report a bug', body, foot, 'bug-dlg'));
     preview.value = 'Building the report…';
     (async () => {
@@ -325,6 +366,7 @@
       }
       if (!r?.ok) return (preview.value = ''), say('err', mark('error', r?.error || 'could not build the report'));
       v.parts = r.parts;
+      if (r.sendReady) showSend();
       errLbl.textContent = r.errorCount ? `Include recent errors (${r.errorCount} found in the last 7 days)` : 'Include recent errors (none found)';
       refresh();
       setTimeout(() => what.focus(), 30);

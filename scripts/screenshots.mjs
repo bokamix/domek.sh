@@ -1,15 +1,17 @@
 // Real screenshots of the app on demo data: docs/img/app.png (README) and site/img/{desk,phone}-*.webp (landing page).
-// Manual – needs Google Chrome and puppeteer-core, not part of npm test. Everything runs in a temporary folder: a fake
-// HOME (so paths read ~/code/…), a temporary CCS_HOME, CLAUDE_CONFIG_DIR and HERMES_HOME, CCS_NO_DISCOVERY=1 and the
-// fake claude scripts/screenshots-claude.mjs – never the real claude, never ~/.domek. `domek serve` runs in this
-// process (port 0, no token, loopback only). Desktop 1440×900, phone 390×844 as a home-screen app (PWA), both at DPR 2.
-//   PUPPETEER=/path/to/node_modules/puppeteer-core/lib/puppeteer/puppeteer-core.js node scripts/screenshots.mjs [out dir]
+// Manual – needs Google Chrome (uses puppeteer-core if PUPPETEER or package is available, otherwise CDP over ws), not part
+// of npm test. Everything runs in a temporary folder: a fake HOME (so paths read ~/code/…), a temporary CCS_HOME,
+// CLAUDE_CONFIG_DIR and HERMES_HOME, CCS_NO_DISCOVERY=1 and the fake claude scripts/screenshots-claude.mjs – never the
+// real claude, never ~/.domek. `domek serve` runs in this process (port 0, no token, loopback only). Desktop 1440×900,
+// phone 390×844 as a home-screen app (PWA), both at DPR 2.
+//   node scripts/screenshots.mjs [out dir]
+//   PUPPETEER=/path/to/puppeteer-core.js node scripts/screenshots.mjs [out dir]
 // Without [out dir] the pictures replace the ones in the repo; with it, everything (plus extra shots) goes there.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { spawn, spawnSync } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.dirname(here);
@@ -137,6 +139,189 @@ async function runAndWait(dir, id) {
   return null;
 }
 
+async function launchCdpBrowser({ executablePath, args = [], env }) {
+  const { default: WebSocket } = await import('ws');
+  const profileDir = path.join(tmp, `chrome-profile-${Date.now()}`);
+  fs.mkdirSync(profileDir, { recursive: true });
+  const proc = spawn(
+    executablePath,
+    [
+      '--headless=new',
+      '--remote-debugging-port=0',
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--disable-background-networking',
+      '--disable-default-apps',
+      '--disable-extensions',
+      '--disable-sync',
+      `--user-data-dir=${profileDir}`,
+      ...args,
+    ],
+    { env, stdio: ['ignore', 'ignore', 'pipe'] },
+  );
+  const wsUrl = await new Promise((resolve, reject) => {
+    let errBuf = '';
+    const timer = setTimeout(() => reject(new Error(`Chrome CDP startup timed out. stderr:\n${errBuf}`)), 20000);
+    proc.stderr.on('data', (chunk) => {
+      errBuf += chunk.toString('utf8');
+      const m = errBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+      if (m) {
+        clearTimeout(timer);
+        resolve(m[1]);
+      }
+    });
+    proc.once('exit', (code) => {
+      clearTimeout(timer);
+      reject(new Error(`Chrome exited before DevTools was ready (code ${code}). stderr:\n${errBuf}`));
+    });
+    proc.once('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+  });
+
+  const ws = new WebSocket(wsUrl, { maxPayload: 256 * 1024 * 1024 });
+  await new Promise((resolve, reject) => {
+    ws.once('open', resolve);
+    ws.once('error', reject);
+  });
+
+  let nextId = 1;
+  const pending = new Map();
+  const listeners = new Set();
+  ws.on('message', (raw) => {
+    const msg = JSON.parse(raw.toString('utf8'));
+    if (msg.id) {
+      const p = pending.get(msg.id);
+      if (p) {
+        pending.delete(msg.id);
+        if (msg.error) p.reject(new Error(`${msg.error.message || 'CDP error'} (${msg.error.code ?? ''})`));
+        else p.resolve(msg.result);
+      }
+    } else if (msg.method) {
+      for (const fn of listeners) fn(msg);
+    }
+  });
+  const send = (method, params = {}, sessionId) =>
+    new Promise((resolve, reject) => {
+      const id = nextId++;
+      pending.set(id, { resolve, reject });
+      const payload = sessionId ? { id, method, params, sessionId } : { id, method, params };
+      ws.send(JSON.stringify(payload));
+    });
+
+  return {
+    async newPage() {
+      const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
+      const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+      const cdp = (method, params = {}) => send(method, params, sessionId);
+      const pageErrorHandlers = [];
+      const onMsg = (msg) => {
+        if (msg.sessionId !== sessionId) return;
+        if (msg.method === 'Runtime.exceptionThrown') {
+          const desc = msg.params?.exceptionDetails?.exception?.description || msg.params?.exceptionDetails?.text || 'pageerror';
+          for (const h of pageErrorHandlers) h(new Error(desc));
+        }
+      };
+      listeners.add(onMsg);
+      await cdp('Page.enable');
+      await cdp('Runtime.enable');
+      await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+
+      return {
+        on(ev, fn) {
+          if (ev === 'pageerror') pageErrorHandlers.push(fn);
+        },
+        async emulate(vp) {
+          const { width, height, deviceScaleFactor = 1, isMobile = false, hasTouch = false } = vp.viewport || vp;
+          await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor, mobile: !!isMobile });
+          if (vp.userAgent) await cdp('Emulation.setUserAgentOverride', { userAgent: vp.userAgent });
+          if (hasTouch) await cdp('Emulation.setTouchEmulationEnabled', { enabled: true });
+        },
+        async evaluateOnNewDocument(fn, ...fnArgs) {
+          const serialized = fnArgs.map((v) => JSON.stringify(v)).join(',');
+          await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `(${fn.toString()})(${serialized})` });
+        },
+        async goto(url) {
+          const loaded = new Promise((resolve) => {
+            const timer = setTimeout(done, 15000);
+            function done() {
+              clearTimeout(timer);
+              listeners.delete(onLoad);
+              resolve();
+            }
+            function onLoad(msg) {
+              if (msg.sessionId === sessionId && msg.method === 'Page.loadEventFired') done();
+            }
+            listeners.add(onLoad);
+          });
+          await cdp('Page.navigate', { url });
+          await loaded;
+          await wait(500);
+        },
+        async evaluate(fn, ...fnArgs) {
+          const serialized = fnArgs.map((v) => JSON.stringify(v)).join(',');
+          const res = await cdp('Runtime.evaluate', {
+            expression: `(${fn.toString()})(${serialized})`,
+            awaitPromise: true,
+            returnByValue: true,
+          });
+          if (res.exceptionDetails) {
+            throw new Error(res.exceptionDetails.exception?.description || res.exceptionDetails.text || 'evaluate error');
+          }
+          return res.result?.value;
+        },
+        async screenshot({ path: outPath, type = 'png', quality }) {
+          const params = { format: type };
+          if (quality != null && type !== 'png') params.quality = quality;
+          const { data } = await cdp('Page.captureScreenshot', params);
+          fs.writeFileSync(outPath, Buffer.from(data, 'base64'));
+        },
+        async close() {
+          listeners.delete(onMsg);
+          try {
+            await send('Target.closeTarget', { targetId });
+          } catch {}
+        },
+      };
+    },
+    async close() {
+      try {
+        await send('Browser.close');
+      } catch {}
+      try {
+        ws.close();
+      } catch {}
+      try {
+        proc.kill('SIGTERM');
+      } catch {}
+      await wait(300);
+      if (proc.exitCode === null) {
+        try {
+          proc.kill('SIGKILL');
+        } catch {}
+      }
+    },
+  };
+}
+
+async function launchBrowser() {
+  const executablePath = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+  const launchOpts = { executablePath, headless: true, args: ['--no-sandbox'], env: { ...process.env, HOME: REAL_HOME } };
+  let puppeteer = null;
+  if (process.env.PUPPETEER) {
+    const mod = process.env.PUPPETEER;
+    const spec = fs.existsSync(mod) ? pathToFileURL(mod).href : mod;
+    puppeteer = (await import(spec)).default;
+  } else {
+    try {
+      puppeteer = (await import('puppeteer-core')).default;
+    } catch {}
+  }
+  if (puppeteer) return puppeteer.launch(launchOpts);
+  return launchCdpBrowser(launchOpts);
+}
+
 let browser;
 try {
   console.log('serve', BASE, 'home', HOME);
@@ -152,13 +337,19 @@ try {
   await wait(4000);
   await api('chatSend', [web, c2.chatId, 'The checkout test is flaky on CI – find out why, fix it and push.']);
   await wait(10000);
-  // "Recently" (a journal entry) and "Suggestions" (check domek) in the project view – not empty cards on the pictures
-  console.log('journal', JSON.stringify(await api('journalUpdate', [web])), 'review', JSON.stringify(await api('reviewStart', [web])));
+  // "Suggestions" (check domek) first, then "Timeline" (journalUpdate) so check domek is included in the written entry
+  console.log('review', JSON.stringify(await api('reviewStart', [web])));
   let pj = null;
   for (let i = 0; i < 60; i++) {
     await wait(1000);
     pj = await api('project', [web]);
-    if (JSON.stringify(pj.journal || {}).includes('Flaky checkout') && pj.review?.lastDone) break;
+    if (pj.review?.lastDone) break;
+  }
+  console.log('journal', JSON.stringify(await api('journalUpdate', [web])));
+  for (let i = 0; i < 60; i++) {
+    await wait(1000);
+    pj = await api('project', [web]);
+    if (JSON.stringify(pj.journal || {}).includes('Flaky checkout')) break;
   }
   const pw = await api('project', [web]);
   const runOf = (id) => pw.runs.find((r) => r.scheduleId === id);
@@ -177,8 +368,7 @@ try {
   if (!pw.review?.proposals?.length) problems.push('no check-domek suggestions in acme-web');
   if (problems.length) throw new Error(`demo data not ready: ${problems.join('; ')}`);
 
-  const puppeteer = (await import(process.env.PUPPETEER || 'puppeteer-core')).default;
-  browser = await puppeteer.launch({ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, args: ['--no-sandbox'], env: { ...process.env, HOME: REAL_HOME } });
+  browser = await launchBrowser();
   const desk = { viewport: { width: 1440, height: 900, deviceScaleFactor: 2 }, userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36' };
   const phone = { pwa: true, viewport: { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1' };
   async function shot(name, vp, tab, { rpanel = false, after, ext = ['webp'] } = {}) {
@@ -196,6 +386,7 @@ try {
     await page.evaluateOnNewDocument((rp) => {
       localStorage.setItem('zb.rpanel', rp ? '1' : '0');
       localStorage.setItem('zb.agentsSetupLater', String(Date.now() + 864e5));
+      localStorage.setItem('zb.whatsNewSeen', '99.99.99');
     }, rpanel);
     // the demo HOME lives in a temp folder the page cannot shorten to ~ (it only knows /Users/<name>) – show ~ instead
     await page.evaluateOnNewDocument((home) => {
@@ -211,12 +402,20 @@ try {
     await page.goto(`${BASE}/`, { waitUntil: 'networkidle2' });
     await wait(2500);
     // a window opens through the app's own deep link (#open/<target>, the one Inbox notifications use)
-    if (tab) (await page.evaluate((t) => (location.hash = `#open/${encodeURIComponent(JSON.stringify(t))}`), tab), await wait(2000));
+    if (tab) {
+      await page.evaluate((t) => (location.hash = `#open/${encodeURIComponent(JSON.stringify(t))}`), tab);
+      // Inbox greeting switches from Polish to English after 3s + ~1.4s blur transition; wait 5s so it settles cleanly.
+      await wait(tab.type === 'inbox' ? 5000 : 2000);
+    }
     if (after) (await after(page), await wait(1200));
     if (vp.pwa && !(await page.evaluate(() => document.documentElement.classList.contains('pwa-full')))) console.log(name, 'WARNING: not in home-screen app mode');
+    if (tab?.type === 'inbox') {
+      const helloLang = await page.evaluate(() => document.querySelector('.ib-hello')?.getAttribute('lang'));
+      if (helloLang !== 'en') console.log(name, 'WARNING: Inbox greeting lang is', helloLang);
+    }
     for (const e of OUT ? [...new Set([...ext, 'png'])] : ext) {
       const file = dest(name, e);
-      if (file) await page.screenshot({ path: file, type: e, ...(e === 'webp' ? { quality: 80 } : {}) });
+      if (file) await page.screenshot({ path: file, type: e, ...(e === 'webp' ? { quality: 82 } : {}) });
     }
     await page.close();
     console.log('shot', name);
@@ -227,7 +426,7 @@ try {
   const runW = { type: 'run', dir: web, runId: runOf('deps-audit').id };
   await shot('desk-all', desk, null);
   await shot('app', desk, null, { after: clickProj(web), ext: ['png'] });
-  await shot('desk-overview', desk, null, { rpanel: true, after: clickProj(web) });
+  await shot('desk-overview', desk, null);
   await shot('desk-chat', desk, chat2, { rpanel: true });
   await shot('desk-run', desk, run1);
   await shot('desk-run-warning', desk, runW);
@@ -236,11 +435,21 @@ try {
   await shot('phone-overview', phone, null, { after: clickProj(web) });
   await shot('phone-run', phone, run1);
 } finally {
-  await browser?.close();
+  try {
+    await browser?.close();
+  } catch {}
   clearInterval(keep);
-  await srv.close();
-  hub.stop?.();
-  spawnSync('pkill', ['-f', tmp]); // the fake claude of a session that still waits for approval (detached)
-  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  try {
+    await srv.close();
+  } catch {}
+  try {
+    hub.stop?.();
+  } catch {}
+  try {
+    spawnSync('pkill', ['-f', tmp]); // the fake claude of a session that still waits for approval (detached)
+  } catch {}
+  try {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  } catch {}
   setTimeout(() => process.exit(0), 500);
 }

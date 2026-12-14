@@ -8,7 +8,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { Engine } from './engine.js';
 import os from 'node:os';
-import { loadConfig, projectConfigExists, mcpRunsPerHour } from './config.js';
+import { loadConfig, projectConfigExists, mcpRunsPerHour, AGENTS } from './config.js';
 import { listRuns, runFile, validRunId } from './store.js';
 import { listProjects, canon, commandExists, defaultCommand, splitCommand, projectApproval, agentSignature, repinAgentFiles } from './registry.js';
 import { describeSchedule } from './schedule.js';
@@ -311,7 +311,7 @@ export function createControl({ projectDir, all = false, depth = currentDepth(),
       const prompt = typeof a.prompt === 'string' ? a.prompt.trim() : '';
       if (!prompt) throw new UserError('Pass "prompt" (the first message).');
       if (prompt.length > 50_000) throw new UserError('the prompt is too long (max 50000 characters)');
-      if (a.agent != null && !['claude', 'hermes', 'antigravity'].includes(a.agent)) throw new UserError('agent must be "claude", "hermes" or "antigravity"');
+      if (a.agent != null && !AGENTS.includes(a.agent)) throw new UserError(`agent must be ${AGENTS.map((x) => `"${x}"`).join(', ').replace(/, ([^,]*)$/, ' or $1')}`);
       const dir = pickProject(a.project);
       args = { prompt, project: dir, ...(a.agent ? { agent: a.agent } : {}) };
       target = { project: dir, title: 'New session' };

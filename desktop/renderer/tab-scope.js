@@ -15,8 +15,8 @@
 (function (root) {
   /** A tab of the Inbox scope: the Inbox itself or a window of the Assistant's folder (`home`). */
   const inInbox = (t, home) => !!t && (t.type === 'inbox' || (!!home && !!t.dir && t.dir === home));
-  /** Tabs of no project (All projects, the Inbox scope, the catch-up panel): never remembered as a project's last tab. */
-  const isGlobal = (t, home) => !!t && (t.type === 'all' || t.type === 'catchup' || inInbox(t, home));
+  /** Tabs of no project (All projects, the Inbox scope): never remembered as a project's last tab. */
+  const isGlobal = (t, home) => !!t && (t.type === 'all' || inInbox(t, home));
   /** The bar shows every window (All projects active, or no known active tab). */
   const allScope = (t) => !t || t.type === 'all';
   /** 'all' | 'inbox' | 'project' – the scope of the bar while `t` is the active tab. */

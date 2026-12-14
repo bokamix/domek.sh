@@ -1,6 +1,6 @@
 {
   "name": "domek.sh",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "domek.sh – scheduled prompts for Claude Code (terminal UI, desktop app, web UI)",
   "keywords": [
     "claude-code",
@@ -28,6 +28,7 @@
     "start": "node bin/domek.js",
     "app": "npm --prefix desktop start",
     "test": "node --test test/*.test.js",
+    "check:arch": "node scripts/arch-check.mjs",
     "release:export": "node scripts/export-release.mjs",
     "release:check": "node scripts/pack-check.mjs",
     "release:bump": "node scripts/bump-version.mjs",

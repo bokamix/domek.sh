@@ -47,7 +47,7 @@ document.addEventListener('selectionchange', () => {
   for (const fn of run) try { fn(); } catch {}
 });
 // sessions layout – "By project" (the default: sessions nested under their project in a fixed order, Needs you on
-// top, grouped Catch up / phone Active) or "Classic" (the flat Active list). Settings → Appearance; the pref
+// top) or "Classic" (the flat Active list). Settings → Appearance; the pref
 // `sessionsLayout` is 'project' | 'classic' (the experiment's old `sidebarTree` key is ignored).
 const sideTreeOpen = Object.create(null); // dir -> the user's own open / closed for a project's sessions
 function isByProject() {
@@ -58,10 +58,8 @@ function setSessionsLayout(byProject) {
   applyUxPrefs();
   state.sig = null;
   renderLive.sig = null;
-  cuV.sig = null;
   renderSidebar();
   renderLive();
-  if (tabs.active === 'catchup') renderCatchup();
   syncMobNav();
 }
 function applyUxPrefs() {
@@ -608,6 +606,7 @@ async function refresh() {
       // the short (7 days) list for one refresh (the list blinked); its Inbox events were taken already
     }
     trackBackgroundAttention();
+    syncNotch(); // 192
     if (actFresh) takeInboxEvents(state.act?.inboxEvents);
     pruneTabs();
     syncTabTitles();
@@ -675,9 +674,34 @@ function trackBackgroundAttention() {
   window.zbSideTree.trackUnread(unreadTabs, prevLiveStates, {
     tabs: tabs.list.filter((t) => t.type === 'term' || t.type === 'chat').map((t) => ({ key: t.key, type: t.type, state: liveStateOf(t) })),
     active: act.active || [],
-    activeKey: tabs.active,
+    // 192: a hidden window shows nothing – its open tab's finished turn is unread too (the notch says "new")
+    activeKey: document.hidden ? null : tabs.active,
   });
 }
+/**
+ * 192: the notch overlay of the desktop app (macOS, Settings → General → Notch) – its state from the same Active list
+ * and unread marks as the lists here (zbNotch.summarize), sent to main.js only when it changed. Off: nothing is sent.
+ */
+const notchV = { on: false, sig: null };
+function syncNotch() {
+  if (!notchV.on || !window.ccs.notchData || !window.zbNotch) return;
+  const d = window.zbNotch.summarize(state.act?.active || [], { unreadOf });
+  const sig = JSON.stringify(d);
+  if (sig === notchV.sig) return;
+  notchV.sig = sig;
+  window.ccs.notchData(d);
+}
+function setNotchOn(on) {
+  notchV.on = !!on;
+  notchV.sig = null;
+  syncNotch();
+}
+window.ccs.notch?.().then((r) => setNotchOn(!!r?.enabled)).catch(() => {});
+// turned on / off from the menu bar icon's "Show Notch": the data starts / stops, an open Settings checkbox follows
+window.ccs.onNotchChanged?.((r) => {
+  setNotchOn(!!r?.enabled);
+  for (const c of document.querySelectorAll('.notch-chk')) c.checked = !!r?.enabled;
+});
 /** 151 e2: a live session whose last reply nobody has looked at yet (its window was not on screen). */
 const unreadOf = (a) => !!a && (unreadTabs.has(window.zbSideTree?.tabKeyOf(a) || '') || isMarkedUnread(a));
 
@@ -697,7 +721,7 @@ function setMarkedUnread(a, on) {
   const k = markKeyOf(a);
   if (!k || !window.ccs?.setUnreadMark || isMarkedUnread(a) === !!on) return;
   marksLocal.set(k, !!on);
-  const repaint = () => (renderTabbar(), renderLive(), renderSidebar());
+  const repaint = () => (renderTabbar(), renderLive(), renderSidebar(), syncNotch());
   Promise.resolve(window.ccs.setUnreadMark(k, !!on))
     .then((r) => {
       if (r?.ok && Array.isArray(r.marks) && state.act) state.act.unreadMarks = r.marks;
@@ -814,12 +838,14 @@ function takeInboxEvents(r) {
 }
 /** A hidden page does not refresh (battery): with notifications on it still asks for Inbox events, less often. */
 async function pollInboxHidden() {
-  if (!document.hidden || state.busy || !ux.notifyOn?.(!!state.web) || !window.ccs.active) return;
+  // 192: the notch overlay needs the states while the window is hidden too (a terminal's working → idle is not pushed)
+  if (!document.hidden || state.busy || !(ux.notifyOn?.(!!state.web) || notchV.on) || !window.ccs.active) return;
   try {
     const a = await window.ccs.active(activeOpts());
     if (a) {
       state.act = a;
-      takeInboxEvents(a.inboxEvents);
+      if (ux.notifyOn?.(!!state.web)) takeInboxEvents(a.inboxEvents);
+      if (notchV.on) (trackBackgroundAttention(), syncNotch());
     }
   } catch {}
 }
@@ -2755,7 +2781,9 @@ const runAgent = (a) => {
 const AGY_MODE_FLAGS = { auto: '--mode auto', acceptEdits: '--mode accept-edits', plan: '--mode plan', bypassPermissions: '--dangerously-skip-permissions' };
 const agyModeLabel = (m) => `${m || 'auto'} (${AGY_MODE_FLAGS[m || 'auto'] || 'agy settings'})`;
 // a run's permission mode as its agent's flags (by adapter id)
-const MODE_LABEL = { antigravity: agyModeLabel };
+// Codex (DECYZJE 2026-12-13): no sandbox flag from domek.sh – its config.toml decides, bypassPermissions has its own flag
+const codexModeLabel = (m) => (m === 'bypassPermissions' ? `${m} (--dangerously-bypass-approvals-and-sandbox)` : `${m || 'auto'} (Codex config.toml)`);
+const MODE_LABEL = { antigravity: agyModeLabel, codex: codexModeLabel };
 const REVIEW_CATS = { instructions: 'Instructions', automation: 'Automation', permissions: 'Permissions', skill: 'Skill', 'recurring-error': 'Recurring error', other: 'Other' };
 /** "⋯" menu: the project's main agent (a ✓ on the current one; "default" follows the global setting). */
 function mainAgentItems(p, item) {
@@ -2777,6 +2805,7 @@ function mainAgentItems(p, item) {
     one('claude'),
     one('hermes'),
     one('antigravity'),
+    ...(agentKnown('codex') ? [one('codex')] : []), // (189: only with DOMEK_EXPERIMENTAL_CODEX=1)
     [item(`${tick(!m.own)}Main agent: default`, `The global setting – now ${AGENT_NAMES[m.globalDefault] || 'Claude Code'}`), set('default')],
   ];
 }
@@ -4265,7 +4294,7 @@ function loadTabs() {
 function openTab(t, { activate = true, auto = false } = {}) {
   t.key ||= tabKey(t);
   // opened by the user (a click, Reopen) – a tab closed by × earlier is wanted again
-  if (!auto && Object.prototype.hasOwnProperty.call(tabDismissed, t.key)) delete tabDismissed[t.key], saveDismissed();
+  if (!auto) setDismissed(window.zbSideTree.undismiss(tabDismissed, t, activeOfTab(t))); // 186: under any of its keys
   let have = tabOf(t.key);
   if (!have) {
     tabs.list.push(t);
@@ -4318,8 +4347,7 @@ function leaveWindow(t) {
     state.runId = null;
     state.run = null;
     renderDetail();
-  } else if (t.type === 'catchup') hideCatchup(); // 071
-  else if (t.type === 'inbox') {
+  } else if (t.type === 'inbox') {
     clearTimeout(inboxV.timer);
     $('inbox').classList.add('hidden');
   } else if (t.type === 'file' || t.type === 'diff') $('fview').classList.add('hidden');
@@ -4349,7 +4377,6 @@ function showWindow(t) {
     $('detail').scrollTop = 0;
     renderDetail(); // scans on the first show (loadContext)
   } else if (t.type === 'inbox') showInbox();
-  else if (t.type === 'catchup') showCatchup(); // 071
   else if (t.type === 'file' || t.type === 'diff') showFview(t);
   if (rpVisible()) rpEnsure(); // the panel follows the project of the active tab
 }
@@ -4674,7 +4701,7 @@ function liveRow(t) {
 const liveStateOf = (t) => liveRow(t)?.state || null;
 const glowCls = (st) => (st === 'working' ? 'glow-working' : st === 'waiting' ? 'glow-waiting' : st === 'idle' ? 'live-idle' : st === 'sleeping' ? 'live-idle live-asleep' : '');
 const liveSig = () => (state.act?.active || []).map((a) => `${a.type}${a.runId || a.pty}${a.state}`).join('|');
-const AGENT_ICON = { claude: ['C', 'Claude Code'], hermes: ['H', 'Hermes Agent'], antigravity: ['A', 'Google Antigravity'], shell: ['$', 'Shell'] };
+const AGENT_ICON = { claude: ['C', 'Claude Code'], hermes: ['H', 'Hermes Agent'], antigravity: ['A', 'Google Antigravity'], codex: ['X', 'OpenAI Codex'], shell: ['$', 'Shell'] };
 const agentIcon = (agent) => {
   const [ic, label] = AGENT_ICON[agent] || AGENT_ICON.claude;
   return h('span', { class: `agent-ic agent-${agent in AGENT_ICON ? agent : 'claude'}`, title: label, 'aria-label': label }, ic === '$' ? I('terminal', 14) : ic);
@@ -4694,12 +4721,11 @@ function projAvatar(project, agent, { run = false } = {}) {
     h('span', { class: `av-badge agent-${ag}`, 'aria-hidden': 'true' }, run ? I('clock', 9) : ic === '$' ? I('terminal', 9) : ic),
   );
 }
-const TYPE_IC = { overview: 'folder', inbox: 'inbox', catchup: 'sparkle', run: 'clock', task: 'clock', file: 'file', diff: 'diff', context: 'robot' };
+const TYPE_IC = { overview: 'folder', inbox: 'inbox', run: 'clock', task: 'clock', file: 'file', diff: 'diff', context: 'robot' };
 function tabLabel(t) {
   if (t.type === 'all') return 'All projects';
   if (t.type === 'overview') return state.proj?.name ? `Overview · ${state.proj.name}` : 'Overview';
   if (t.type === 'inbox') return 'Inbox';
-  if (t.type === 'catchup') return CU_TITLE; // 071
   if (t.type === 'context') return t.dir ? `${t.dir.split('/').pop()} · Context` : 'Global context'; // 070 M2
   if (t.type === 'file' || t.type === 'diff') return `${t.path.split('/').pop()}${t.type === 'diff' ? (t.staged ? ' · staged' : ' · diff') : ''}`;
   if (t.type === 'chat' && window.zbAssistant?.isDir(t.dir)) return 'Assistant'; // 168 e2: not a project's chat
@@ -4976,13 +5002,26 @@ function saveDismissed() {
     localStorage.setItem(DISMISSED_KEY, JSON.stringify(tabDismissed));
   } catch {}
 }
-/** × of a session's tab: remembered with the session's heat now (working / waiting / calm). */
+/** Replaces the remembered × map (same object – the closures keep it). */
+function setDismissed(next) {
+  if (JSON.stringify(next) === JSON.stringify(tabDismissed)) return;
+  for (const k of Object.keys(tabDismissed)) delete tabDismissed[k];
+  Object.assign(tabDismissed, next);
+  saveDismissed();
+}
+/** The Active item a tab shows (by its tab key), or null. */
+function activeOfTab(t) {
+  return (state.act?.active || []).find((x) => window.zbSideTree.tabKeyOf(x) === t.key) || null;
+}
+/**
+ * × of a session's tab: remembered with the session's heat now and the time of the close (186) – under "<dir>\n<runId>"
+ * when known, so the same session under a new pty or as a "session" row stays closed (zbSideTree.dismissEntry).
+ */
 function dismissTab(t) {
   if (!['term', 'chat', 'run'].includes(t.type)) return;
   const T = window.zbSideTree;
-  const a = (state.act?.active || []).find((x) => T.tabKeyOf(x) === t.key);
-  tabDismissed[t.key] = a ? T.heatOf(a) : 'calm';
-  saveDismissed();
+  const a = activeOfTab(t);
+  setDismissed({ ...T.undismiss(tabDismissed, t, a), ...T.dismissEntry(a || t, Date.now()) });
 }
 /** After a fresh Active list (never on a phone – it has no tab bar). */
 function syncAutoTabs() {
@@ -4990,10 +5029,7 @@ function syncAutoTabs() {
   const T = window.zbSideTree;
   const auto = tabs.list.filter((t) => t.auto && t.key !== tabs.active).map((t) => t.key);
   const r = T.autoTabs(state.act.active, { open: tabs.list.map((t) => t.key), auto, dismissed: tabDismissed });
-  const before = JSON.stringify(tabDismissed);
-  for (const k of Object.keys(tabDismissed)) delete tabDismissed[k];
-  Object.assign(tabDismissed, r.dismissed);
-  if (JSON.stringify(tabDismissed) !== before) saveDismissed();
+  setDismissed(r.dismissed);
   // an automatic tab nobody opened leaves with its session (ended, or 2 h+ idle) – quietly, not as a ×
   if (r.drop.length) {
     const drop = new Set(r.drop);
@@ -5129,7 +5165,6 @@ function renderLive() {
   // the sessions live inside the project rows: their selection, titles and states move with this signature
   if (treeMode && state.snap?.projects) renderSidebar();
   $('acount').textContent = flat.length ? String(flat.length) : ''; // 174: the Inbox's runs are counted under the Inbox
-  cuSideBtn(list); // 071
   // the row's actions (rename, End) float over its right end on hover – they take no width from the title (050)
   const acts = (tg, a) => {
     const r = renameBtn(tg, 'side-ren');
@@ -5529,7 +5564,7 @@ function renderAll(force = false) {
     { class: 'all-bars' },
     h(
       'button',
-      { class: 'all-bar', type: 'button', title: 'See all active sessions (Catch up)', onclick: () => (c.active ? openCatchup() : sessionDlg()) },
+      { class: 'all-bar', type: 'button', title: c.active ? 'Open the Inbox – what waits for you' : 'Start a new session', onclick: () => (c.active ? openTab({ type: 'inbox', title: 'Inbox' }) : sessionDlg()) },
       h('span', { class: 'ab-n' }, String(c.active)),
       ' active',
     ),
@@ -6216,286 +6251,6 @@ function renderInbox() {
           : // 173: compact – the timeline under it stays in view
             h('div', { class: 'card-empty inbox-empty compact' }, h('div', { class: 'ce-ic ok' }, I('check', 18)), h('div', { class: 'ce-body' }, h('div', { class: 'ce-title' }, 'You are all caught up'), h('div', { class: 'ce-text' }, 'When an agent asks you something, waits for an approval or an automation run needs input, it shows up here.'))),
   );
-}
-
-// ---------- 071: "What's going on" – every active session at a glance (api catchup / catchupAi) ----------
-// A singleton window like the Inbox (desktop: a tab; phone: a full-screen layer with Back). The data
-// digest (brief) shows at once; the model's 2–3 sentences are asked when the panel opens – once per session state
-// (id:sig) per opening, a failure never retried by itself; a working session moves on all the time, so its newer state
-// is asked only by the card's Update (an idle / waiting one is asked again by itself, its state changes rarely).
-// Reloaded on the 'changed' event (debounced) – no fast polling; a slow fallback keeps the times honest.
-const CU_TITLE = "What's going on";
-const cuV = { data: null, loaded: false, err: null, busy: false, again: false, timer: null, deb: null, sig: null, asked: new Set(), askedId: new Set(), screens: new Set(), answerPty: null };
-const CU_WAIT = { approval: 'Waits for your approval', question: 'Asks you', reply: 'Waits for your reply', unseen: 'Finished – not seen yet', input: 'Waits for your input' };
-const cuOpts = () => ({ openChats: openChatIds() });
-/** "5m", "3 h", "3 days" – how long a state holds. */
-function cuDur(iso) {
-  const t = Date.parse(iso || '');
-  if (!Number.isFinite(t)) return '';
-  const m = Math.max(0, Math.round((Date.now() - t) / 60000));
-  if (m < 1) return 'just now';
-  if (m < 60) return `${m}m`;
-  const hrs = Math.round(m / 60);
-  return hrs < 48 ? `${hrs} h` : `${Math.round(hrs / 24)} days`;
-}
-/** The button in Active's header (and Projects' header in grouped tree mode): shown while something is active. */
-function cuSideBtn(list) {
-  const w = list.filter((a) => a.state === 'waiting').length;
-  const tip = `Catch up – what is going on in every active session${w ? ` (${w} ${w === 1 ? 'waits' : 'wait'} for you)` : ''}`;
-  for (const id of ['catchupBtn', 'treeCatchupBtn']) {
-    const b = $(id);
-    if (!b) continue;
-    // Classic has it in Active's header, By project in the Projects header (Active's header is hidden there)
-    b.classList.toggle('hidden', !list.length || (id === 'treeCatchupBtn' && !isByProject()));
-    b.classList.toggle('sel', tabs.active === 'catchup');
-    b.classList.toggle('has-wait', !!w);
-    const cnt = b.querySelector('.cu-count');
-    if (cnt) cnt.textContent = w ? String(w) : '';
-    b.title = tip;
-    b.setAttribute('aria-label', tip);
-  }
-}
-function openCatchup() {
-  setDrawer(false);
-  openTab({ type: 'catchup', title: CU_TITLE });
-}
-function showCatchup() {
-  $('catchup').classList.remove('hidden');
-  cuV.asked.clear(); // every opening asks the model once for what changed since
-  cuV.askedId.clear();
-  cuV.sig = null;
-  renderCatchup();
-  cuLoad();
-}
-function hideCatchup() {
-  clearTimeout(cuV.timer);
-  clearTimeout(cuV.deb);
-  $('catchup').classList.add('hidden');
-}
-function cuChanged() {
-  if (tabs.active !== 'catchup') return;
-  clearTimeout(cuV.deb);
-  cuV.deb = setTimeout(cuLoad, 500);
-}
-async function cuLoad() {
-  if (!window.ccs.catchup) return;
-  if (cuV.busy) return void (cuV.again = true);
-  cuV.busy = true;
-  cuV.again = false;
-  clearTimeout(cuV.timer);
-  try {
-    const r = await window.ccs.catchup(cuOpts());
-    if (r?.ok) {
-      cuV.data = r;
-      cuV.err = null;
-    } else cuV.err = r?.error || 'could not read the sessions';
-  } catch (e) {
-    cuV.err = e.message;
-  }
-  cuV.loaded = true;
-  cuV.busy = false;
-  if (tabs.active !== 'catchup') return;
-  renderCatchup();
-  cuAskAi();
-  // the end of a summary comes as 'changed' too; this is only the fallback
-  cuV.timer = setTimeout(cuLoad, cuV.data?.items?.some((i) => i.ai?.state === 'running') ? 8000 : 30000);
-  if (cuV.again) cuLoad();
-}
-/** Starts the model for the cards that need it (only: these ids, asked by hand). */
-async function cuAskAi(only = null) {
-  if (!window.ccs.catchupAi) return;
-  const items = cuV.data?.items || [];
-  const ids = items
-    .filter((i) => {
-      const a = i.ai;
-      if (!a?.sig || a.state === 'running') return false;
-      if (only) return only.includes(i.id) && a.state !== 'ready';
-      if (a.state === 'ready' || cuV.asked.has(`${i.id}:${a.sig}`)) return false;
-      return !(a.state === 'stale' && i.state === 'working' && cuV.askedId.has(i.id));
-    })
-    .map((i) => i.id);
-  if (!ids.length) return;
-  for (const id of ids) {
-    const it = items.find((i) => i.id === id);
-    cuV.asked.add(`${id}:${it.ai.sig}`);
-    cuV.askedId.add(id);
-  }
-  try {
-    const r = await window.ccs.catchupAi(ids, cuOpts());
-    for (const [id, ai] of Object.entries(r?.ai || {})) {
-      const it = (cuV.data?.items || []).find((i) => i.id === id);
-      if (it && ai) it.ai = ai;
-    }
-  } catch (e) {
-    toast(`✗ summaries: ${e.message}`, 'err');
-  }
-  if (tabs.active === 'catchup') renderCatchup();
-}
-function cuAnswer(it) {
-  if (it.type === 'term' && (it.waitingFor?.kind === 'approval' || it.waitingFor?.kind === 'question')) {
-    cuV.answerPty = it.pty;
-    openActive(it);
-    // already attached: no new start view – switch here
-    if (term.id === it.pty && term.msgs) {
-      cuV.answerPty = null;
-      setTermMode('messages');
-    }
-    return;
-  }
-  openActive(it);
-}
-/** 181 (audit P2-13): a summary's inline markdown – **bold**, `code`, links – as in Messages, no stars on screen. */
-const cuMd = (text) => (window.zbView?.mdInline ? mdParts(window.zbView.mdInline(String(text))) : text);
-function cuSummary(it) {
-  const a = it.ai || { state: 'none' };
-  // the box above says what it waits for – the digest without that first part; a shell: its screen says it all
-  let text = it.brief || '';
-  if (it.waitingFor && text) text = text.split(' · ').slice(1).join(' · ');
-  if (it.screen?.length && a.state === 'none' && !it.waitingFor) return null;
-  const brief = text ? h('div', { class: 'cu-brief' }, cuMd(text)) : null;
-  if (a.state === 'ready' && a.text) return h('div', { class: 'cu-sum' }, h('div', { class: 'cu-ai' }, cuMd(a.text)));
-  if (a.state === 'running') return h('div', { class: 'cu-sum' }, a.text ? h('div', { class: 'cu-ai cu-old' }, cuMd(a.text)) : brief, h('div', { class: 'cu-shim', title: 'A short summary is being written' }, skel(2, 'cu-skel')));
-  if (a.state === 'stale' && a.text)
-    return h(
-      'div',
-      { class: 'cu-sum' },
-      h('div', { class: 'cu-ai cu-old' }, cuMd(a.text)),
-      h('div', { class: 'cu-note' }, 'Summary of an earlier moment – the session moved on. ', h('button', { type: 'button', class: 'linkish', onclick: () => cuAskAi([it.id]) }, 'Update')),
-    );
-  // none / failed (the model could not answer – the digest is enough) / stale without a text
-  if (!brief && it.waitingFor) return null;
-  return h('div', { class: 'cu-sum', title: a.state === 'failed' && a.error ? `Summary failed: ${a.error}` : null }, brief || h('div', { class: 'cu-brief dim' }, 'Nothing said yet.'));
-}
-// an unfolded shell screen stays unfolded across re-renders and a reload of the page (068)
-try {
-  for (const id of JSON.parse(sessionStorage.getItem('zb.cuScreens') || '[]')) if (typeof id === 'string') cuV.screens.add(id);
-} catch {}
-function cuScreenToggle(id, open) {
-  if (open) cuV.screens.add(id);
-  else cuV.screens.delete(id);
-  try {
-    sessionStorage.setItem('zb.cuScreens', JSON.stringify([...cuV.screens].slice(-20)));
-  } catch {}
-}
-/** The line a shell's folded screen shows: the last one, unless it is a bare prompt ("webshop %", "$") – then the one before. */
-function cuScreenLast(lines) {
-  const last = lines.at(-1) || '';
-  return lines.length > 1 && /^\S{0,40}\s?[%$#>❯]\s*$/.test(last) ? lines.at(-2) : last;
-}
-function cuCard(it) {
-  const wf = it.waitingFor;
-  const answer = wf && wf.kind !== 'unseen';
-  const st = it.state;
-  const dur = it.since ? cuDur(it.since) : '';
-  const screen = it.screen?.length
-    ? h(
-        'details',
-        { class: 'cu-screen', ...(cuV.screens.has(it.id) ? { open: true } : {}), ontoggle: (e) => cuScreenToggle(it.id, e.target.open) },
-        h('summary', { title: `The last ${it.screen.length} ${it.screen.length === 1 ? 'line' : 'lines'} of its screen` }, h('span', { class: 'cu-scr-lbl' }, 'Screen'), h('code', { class: 'cu-scr-last' }, cuScreenLast(it.screen))),
-        h('pre', { class: 'cu-pre' }, it.screen.join('\n')),
-      )
-    : null;
-  return h(
-    'article',
-    { class: `cu-card st-${st}${answer ? ' cu-waits' : ''}`, 'data-id': it.id },
-    h(
-      'div',
-      { class: 'cu-head' },
-      projAvatar(it.project, it.agent, { run: it.type === 'run' }),
-      h(
-        'div',
-        { class: 'cu-titles' },
-        h('div', { class: 'cu-title' }, plainTitle(it.title) || TYPE_TXT[it.type] || 'Session'),
-        h('div', { class: 'cu-sub' }, stateMark(st, { dotOnly: true }), h('span', { class: 'cu-st' }, it.stateText || STATE_TXT[st] || st), dur ? h('span', { class: 'cu-since', 'data-cu-since': it.since }, dur) : null, h('span', { class: 'cu-proj' }, it.project), h('span', { class: 'cu-type' }, `${AGENT_NAME[it.agent] || (it.agent === 'shell' ? 'Shell' : it.agent)} · ${TYPE_TXT[it.type] || it.type}`)),
-      ),
-    ),
-    wf ? h('div', { class: `cu-wait kind-${wf.kind}` }, I(wf.kind === 'approval' ? 'hand' : wf.kind === 'unseen' ? 'check' : 'chat', 15), h('div', {}, h('b', {}, CU_WAIT[wf.kind] || 'Waits for you', wf.count > 1 ? ` (${wf.count})` : ''), wf.text ? h('div', { class: 'cu-wait-txt' }, wf.text) : null)) : null,
-    cuSummary(it),
-    screen,
-    it.suggestEnd ? h('div', { class: 'cu-hint' }, `${st === 'sleeping' ? 'Asleep' : 'Idle'} ${cuDur(it.since)} – `, endable(it) ? h('button', { type: 'button', class: 'linkish', onclick: () => endRow(it) }, 'End?') : 'nothing has happened since') : null,
-    h(
-      'div',
-      { class: 'cu-acts' },
-      answer ? h('button', { type: 'button', class: 'btn primary small', onclick: () => cuAnswer(it) }, I('enter', 14), 'Answer') : null,
-      h('button', { type: 'button', class: `btn ${answer ? 'ghost' : ''} small`, onclick: () => openActive(it) }, I(it.type === 'term' ? 'terminal' : it.type === 'run' ? 'clock' : 'chat', 14), 'Open'),
-      h('span', { class: 'spacer' }),
-      endable(it) ? h('button', { type: 'button', class: 'btn ghost small cu-end', onclick: () => endRow(it) }, 'End session') : null,
-    ),
-  );
-}
-function renderCatchup() {
-  const el = $('catchup');
-  if (!el || tabs.active !== 'catchup') return;
-  const d = cuV.data;
-  const items = d?.items || [];
-  const grouped = isByProject();
-  const sig = JSON.stringify([grouped, cuV.loaded, cuV.err, items, d?.line]);
-  if (sig === cuV.sig && el.childElementCount) {
-    for (const s of el.querySelectorAll('[data-cu-since]')) s.textContent = cuDur(s.dataset.cuSince);
-    return;
-  }
-  cuV.sig = sig;
-  const scroll = el.scrollTop;
-  const aiBusy = items.some((i) => i.ai?.state === 'running');
-  let body;
-  if (!cuV.loaded) body = skel(3);
-  else if (!d && cuV.err) body = h('div', { class: 'cu-line err' }, mark('error', cuV.err));
-  else if (!items.length) {
-    body = h('div', { class: 'card-empty inbox-empty' }, h('div', { class: 'ce-ic ok' }, I('check', 22)), h('div', { class: 'ce-body' }, h('div', { class: 'ce-title' }, 'Nothing is running'), h('div', { class: 'ce-text' }, 'Open chats, terminals and automation runs in progress show up here, each with what it is doing and whether it waits for you.')));
-  } else if (grouped && window.zbSideTree) {
-    const g = window.zbSideTree.groupCatchup(items, { now: Date.now() });
-    body = [
-      h('div', { class: 'cu-line' }, d.line, aiBusy ? h('span', { class: 'cu-line-ai dim' }, ' · summarizing…') : null),
-      g.needsYou.length
-        ? h(
-            'section',
-            { class: 'cu-group cu-group-urgent' },
-            h('div', { class: 'cu-ghead urgent' }, h('span', { class: 'cu-gtitle' }, 'Needs you'), h('span', { class: 'cu-gcount' }, String(g.needsYou.length))),
-            h('div', { class: 'cu-list' }, g.needsYou.map(cuCard)),
-          )
-        : null,
-      g.projects.map((pg) =>
-        h(
-          'section',
-          { class: 'cu-group' },
-          h(
-            'div',
-            { class: 'cu-ghead' },
-            h('span', { class: 'sq cu-gsq', bg: swatch(pg.project) }, pg.project.slice(0, 1).toUpperCase()),
-            h('span', { class: 'cu-gtitle' }, pg.project),
-            h('span', { class: 'cu-gcount' }, String(pg.items.length)),
-          ),
-          h('div', { class: 'cu-list' }, pg.items.map(cuCard)),
-        ),
-      ),
-      g.stale.length
-        ? h(
-            'details',
-            { class: 'cu-stale-sec', ...(g.needsYou.length === 0 && g.projects.length === 0 ? { open: true } : {}) },
-            h('summary', { class: 'cu-ghead stale' }, h('span', { class: 'cu-gtitle' }, `Older idle (${g.stale.length})`), h('span', { class: 'dim small' }, '2h+ inactive')),
-            h('div', { class: 'cu-list' }, g.stale.map(cuCard)),
-          )
-        : null,
-    ];
-  } else {
-    body = [
-      h('div', { class: 'cu-line' }, d.line, aiBusy ? h('span', { class: 'cu-line-ai dim' }, ' · summarizing…') : null),
-      h('div', { class: 'cu-list' }, items.map(cuCard)),
-    ];
-  }
-  fill(
-    el,
-    h(
-      'div',
-      { class: 'd-head' },
-      backBtn('catchup'),
-      h('div', { class: 'd-title' }, CU_TITLE, items.length ? h('span', { class: 'dim' }, ` ${items.length}`) : null),
-      h('button', { type: 'button', class: 'btn ghost tiny cu-again', title: 'Look again and summarize what changed', 'aria-label': 'Look again', onclick: () => (cuV.asked.clear(), cuV.askedId.clear(), cuLoad()) }, I('refresh', 14)),
-      h('button', { class: 'x', title: `Close this tab (Cmd/Ctrl+W) – Catch up stays in ${isByProject() ? 'the Projects header' : 'Active'}`, 'aria-label': `Close ${CU_TITLE}`, onclick: () => closeTab('catchup') }, I('close')),
-    ),
-    body,
-  );
-  el.scrollTop = scroll;
 }
 
 // ---------- task editor: declared outputs / inputs (028) ----------
@@ -7563,6 +7318,23 @@ async function settingsDlg(initialTab = 'general') {
     state.web && window.ccs.webPush ? pushSettings() : null,
     h('div', { class: 'set-sep' }),
   );
+  // 192: the notch overlay – the desktop app on a Mac only (main.js keeps the choice in its userData/notch.json)
+  const notchChk = h('input', { type: 'checkbox', class: 'notch-chk', checked: notchV.on, onchange: async (e) => {
+    const r = await window.ccs.setNotch(e.target.checked).catch(() => null);
+    e.target.checked = !!r?.enabled;
+    setNotchOn(!!r?.enabled);
+  } });
+  const notchSec =
+    !state.web && window.ccs.setNotch && IS_MAC
+      ? h(
+          'div',
+          { class: 'settings-sec notch-settings' },
+          h('div', { class: 'set-title' }, 'Notch'),
+          h('label', { class: 'chk-row' }, notchChk, h('span', {}, 'Show sessions at the notch – working, waiting for you, done (all agents)')),
+          h('div', { class: 'hint' }, 'A small black pill round the camera, on every desktop. Hover it for the list, click a session to open it here. Also in the menu of the domek icon in the menu bar (Show Notch).'),
+          h('div', { class: 'set-sep' }),
+        )
+      : null;
 
   const layoutSeg = h(
     'div',
@@ -7627,7 +7399,7 @@ async function settingsDlg(initialTab = 'general') {
         )
       : null;
   const panes = {
-    general: h('div', { class: 'set-pane' }, look, usageSec, updatesSec(), notifSec),
+    general: h('div', { class: 'set-pane' }, look, usageSec, updatesSec(), notifSec, notchSec),
     agents: h('div', { class: 'set-pane' }, agentsSec),
     sessions: h('div', { class: 'set-pane' }, statusSettings(), window.ccs.sessionSettings ? sessionSettingsSec() : null),
     voice: window.zbDictation ? h('div', { class: 'set-pane' }, window.zbDictation.settingsSection(null, { inDialog: true })) : null,
@@ -8007,7 +7779,7 @@ async function sessionDlg() {
   // Messages, then the view picked last); without a PTY (serve without node-pty) the chat engine instead. The
   // explicit chat stays one click away under "More…" (its own permission mode, allowed tools, model)
   const NOTE = termOk
-    ? { claude: 'Live Claude Code – Terminal or just the messages, on the Mac and the phone alike.', hermes: 'Live Hermes Agent – Terminal or its text, on the Mac and the phone alike.', antigravity: 'Live Google Antigravity (agy) – Terminal or just the messages, on the Mac and the phone alike.' }
+    ? { claude: 'Live Claude Code – Terminal or just the messages, on the Mac and the phone alike.', hermes: 'Live Hermes Agent – Terminal or its text, on the Mac and the phone alike.', antigravity: 'Live Google Antigravity (agy) – Terminal or just the messages, on the Mac and the phone alike.', codex: 'Live OpenAI Codex – Terminal or just the messages, on the Mac and the phone alike.' }
     : { claude: 'Just the messages, tool calls folded. Approvals here.', hermes: 'Just the messages – one hermes run per message, the same session.' };
   // Antigravity lives only in a terminal (no chat engine) – without one it is not offered
   const items = agents.filter((a) => termOk || agentInfo(a.id).chat).map((a) => ({ a, mode: 'agent', go: () => (termOk ? openTerm('session', a.id) : chatDialog(a.id)) }));
@@ -8160,17 +7932,10 @@ function syncMobNav() {
   const nav = $('mobNav');
   if (!nav) return;
   const n = Math.max(inboxTotal(), titleAsks);
-  const rawAct = state.act?.active || [];
-  const actN = isByProject() && window.zbSideTree ? rawAct.filter((a) => !window.zbSideTree.isStaleIdle(a)).length : rawAct.length;
   const ib = $('mobInboxBadge');
-  const ab = $('mobActiveBadge');
   if (ib) {
     ib.textContent = n > 99 ? '99+' : String(n);
     ib.classList.toggle('hidden', !n);
-  }
-  if (ab) {
-    ab.textContent = actN > 99 ? '99+' : String(actN);
-    ab.classList.toggle('hidden', !actN);
   }
   for (const b of nav.querySelectorAll('.mob-tab')) {
     const on = b.dataset.mob === mob.root;
@@ -8180,12 +7945,13 @@ function syncMobNav() {
 }
 
 // ---------- 085: the phone's tab bar – a stack per tab, like a native iOS app ----------
-// Three roots, each its own screen: Projects (the list of projects, the left column as a screen → a project's
-// Overview / All projects → its windows), Inbox and Active (Catch up). A window (chat, terminal, run, file…) opened
-// from a screen remembers where it came from (t.mobFrom) and which tab it belongs to (t.mobRoot): ‹ Back goes there –
+// Two roots, each its own screen: Projects (the list of projects, the left column as a screen → a project's
+// Overview / All projects → its windows; its start is 152's Needs you · Working now · Done recently) and Inbox
+// (194: the Active tab with the 071 panel is gone – the Projects start lists the active sessions). A window
+// (chat, terminal, run, file…) opened from a screen remembers where it came from (t.mobFrom) and which tab it belongs to (t.mobRoot): ‹ Back goes there –
 // no layers to close on the way. Switching tabs keeps each tab's place (mob.last); tapping the tab you are on goes
 // back to its start, and on its start scrolls it to the top. Only on a phone (≤ 600 px); the desktop never calls this.
-const MOB_ROOT = { all: 'projects', overview: 'projects', inbox: 'inbox', catchup: 'active' };
+const MOB_ROOT = { all: 'projects', overview: 'projects', inbox: 'inbox' };
 const mob = { root: 'projects', page: false, last: {}, quiet: false };
 function mobSetPage(on) {
   mob.page = on;
@@ -8232,7 +7998,6 @@ const mobBack = () => mobGo(mobBackTarget(curTab()));
 /** The start screen of a tab. */
 function mobRootStart(root) {
   if (root === 'inbox') openTab({ type: 'inbox', title: 'Inbox' });
-  else if (root === 'active') openCatchup();
   else {
     activateTab(state.dir && tabOf('overview') ? 'overview' : 'all');
     mob.root = 'projects';
@@ -8240,12 +8005,12 @@ function mobRootStart(root) {
     mobSetPage(true);
   }
 }
-const mobOnStart = (root) => (root === 'projects' ? mob.page : root === 'inbox' ? tabs.active === 'inbox' : tabs.active === 'catchup');
+const mobOnStart = (root) => (root === 'projects' ? mob.page : tabs.active === 'inbox');
 function mobTab(k) {
   if (k === 'new') return sessionDlg();
   if (k === mob.root) {
     if (mobOnStart(k)) {
-      const el = k === 'projects' ? $('sidebar') : $(k === 'inbox' ? 'inbox' : 'catchup');
+      const el = k === 'projects' ? $('sidebar') : $('inbox');
       return el?.scrollTo({ top: 0, behavior: reduceMotion() ? 'auto' : 'smooth' });
     }
     return mobGo({ root: k }); // back to the tab's start
@@ -10074,19 +9839,20 @@ async function taskDialog(id, { clone = false, focus = null, dir = state.dir } =
   const modeField = field('Permissions', mode, modeHint);
   const subHint = h('div', { class: 'hint sub-hint', title: 'delegation.oneshot_max_children – global for Hermes; change it in Settings (the gear at the bottom of the left column)', hidden: true });
   const showAgent = () => {
-    // the per-agent notes of the form (FORM_OPTIONS.hermesNotes / antigravityNotes) are keyed by agent id
+    // the per-agent notes of the form (FORM_OPTIONS.hermesNotes / antigravityNotes / codexNotes) are keyed by agent id
     const hermes = agentInfo(agent.value).bypassOnly; // (Hermes: no permission modes)
-    const agy = !!agentInfo(agent.value).tag && !hermes && !!formOpts[`${agent.value}Notes`];
+    // an agent with its own model names (Antigravity, Codex): a text field, never the list of Claude's models
+    const an = formOpts[`${agent.value}Notes`];
+    const own = !!agentInfo(agent.value).tag && !hermes && !!an;
     if (shownAgent !== agent.value && freeModel(shownAgent)) modelTxt.value = '';
     shownAgent = agent.value;
-    modelSel.hidden = hermes || agy;
-    modelTxt.hidden = !(hermes || agy);
-    modelTxt.placeholder = `${agentInfo(agent.value).short} default`;
-    const an = formOpts.antigravityNotes;
+    modelSel.hidden = hermes || own;
+    modelTxt.hidden = !(hermes || own);
+    modelTxt.placeholder = own && an.placeholder ? an.placeholder : `${agentInfo(agent.value).short} default`;
     agentHint.textContent = hermes
       ? `Hermes applies its own approval rules. Effort: ${formOpts.hermesNotes.effort.replace(/^Hermes: /, '')} · Model: ${formOpts.hermesNotes.model.replace(/^Hermes: /, '')}. The verifier still runs on Claude.`
-      : agy && an
-        ? `Runs headless (agy -p) – sign in once by running agy in a terminal. Permissions: ${an.permissionMode}. Effort: ${an.effort} · Model: ${an.model}. The verifier still runs on Claude.`
+      : own
+        ? `${an.how || ''} Permissions: ${an.permissionMode}. Effort: ${an.effort} · Model: ${an.model}. The verifier still runs on Claude.`.trim()
         : '';
     // 069 K: Hermes has no permission modes – the field is hidden (the saved value stays), not marked "n/a"
     modeField.hidden = hermes;
@@ -11256,7 +11022,7 @@ function replayTerm(inst, text, done = null) {
     done?.();
   });
 }
-const TERM_AGENT = { claude: 'Claude Code', hermes: 'Hermes Agent', antigravity: 'Google Antigravity', shell: 'Shell' };
+const TERM_AGENT = { claude: 'Claude Code', hermes: 'Hermes Agent', antigravity: 'Google Antigravity', codex: 'OpenAI Codex', shell: 'Shell' };
 function showTermInfo(inst, r, kind) {
   Object.assign(inst, { id: r.id, ended: false, kind: r.kind, msgs: r.messages || null, runId: r.runId || null, dir: r.dir || inst.dir || state.dir, agent: r.agent || 'claude', head: { cwd: r.cwd, title: r.title } });
   const k = kind || r.kind;
@@ -11334,7 +11100,7 @@ async function openTerm(kind, ref) {
   openTab({ type: 'term', pty: r.id, dir: dir || null, runId: inst.runId, agent: inst.agent, title: r.title });
   if (kind === 'session' || kind === 'branch' || kind === 'continue' || kind === 'external' || kind === 'add' || kind === 'improve') refresh(); // add / improve have a history entry too
 }
-const START_LABEL = { claude: 'Starting Claude Code', hermes: 'Starting Hermes', antigravity: 'Starting Antigravity', shell: 'Opening shell' };
+const START_LABEL = { claude: 'Starting Claude Code', hermes: 'Starting Hermes', antigravity: 'Starting Antigravity', codex: 'Starting Codex', shell: 'Opening shell' };
 function startLabel(kind, ref) {
   if (kind === 'agent-install') return `Starting the ${AGENT_NAMES[ref] || ref} installer`;
   if (kind === 'agent-login') return `Opening ${AGENT_NAMES[ref] || ref} sign-in`;
@@ -11520,11 +11286,6 @@ function pickTermMode() {
   try {
     saved = localStorage.getItem(TERM_MODE_KEY);
   } catch {}
-  // Answer on the catch-up panel – the question / approval card lives in Messages (one shot, not remembered)
-  if (cuV.answerPty && cuV.answerPty === term.id) {
-    cuV.answerPty = null;
-    if (term.msgs) return 'messages';
-  }
   const want = saved === 'messages' || saved === 'terminal' ? saved : isPhone() ? 'messages' : 'terminal';
   return want === 'messages' && term.msgs ? 'messages' : 'terminal';
 }
@@ -12142,12 +11903,14 @@ const TERM_LOST_MS = 8000;
 // may wait in a menu only the terminal shows); it was a permanent two-line footnote under every conversation
 const TERM_MSG_HINT = 'No reply yet – Claude may be waiting in a menu only Terminal shows (trust this folder, log in, a choice).';
 // (per agent, by adapter id: what each one may wait for in its own terminal; the stop key interrupt() sends)
-const TERM_MSG_HINTS = { get hermes() { return TERM_MSG_HINT_HERMES; }, get antigravity() { return TERM_MSG_HINT_AGY; } };
+const TERM_MSG_HINTS = { get hermes() { return TERM_MSG_HINT_HERMES; }, get antigravity() { return TERM_MSG_HINT_AGY; }, get codex() { return TERM_MSG_HINT_CODEX; } };
 const STOP_KEY_NAME = { hermes: 'Ctrl+C' };
 const NO_TRUST_PROMPT = { hermes: true }; // no folder-trust / sign-in screen at its start
 const TERM_MSG_HINT_HERMES = 'No reply yet – Hermes may be waiting in a prompt only Terminal shows (command approval, model picker).';
 // agy asks its permission questions in its own terminal UI – Messages cannot answer them
 const TERM_MSG_HINT_AGY = 'No reply yet – Antigravity may be waiting in a prompt only Terminal shows (a permission, sign-in, a choice).';
+// Codex asks its approvals (a command, an edit) in its own terminal UI – Messages cannot answer them
+const TERM_MSG_HINT_CODEX = 'No reply yet – Codex may be waiting in a prompt only Terminal shows (an approval, sign-in, trust this folder).';
 const TERM_HINT_MS = 10_000;
 /** Messages: a message went out ≥ 10 s ago and nothing new came back, and nothing visible waits for an answer. */
 const termNoReply = (asks, q) => !term.ended && !asks.length && !q && !!term.mLastSent && !term.mWorking && term.mEntries.length <= term.mSentLen && Date.now() - term.mLastSent > TERM_HINT_MS;
@@ -12838,7 +12601,6 @@ function commandPaletteDlg() {
   items.push({ cat: 'Action', icon: 'clock', title: 'New automation', sub: state.proj?.name || 'Add folder first', run: () => newMenu() });
   if (window.zbWhatsNew && window.ccs.whatsNew) items.push({ cat: 'Action', icon: 'gift', title: "What's new", sub: 'The release notes of domek.sh', run: () => window.zbWhatsNew.open() }); // 176
   items.push({ cat: 'Action', icon: 'inbox', title: 'Open Inbox', sub: `${inboxTotal()} waiting`, run: () => openTab({ type: 'inbox', title: 'Inbox' }) });
-  items.push({ cat: 'Action', icon: 'sparkle', title: "Catch up — What's going on", sub: 'Active sessions summary', run: () => openCatchup() });
   items.push({ cat: 'Action', icon: 'grid', title: 'All projects overview', sub: 'Next runs & recent activity', run: () => activateTab('all') });
   items.push({ cat: 'Action', icon: 'folder', title: 'Add project folder…', sub: 'Register or create a folder', run: () => addFolder() });
   if (state.dir) items.push({ cat: 'Action', icon: 'file', title: 'Quick open file…', sub: state.proj?.name || '', key: IS_MAC ? '⌘P' : 'Ctrl+P', run: () => quickOpenDlg() });
@@ -12855,7 +12617,7 @@ function commandPaletteDlg() {
     run: () => setSessionsLayout(!isByProject()),
   });
   items.push({ cat: 'Action', icon: 'keyboard', title: 'Keyboard shortcuts', sub: 'Full cheat sheet', key: '?', run: () => shortcutsDlg() });
-  if (window.zbDiag?.bugReportDlg && window.ccs.bugReport) items.push({ cat: 'Action', icon: 'bug', title: 'Report a bug', sub: 'Review a report and open it as a GitHub issue', run: () => window.zbDiag.bugReportDlg() }); // 137
+  if (window.zbDiag?.bugReportDlg && window.ccs.bugReport) items.push({ cat: 'Action', icon: 'bug', title: 'Report a bug', sub: 'Review a report, then open a GitHub issue', run: () => window.zbDiag.bugReportDlg() }); // 137, 190 (199: Send hidden)
   if (window.zbDiag?.featureRequestDlg && window.ccs.bugReportUrl) items.push({ cat: 'Action', icon: 'idea', title: 'Request a feature', sub: 'Describe an idea and open it as a GitHub issue', run: () => window.zbDiag.featureRequestDlg() });
   // Projects
   for (const p of state.snap?.projects || []) {
@@ -13151,6 +12913,14 @@ window.ccs.onAction?.((act) => {
   else if (act && typeof act === 'object' && act.focusTag) {
     if (act.focusTag === 'inbox') openTab({ type: 'inbox', title: 'Inbox' });
     else if (act.focusTag.startsWith('#open/')) openHashTarget(act.focusTag); // that session / run
+    else if (act.focusTag.startsWith('active:')) {
+      // 192: a session clicked in the notch – opened the way its row in the left column opens it
+      const key = act.focusTag.slice(7);
+      const a = (state.act?.active || []).find((x) => window.zbNotch?.rowKey(x) === key);
+      if (a && a.type === 'chat' && window.zbAssistant?.isDir(a.dir)) openAssistant({ chatId: a.runId }); // its strip, its drafts
+      else if (a) openActive(a);
+      else if (tabOf(key)) activateTab(key);
+    }
     else if (act.focusTag.startsWith('tab:')) {
       const key = act.focusTag.slice(4);
       if (tabOf(key)) activateTab(key);
@@ -13210,7 +12980,7 @@ document.addEventListener('keydown', (e) => {
   if (k === 'Escape') {
     if (document.body.classList.contains('drawer')) setDrawer(false);
     else if (document.querySelector('.ctx-menu:not(.leaving)')) closeCtxMenu();
-    else if (curTab().type === 'run' || curTab().type === 'task' || curTab().type === 'context' || curTab().type === 'inbox' || curTab().type === 'catchup' || fvTab) closeLayer(curTab().type === 'inbox' || curTab().type === 'catchup' ? curTab().type : 'detail');
+    else if (curTab().type === 'run' || curTab().type === 'task' || curTab().type === 'context' || curTab().type === 'inbox' || fvTab) closeLayer(curTab().type === 'inbox' ? 'inbox' : 'detail');
     else if (state.task) selectTask(state.task);
   } else if (k === 'n') newMenu();
   else if (k === 't') sessionDlg();
@@ -14123,7 +13893,7 @@ function openLayers() {
   // the Files · Changes view (021 e2b) sits under every window: Back from a file's preview lands on the tree
   // All projects (026): a layer over the project's Overview like the other windows – Back shows the Overview;
   // under the Files view (z-index), so Back from Files lands on it
-  // All projects, the Inbox and Active (Catch up) are tab screens of the tab bar, not layers – no Back, no entry
+  // All projects and the Inbox are tab screens of the tab bar, not layers – no Back, no entry
   if (rp.phone && rpVisible()) L.push('rpanel');
   if ((state.runId && curTab().type === 'run') || ((curTab().type === 'task' || curTab().type === 'context') && !$('detail').classList.contains('hidden'))) L.push('detail');
   if (!$('fview').classList.contains('hidden')) L.push('fview');
@@ -14146,7 +13916,7 @@ function closeLayer(name) {
     renderUpdate();
   } else if (name === 'detail' && curTab().type === 'run' && curTab().from && tabOf(curTab().from)) activateTab(curTab().from); // 069 J: a run opened from its automation's window – back there
   else if (name === 'chat' || name === 'detail' || name === 'term' || name === 'fview') mobBack(); // back to the screen it came from; nothing ends
-  else if (name === 'inbox' || name === 'catchup' || name === 'allp') activateTab('overview');
+  else if (name === 'inbox' || name === 'allp') activateTab('overview');
   else if (name === 'rpanel') toggleRp(false);
   else if (name === 'sub') subBack();
   return true;
@@ -14198,7 +13968,7 @@ window.addEventListener('popstate', () => {
   scheduleNav();
 });
 new MutationObserver(scheduleNav).observe(document.body, { attributes: true, attributeFilter: ['class'] });
-for (const id of ['chat', 'term', 'modal', 'detail', 'inbox', 'catchup', 'fview', 'rpanel', 'allp']) new MutationObserver(scheduleNav).observe($(id), { attributes: true, attributeFilter: ['class'] });
+for (const id of ['chat', 'term', 'modal', 'detail', 'inbox', 'fview', 'rpanel', 'allp']) new MutationObserver(scheduleNav).observe($(id), { attributes: true, attributeFilter: ['class'] });
 new MutationObserver(scheduleNav).observe($('update'), { childList: true }); // the update popover is rebuilt, not toggled
 
 // ‹ Back (017 e2): top left of every panel and dialog on a phone (CSS shows it only ≤ 600 px, where it replaces
@@ -14281,7 +14051,7 @@ document.addEventListener(
       nearEdge: G.isEdge(t.clientX, inset, 16),
       field: !!target.closest?.('input, textarea, select, [contenteditable]'),
       anywhere: !!top && G.LAYERS[top] === 'anywhere' && free(),
-      onPage: !top && !!target.closest?.('#main, #allp, #inbox, #catchup') && free(), // the tab screens
+      onPage: !top && !!target.closest?.('#main, #allp, #inbox') && free(), // the tab screens
     });
     if (kind !== 'open' && kind !== 'close') return;
     Object.assign(sw, { kind: 'drawer', dir: kind === 'open' ? 1 : -1, x0: t.clientX, y0: t.clientY, edge, outer: G.isEdge(t.clientX, inset, 20), lock: null, dx: 0, from: 0, tr: G.tracker(), active: false, tgt: target, at: performance.now() });
@@ -14563,7 +14333,8 @@ function onShellUpdate(v) {
     const saved = loadTabs();
     const known = (d) => state.snap?.projects.some((p) => p.dir === d);
     for (const t of saved.list) {
-      if (!t || !['chat', 'ext', 'term', 'run', 'task', 'inbox', 'catchup', 'file', 'diff', 'context'].includes(t.type) || (t.type !== 'inbox' && t.type !== 'catchup' && !(t.type === 'context' && t.dir == null) && !(t.type === 'chat' && window.zbAssistant?.isDir(t.dir)) && !known(t.dir))) continue;
+      // 194: a saved 'catchup' tab (the removed 071 panel) is not in this list – it is just dropped
+      if (!t || !['chat', 'ext', 'term', 'run', 'task', 'inbox', 'file', 'diff', 'context'].includes(t.type) || (t.type !== 'inbox' && !(t.type === 'context' && t.dir == null) && !(t.type === 'chat' && window.zbAssistant?.isDir(t.dir)) && !known(t.dir))) continue;
       if ((t.type === 'file' || t.type === 'diff') && typeof t.path !== 'string') continue;
       if (t.type === 'task' && typeof t.id !== 'string') continue;
       if (t.out && (typeof t.out.runId !== 'string' || typeof t.out.name !== 'string')) continue;
@@ -14589,10 +14360,7 @@ function onShellUpdate(v) {
     $('phoneBtn')?.classList.toggle('hidden', dev.os !== 'desktop' || dev.standalone);
   }
   window.ccs.onChanged(refresh);
-  window.ccs.onChanged(cuChanged); // the catch-up panel reloads on a change, not on a fast poll
   window.ccs.onChanged(() => window.zbAssistant?.changed()); // 168 e2: a new draft of the Assistant
-  $('catchupBtn')?.addEventListener('click', openCatchup);
-  $('treeCatchupBtn')?.addEventListener('click', openCatchup);
   window.ccs.onShell?.(onShellUpdate); // the page's files changed (serve: WebSocket; desktop: main.js watches)
   window.ccs.onOldServer?.(renderOldServer); // 146 e2: the server was not restarted since its code was updated
   // domek serve – the server lost / back (one line in the tab bar or the drawer); the desktop app has no such event
@@ -14644,6 +14412,7 @@ function onShellUpdate(v) {
   else openHashTarget(); // #open/<target> – one Inbox item's window
   window.addEventListener('hashchange', () => openHashTarget());
   setInterval(pollInboxHidden, 5000); // Inbox events while the page is hidden
+  window.ccs.onNotchTick?.(pollInboxHidden); // 192: main.js's beat for the notch – a hidden page's timers get throttled
   // Pause polling while hidden (saves battery + Tailscale traffic); resume immediately when returning to foreground
   // 151: with a server that pushes changes (WebSocket 'sync') this is only a fallback (pollTick)
   setInterval(pollTick, 2000);

@@ -96,6 +96,32 @@ const gitOut = (dir, args) => {
   }
 };
 
+const gitOk = (dir, args) => {
+  try {
+    return spawnSync('git', args, { cwd: dir, stdio: 'ignore' }).status === 0;
+  } catch {
+    return false;
+  }
+};
+
+/** the lockfiles `npm install` (without --no-save) may have rewritten in a git checkout (198). */
+const LOCKFILES = ['package-lock.json', 'desktop/package-lock.json'];
+
+/**
+ * Puts back package-lock.json and desktop/package-lock.json as committed when they are tracked and changed (an earlier
+ * npm install rewrote them), so git does not refuse the checkout / pull. Nothing else is touched: other local changes
+ * still stop the update. @returns {string[]} the files restored
+ */
+export function restoreLockfiles(dir) {
+  const done = [];
+  for (const f of LOCKFILES) {
+    if (!gitOk(dir, ['ls-files', '--error-unmatch', '--', f])) continue;
+    if (gitOk(dir, ['diff', '--quiet', 'HEAD', '--', f])) continue;
+    if (gitOk(dir, ['checkout', '-q', 'HEAD', '--', f])) done.push(f);
+  }
+  return done;
+}
+
 /**
  * does this copy follow the releases (vX.Y.Z of the public repo, SHA-256 checked) instead of a branch?
  *  - archive install (install.sh without git): "release": true in .zenoblue-install.json
@@ -311,7 +337,8 @@ export async function runUpdate({ onLog = (l) => console.log(l), inherit = true,
       const r = await updateFromRelease({ dir, rel, exec, onLog });
       if (r) return r;
     } else if (kind === 'git') {
-      if (exec('git', ['pull', '--ff-only', '-q']) !== 0) return { ok: false, message: `✗ git pull failed (local changes in ${dir}?) – reinstall with:\n  ${INSTALL_CMD}` };
+      for (const f of restoreLockfiles(dir)) onLog(`restored ${f} (rewritten by npm)`);
+      if (exec('git', ['pull', '--ff-only', '-q']) !== 0) return { ok: false, message: `✗ git pull failed in ${dir} – local changes or a diverged branch (see: git -C "${dir}" status); commit or drop them, then update again, or reinstall with:\n  ${INSTALL_CMD}` };
     } else {
       const source = installInfo(dir)?.source;
       if (!source) return { ok: false, notInstalled: true, message: `${dir} is not a git checkout – reinstall with:\n  ${INSTALL_CMD}` };
@@ -321,12 +348,13 @@ export async function runUpdate({ onLog = (l) => console.log(l), inherit = true,
         return { ok: false, message: `✗ update failed: ${e.message} – reinstall with:\n  ${INSTALL_CMD}` };
       }
     }
-    if (exec('npm', ['install', '--omit=dev', '--no-audit', '--no-fund', '--loglevel=error']) !== 0) return { ok: false, message: '✗ npm install failed' };
+    // --no-save: the lockfile stays as checked out, so the next git pull / checkout is not refused (198)
+    if (exec('npm', ['install', '--no-save', '--omit=dev', '--no-audit', '--no-fund', '--loglevel=error']) !== 0) return { ok: false, message: '✗ npm install failed' };
     // desktop app installed → bring its dependencies (Electron) up to date as well, or `zenoblue app` keeps the old one
     const desk = path.join(dir, 'desktop');
     if (fs.existsSync(path.join(desk, 'node_modules')) && fs.existsSync(path.join(desk, 'package.json'))) {
       onLog('updating the desktop app dependencies …');
-      if (exec('npm', ['install', '--no-audit', '--no-fund', '--loglevel=error'], desk) !== 0) {
+      if (exec('npm', ['install', '--no-save', '--no-audit', '--no-fund', '--loglevel=error'], desk) !== 0) {
         onLog(`⚠ desktop app: npm install failed – try: cd "${desk}" && npm install (the domek command is updated)`);
       }
     }
@@ -365,7 +393,8 @@ async function updateFromRelease({ dir, rel, exec, onLog }) {
   if (rel.kind === 'git') {
     onLog(`fetching ${release.tag} …`);
     if (exec('git', ['fetch', '-q', '--depth', '1', 'origin', `+refs/tags/${release.tag}:refs/tags/${release.tag}`]) !== 0) return { ok: false, message: `✗ could not fetch ${release.tag} from origin – reinstall with:\n  ${INSTALL_CMD}` };
-    if (exec('git', ['checkout', '-q', '--detach', release.tag]) !== 0) return { ok: false, message: `✗ git checkout ${release.tag} failed (local changes in ${dir}?) – reinstall with:\n  ${INSTALL_CMD}` };
+    for (const f of restoreLockfiles(dir)) onLog(`restored ${f} (rewritten by npm)`);
+    if (exec('git', ['checkout', '-q', '--detach', release.tag]) !== 0) return { ok: false, message: `✗ git checkout ${release.tag} failed in ${dir}: it has local changes (see: git -C "${dir}" status); commit or drop them, then update again, or reinstall with:\n  ${INSTALL_CMD}` };
     exec('git', ['config', '--local', 'zenoblue.release', 'true']);
     return null;
   }

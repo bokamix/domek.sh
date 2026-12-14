@@ -16,10 +16,22 @@
 //   { type:'start', …, endless?, scheduled? } – endless: never counts as "running" (cron, a persistent Monitor);
 //        scheduled: its state is "scheduled" until it ends (a cron job)
 //   { type:'fire',    taskId, seq, at? }                    – a cron job fired (a count, no change of state)
+/** @typedef {import('../../types/domain.d.ts').BgTask} BgTask */
+/** @typedef {import('../../types/domain.d.ts').BgTaskState} BgTaskState */
+/** @typedef {import('../../types/domain.d.ts').BgEvent} BgEvent */
+/** @typedef {import('../../types/domain.d.ts').BgSettlePolicy} BgSettlePolicy */
+
+/** @type {BgTaskState[]} */
 export const STATES = ['running', 'waiting', 'done', 'error', 'stopped', 'unknown', 'scheduled'];
+/** @type {Set<BgTaskState>} */
 export const END_STATES = new Set(['done', 'error', 'stopped']);
 
-/** A new task (the fields of 4.1 the adapters fill so far). */
+/**
+ * A new task (the fields of 4.1 the adapters fill so far).
+ * @param {Extract<BgEvent, { type: 'start' }>} ev
+ * @param {string | null} [harness]
+ * @returns {BgTask}
+ */
 export function newTask(ev, harness = null) {
   return {
     key: `${harness || 'bg'}:${ev.taskId}`,
@@ -47,7 +59,13 @@ export function newTask(ev, harness = null) {
   };
 }
 
-/** One event applied to one task → the same task, changed (null task: only a start makes one). */
+/**
+ * One event applied to one task → the same task, changed (null task: only a start makes one).
+ * @param {BgTask | null} task
+ * @param {BgEvent | null | undefined} ev
+ * @param {string | null} [harness]
+ * @returns {BgTask | null}
+ */
 export function reduce(task, ev, harness = null) {
   if (!ev) return task;
   if (!task) {
@@ -96,7 +114,12 @@ export function reduce(task, ev, harness = null) {
   }
 }
 
-/** Events → Map taskId → task, replayed in seq order (stable). Events of a task never started are dropped. */
+/**
+ * Events → Map taskId → task, replayed in seq order (stable). Events of a task never started are dropped.
+ * @param {BgEvent[] | null | undefined} events
+ * @param {string | null} [harness]
+ * @returns {Map<string, BgTask>}
+ */
 export function fold(events, harness = null) {
   const list = (events || []).map((e, i) => [e, i]).sort((a, b) => (a[0].seq ?? 0) - (b[0].seq ?? 0) || a[1] - b[1]);
   const tasks = new Map();
@@ -114,6 +137,9 @@ export function fold(events, harness = null) {
  * staleMs; a waiting one: while the session lives (waitLiveMs) or it moved within staleMs; else stopped.
  * policy: { live, now, movedAt (ms of the last sign of life, null = none), liveMs, waitLiveMs, staleMs, liveWithoutSign }
  * → the task with state running | waiting | stopped (an ended task is returned as it is).
+ * @param {BgTask | null} task
+ * @param {BgSettlePolicy} [policy]
+ * @returns {BgTask | null}
  */
 export function settle(task, { live = false, now = Date.now(), movedAt = null, liveMs = Infinity, waitLiveMs = Infinity, staleMs = 10 * 60_000, liveWithoutSign = true, quietLive = 'stopped' } = {}) {
   if (!task || task.ended || task.state === 'scheduled') return task; // a cron job: its adapter decides (no "quiet")

@@ -1,13 +1,14 @@
 // "Report a bug" – a report built locally (version, system, agents, recent errors from the diagnostic logs of 055),
-// shown to the user to read and edit, then opened as a new GitHub issue (title/body in the URL) or copied / saved.
-// Nothing is ever sent by the app: the browser opens the link only after the user clicks.
+// shown to the user to read and edit, then opened as a new GitHub issue (title/body in the URL), sent privately to
+// bugs.domek.sh (190, "Send to domek.sh") or copied / saved. Nothing is sent in the background: the browser opens the
+// link and sendBugReport posts the report only after the user clicks (or runs `domek bug --send`).
 // The same code serves the CLI (`domek bug`), the desktop app (IPC) and domek serve (web / phone).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { APP_NAME, ISSUES_NEW_URL, PROJECT_DIR, HOME_DIR_NAME, LEGACY_HOME_DIR_NAMES } from './brand.js';
+import { APP_NAME, ISSUES_NEW_URL, PROJECT_DIR, HOME_DIR_NAME, LEGACY_HOME_DIR_NAMES, envVar } from './brand.js';
 import { redact, readEvents, readSummaries, slowestMethods, logsDir, exportLogs } from './diag.js';
 import { resolveHome } from './migrate.js';
 
@@ -295,6 +296,7 @@ export async function bugReport(opts = {}) {
       errorCount: summarizeErrors(events).unique,
       limit: URL_LIMIT,
       repoUrl: ISSUES_NEW_URL.replace(/\/issues\/new$/, ''),
+      sendReady: sendReady(), // 199: the dialog shows "Send to domek.sh" only when true
     };
   } catch (e) {
     return { ok: false, error: e.message };
@@ -335,6 +337,81 @@ export function bugReportUrl({ title, body, id = null, kind = 'bug', limit = URL
   } catch (e) {
     return { ok: false, error: e.message };
   }
+}
+
+// ---------- 190: Send to domek.sh ----------
+export const BUGS_URL = 'https://bugs.domek.sh/report';
+/** Where "Send to domek.sh" posts: $DOMEK_BUGS_URL (tests, a local `wrangler dev`) or bugs.domek.sh. */
+export const bugsUrl = (env = process.env) => envVar('BUGS_URL', env) || BUGS_URL;
+/**
+ * 199: the switch for "Send to domek.sh" / `domek bug --send`. On since the bugs.domek.sh Worker went live
+ * (2026-12-14); set it to false to hide sending again (e.g. the Worker is down). $DOMEK_BUGS_URL also turns it on.
+ */
+export const SEND_READY = true;
+/** Is "Send to domek.sh" available? Off unless SEND_READY or $DOMEK_BUGS_URL is set. */
+export const sendReady = (env = process.env) => SEND_READY || !!envVar('BUGS_URL', env);
+export const SEND_NOT_READY = "Sending to the domek.sh team isn't available yet – run domek bug without --send to open a GitHub issue.";
+/** The Worker takes at most 64 KB of JSON (site/bugs-worker) – the whole request is measured, not only the text. */
+export const SEND_LIMIT = 64 * 1024;
+const SEND_TIMEOUT = 15000;
+
+/** Why a send failed, in words for the dialog / terminal (the Worker's own error text is not relied on). */
+function sendError(status, host) {
+  if (status === 413) return 'The report is too long for the server – shorten it (e.g. leave the errors out) or use Copy report.';
+  if (status === 429) return 'Too many reports from this network in the last hour – try again later, or use Open on GitHub.';
+  if (status >= 500) return `${host} could not take the report right now (HTTP ${status}) – try again later, or use Open on GitHub.`;
+  return `${host} did not accept the report (HTTP ${status}).`;
+}
+
+/**
+ * Sends one report to bugs.domek.sh – only when the user asked for it (the Send button, `domek bug --send`).
+ * What goes out: the title and the text the user saw (masked once more, as for the GitHub link) and the short facts
+ * already in the report: version, install channel, OS, architecture, mode. → { ok, id, title, body } | { ok:false, error }
+ */
+export async function sendBugReport({ title, body, kind = 'bug', mode = 'cli', url = bugsUrl(), info = null, fetchImpl = fetch, timeoutMs = SEND_TIMEOUT, home = os.homedir(), appDir = APP_ROOT } = {}) {
+  if (!sendReady()) return { ok: false, notReady: true, error: SEND_NOT_READY }; // 199: Worker not deployed yet
+  kind = kind === 'feature' ? 'feature' : 'bug';
+  const mask = { home, appDir };
+  const t = makeTitle(maskText(title || '', mask), '', kind);
+  const b = maskText(String(body ?? ''), mask);
+  let host = 'bugs.domek.sh';
+  try {
+    host = new URL(url).host || host;
+  } catch {
+    return { ok: false, error: `Invalid server address: ${url}` };
+  }
+  if (!b.trim()) return { ok: false, error: 'The report is empty.' };
+  const i = info || (await collectInfo({ mode, agents: {} }));
+  const meta = {
+    version: i.version || undefined,
+    install: i.install || undefined,
+    os: [i.osName, i.osVersion].filter(Boolean).join(' ') || undefined,
+    arch: i.arch || undefined,
+    mode: MODES.includes(mode) ? mode : 'web',
+  };
+  const payload = JSON.stringify({ kind, title: t, body: b, meta });
+  const size = Buffer.byteLength(payload, 'utf8');
+  if (size > SEND_LIMIT) return { ok: false, error: `The report is too long to send (${Math.ceil(size / 1024)} KB, at most ${SEND_LIMIT / 1024} KB) – shorten it or use Copy report.` };
+  let res;
+  try {
+    res = await fetchImpl(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json', 'user-agent': `${APP_NAME}/${i.version || '?'}` },
+      body: payload,
+      signal: AbortSignal.timeout(timeoutMs),
+      redirect: 'error',
+    });
+  } catch (e) {
+    const why = e?.name === 'TimeoutError' ? 'no answer in time' : e?.cause?.code || e?.message || 'network error';
+    return { ok: false, error: `Could not reach ${host} (${why}) – check the connection, or use Open on GitHub / Copy report.` };
+  }
+  if (!res.ok) return { ok: false, status: res.status, error: sendError(res.status, host) };
+  let id = null;
+  try {
+    id = (await res.json())?.id;
+  } catch {}
+  if (id == null || !/^[A-Za-z0-9_-]{1,40}$/.test(String(id))) return { ok: false, error: `${host} answered without a report number – it may not have been stored.` };
+  return { ok: true, id: String(id), title: t, body: b };
 }
 
 /** "Save full diagnostics…": the logs folder packed (.tar.gz) into outDir (default ~/Downloads, else the data folder). */

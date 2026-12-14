@@ -5,6 +5,32 @@ and the project uses [Semantic Versioning](https://semver.org/) (while in 0.x: m
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-14
+
+### Added
+- **Notch view (macOS, optional).** Turn it on in Settings → General → Notch: a small overlay at the Mac's notch (or
+  a pill at the top of the screen) shows every agent session that is waiting for you, working or newly done. Click a
+  row to open that session in the app. Hide it any time with **Show Notch** in the menu bar icon.
+- **Send to domek.sh** in Report a bug: send the report privately to the domek.sh team, no GitHub account needed. You
+  see and can edit the exact text first; nothing is ever sent in the background. In the terminal: `domek bug --send`.
+
+### Changed
+- **Antigravity Messages show full replies.** They are read from Antigravity's complete transcript, so long answers,
+  tables and code blocks are no longer cut off with `<truncated N bytes>`.
+- **The "What's going on" window is gone** – the Inbox covers it. On the phone the tabs are now Projects, Inbox and
+  New. `domek catchup` in the terminal stays.
+- The Settings icon is now a gear.
+
+### Fixed
+- **Closed terminal tabs stay closed** – they no longer come back on their own a moment later.
+- **No more false "working" or unread dots** when you switch, resize or close terminal tabs; only a real reply from
+  the agent marks a session.
+- **Reinstalling or `domek update` no longer fails** when npm has rewritten `package-lock.json` in the install folder.
+
+### For contributors
+- Architecture guide in `docs/development.md`, type definitions for the main boundaries and `npm run check:arch` (also
+  run in CI).
+
 ## [0.2.0] - 2026-12-13
 
 ### Added
@@ -95,7 +121,8 @@ and the project uses [Semantic Versioning](https://semver.org/) (while in 0.x: m
 - **Report a bug** builds a report locally (secrets and paths masked), lets you review it and opens a GitHub issue –
   nothing is sent by the app. Local diagnostic logs in `~/.domek/logs` (no message content).
 
-[Unreleased]: https://github.com/bokamix/domek.sh/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/bokamix/domek.sh/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/bokamix/domek.sh/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/bokamix/domek.sh/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/bokamix/domek.sh/compare/v0.0.2...v0.1.0
 [0.0.2]: https://github.com/bokamix/domek.sh/releases/tag/v0.0.2

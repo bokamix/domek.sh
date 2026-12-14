@@ -60,9 +60,6 @@ if (ownPage) contextBridge.exposeInMainWorld('ccs', {
   sessionAgents: (dir) => ipcRenderer.invoke('ccs:sessionAgents', dir),
   active: (opts) => ipcRenderer.invoke('ccs:active', opts),
   inbox: () => ipcRenderer.invoke('ccs:inbox'),
-  // “What's going on?” – catchup() at once; catchupAi(ids) starts the model summaries (poll catchup for them)
-  catchup: (opts) => ipcRenderer.invoke('ccs:catchup', opts),
-  catchupAi: (ids, opts) => ipcRenderer.invoke('ccs:catchupAi', ids, opts),
   // declared inputs / outputs (028)
   answerInput: (runId, rid, answer) => ipcRenderer.invoke('ccs:answerInput', runId, rid, answer),
   answerUpload: (runId, rid, name, bytes, text) => ipcRenderer.invoke('ccs:answerUpload', runId, rid, name, bytes, text),
@@ -121,6 +118,12 @@ if (ownPage) contextBridge.exposeInMainWorld('ccs', {
   onCloseTab: listen('ccs:closeTab'), // Cmd/Ctrl+W (main.js before-input-event)
   onAction: listen('ccs:action'), // menu / Tray / OS notification click actions
   setBadge: (inbox, working) => ipcRenderer.invoke('ccs:setBadge', inbox, working),
+  // 192: the notch overlay (macOS) – on / off and its state (zbNotch.summarize of the Active list)
+  notch: () => ipcRenderer.invoke('ccs:notch'),
+  setNotch: (on) => ipcRenderer.invoke('ccs:setNotch', !!on),
+  notchData: (d) => ipcRenderer.send('ccs:notchData', d),
+  onNotchChanged: listen('ccs:notchChanged'), // turned on / off elsewhere (the menu bar icon's "Show Notch")
+  onNotchTick: listen('ccs:notchTick'), // every 5 s while the notch is on and this window is hidden
   notify: (opts) => ipcRenderer.invoke('ccs:notify', opts),
   pairingInfo: () => ipcRenderer.invoke('ccs:pairingInfo'),
   serveAddresses: () => ipcRenderer.invoke('ccs:serveAddresses'), // addresses without a pairing code
@@ -204,6 +207,7 @@ if (ownPage) contextBridge.exposeInMainWorld('ccs', {
   bugReport: (o) => ipcRenderer.invoke('ccs:bugReport', o ?? {}),
   bugReportUrl: (o) => ipcRenderer.invoke('ccs:bugReportUrl', o ?? {}),
   bugSaveDiagnostics: () => ipcRenderer.invoke('ccs:bugSaveDiagnostics'),
+  bugSend: (o) => ipcRenderer.invoke('ccs:bugSend', o ?? {}), // 190: "Send to domek.sh" (main process posts it)
   // dictation (057, src/dictation.js): local Whisper – models, settings, a 16 kHz WAV recording → text
   dictationStatus: () => ipcRenderer.invoke('ccs:dictation', 'dictationStatus'),
   dictationSettings: (patch) => ipcRenderer.invoke('ccs:dictation', 'dictationSettings', patch),

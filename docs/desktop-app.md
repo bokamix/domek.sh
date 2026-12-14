@@ -51,9 +51,8 @@ The desktop app (`domek app`) and the web UI (`domek serve`) share one layout �
   approval and terminals whose host was lost, waiting first. When 2+ AI agents (not shells, not automation runs)
   work in one project folder, the project gets a ⚠ N mark – their edits can overwrite each other. Sessions of
   projects not in the list (under Show more or filtered out) show under **Other active**; Recent starts folded.
-  **Catch up** (✦ in the Projects header; **Active** on a phone) is grouped the same way: Needs you, then a section
-  per project (with the same ⚠ warning), then a folded *Older idle*. **Settings → Appearance → Sessions layout →
-  Classic** brings back the flat Active list (kept per browser / device).
+  **Settings → Appearance → Sessions layout → Classic** brings back the flat Active list (kept per browser / device).
+  On a phone the tab bar has **Projects** (its start: Needs you · Working now · Done recently), **Inbox** and **New**.
 - **Windows in tabs:** the first tab is the **Overview** of the selected project; every chat, terminal (Claude Code,
   Hermes Agent or a shell), run and the Inbox opens as a full window in its own tab – never twice. A tab keeps its
   state while you switch (the terminal is not redrawn, the chat keeps its scroll and draft). × closes the window
@@ -91,6 +90,34 @@ The desktop app (`domek app`) and the web UI (`domek serve`) share one layout �
   time domek.sh runs that session (Hermes: `hermes sessions rename`, for domek.sh's own Hermes sessions). An empty
   name brings the automatic one back. Sessions started outside domek.sh keep their own files untouched – their names
   live in `.domek/names.json`. From the shell: `domek rename <runId|sessionId> "<name>"`.
+
+## Notch (macOS)
+
+An optional pill at the top of the screen that shows your sessions of every agent (Claude Code, Hermes Agent,
+Antigravity) without opening the app. Its look follows JedeNotch: a black shape glued to the top edge that molds
+into the camera on a notched Mac. **Off by default** – turn it on in **Settings → General → Notch** or with
+**Show Notch** in the menu of the domek icon in the menu bar (the two follow each other); the change applies at once
+and is remembered by the desktop app (`notch.json` in its own data folder).
+
+- **Collapsed, notched Mac:** a belt at menu-bar height flanking the camera (84 pt each side) – on the left a status
+  icon in the colour of the most important state and the number of live sessions, on the right the number of
+  sessions that want you (waiting for you + done but not seen yet). **No notch** (a plain Mac, an external screen):
+  a 210 × 34 pill in the middle of the top edge – the icon, the count (or "N waiting") and a status dot.
+- Colours: waiting for you orange, working green, done but not seen yet blue, the rest grey.
+- **Hover** it: the shape grows down from the top edge into a 380-wide list – project, session name, agent and
+  state; waiting for you first, then working, then finished turns (new ones first, read ones for 2 hours after
+  their last activity). Up to 7 rows, then "+N more". ✕ collapses it; the eye button hides a session until its
+  state changes.
+- **Click** a session (or its ↗): the main window comes to the front with that session open (the same as its row
+  in the left column).
+- With no live sessions it still shows (the count is 0, grey), as JedeNotch does.
+- It runs while the desktop app runs (no separate process) and shows what the app already knows – no extra hooks,
+  no transcripts read. It sits over the menu bar on every desktop and over full-screen apps, never takes the focus
+  and has no Dock icon of its own. Sleeping terminals, plain shells and sessions held by another window are not
+  listed. Antigravity has no "waiting for you" state (only working / done).
+- The notch is found from the built-in screen's shape (a notched panel is 16:10 plus the notch strip) or its menu
+  bar height, so a menu bar set to hide automatically does not hide it. With several screens it sits on the
+  notched built-in one, else on the main one.
 
 ## Dictation
 

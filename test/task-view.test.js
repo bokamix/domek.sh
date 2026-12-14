@@ -128,7 +128,7 @@ test('Fix with Claude from one run: that run (its error, once) goes first in the
 test('app: the automation is a window (tab "task:…"), restored after a reload; Not a problem / Fix with the run id are wired', () => {
   const app = fs.readFileSync(new URL('../desktop/renderer/app.js', import.meta.url), 'utf8');
   assert.match(app, /if \(t\.type === 'task'\) return `task:\$\{t\.dir\}:\$\{t\.id\}`;/);
-  assert.match(app, /\['chat', 'ext', 'term', 'run', 'task', 'inbox',( 'catchup',)? 'file', 'diff'(, 'context')?\]\.includes\(t\.type\)/);
+  assert.match(app, /\['chat', 'ext', 'term', 'run', 'task', 'inbox', 'file', 'diff'(, 'context')?\]\.includes\(t\.type\)/);
   assert.match(app, /function renderTaskView\(/);
   assert.match(app, /window\.ccs\.acceptNote\(/);
   assert.match(app, /openTerm\('improve', runId \? `\$\{s\.id\}\\n\$\{runId\}` : s\.id\)/);

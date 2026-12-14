@@ -17,6 +17,7 @@ const SHELL = new Set([
   'viewer.js',
   'tab-scope.js',
   'project-split.js',
+  'notch-model.js',
   'plain-errors.js',
   'timeline.js',
   'whats-new.js',

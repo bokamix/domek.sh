@@ -228,7 +228,9 @@ test('108: the sessions of every agent – in Zeno Blue and outside it – show 
   _resetJournalThrottle();
   const dir = project();
   const outside = {};
-  for (const id of SESSION_IDS) outside[id] = OUTSIDE[id](dir, `outside work of ${id}`);
+  // (187 e2: Codex threads started outside domek.sh are not listed yet – no outside session for it)
+  const OUTSIDE_IDS = SESSION_IDS.filter((id) => OUTSIDE[id]);
+  for (const id of OUTSIDE_IDS) outside[id] = OUTSIDE[id](dir, `outside work of ${id}`);
   // a domek.sh session of each agent (closed, summarized)
   SESSION_IDS.forEach((id, i) =>
     saveRun(dir, { id: `20261207-0900${i}0-session-${id.slice(0, 4)}`, kind: 'session', trigger: 'custom', agent: id, name: `Custom session: zeno work of ${id}`, prompt: `zeno work of ${id}`, startedAt: iso(50), finishedAt: iso(45), status: 'success', recap: { state: 'done', summary: `summary of ${id}`, steps: [], files: [], todo: [] } }),
@@ -242,6 +244,7 @@ test('108: the sessions of every agent – in Zeno Blue and outside it – show 
   const rows = data.projectView(hub, dir).runs;
   for (const id of SESSION_IDS) {
     assert.ok(rows.some((r) => r.kind === 'session' && r.agent === id && r.title === `zeno work of ${id}`), `Zeno session of ${id} listed`);
+    if (!OUTSIDE_IDS.includes(id)) continue;
     const x = rows.find((r) => r.kind === 'external' && r.agent === id && r.sessionId === outside[id]);
     assert.ok(x, `outside session of ${id} listed`);
     assert.equal(x.name, `outside work of ${id}`);
@@ -256,7 +259,7 @@ test('108: the sessions of every agent – in Zeno Blue and outside it – show 
   for (const id of SESSION_IDS) {
     const a = ADAPTERS[id];
     assert.ok(input.includes(`[terminal · ${a.short}] "Custom session: zeno work of ${id}"`), `journal names the Zeno session of ${id} as ${a.short}`);
-    assert.ok(input.includes(`[${a.label} session started outside domek.sh] "outside work of ${id}"`), `journal names the outside session of ${id}`);
+    if (OUTSIDE_IDS.includes(id)) assert.ok(input.includes(`[${a.label} session started outside domek.sh] "outside work of ${id}"`), `journal names the outside session of ${id}`);
   }
   assert.ok(!input.includes('terminal · Claude] "Custom session: zeno work of antigravity"'));
   assert.ok(input.includes('USER: agy work without a copy'), 'agy transcript read for an entry without its copy');

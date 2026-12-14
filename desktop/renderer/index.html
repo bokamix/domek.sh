@@ -24,13 +24,12 @@
         <section id="continueSec" class="side-sec side-continue hidden" aria-label="Continue the last session"></section>
         <section class="side-sec side-inbox"><div id="inboxRow"></div><nav id="needsYou" class="needs-you hidden" aria-label="Sessions needing attention"></nav></section>
         <section class="side-sec side-projects" id="projSec">
-          <div class="side-title"><button id="projToggle" type="button" class="side-fold" aria-expanded="true" title="Collapse / expand projects"><span data-icon="chevron-down" data-icon-size="12"></span>Projects</button> <span id="pcount" class="dim side-count"></span><span class="spacer"></span><button id="treeCatchupBtn" type="button" class="btn ghost tiny side-act cu-btn tree-cu-btn hidden" title="Catch up – what is going on in every active session" aria-label="Catch up – what is going on in every active session"><span data-icon="sparkle"></span><span class="cu-count"></span></button><button id="rescan" class="btn ghost tiny side-act" title="Search the disk for projects now (f)" aria-label="Search the disk for projects"><span data-icon="refresh"></span></button><button id="addFolder" class="btn ghost tiny side-act" title="Add a project folder (a)" aria-label="Add folder"><span data-icon="plus"></span><span class="sa-label">Add folder</span></button></div>
+          <div class="side-title"><button id="projToggle" type="button" class="side-fold" aria-expanded="true" title="Collapse / expand projects"><span data-icon="chevron-down" data-icon-size="12"></span>Projects</button> <span id="pcount" class="dim side-count"></span><span class="spacer"></span><button id="rescan" class="btn ghost tiny side-act" title="Search the disk for projects now (f)" aria-label="Search the disk for projects"><span data-icon="refresh"></span></button><button id="addFolder" class="btn ghost tiny side-act" title="Add a project folder (a)" aria-label="Add folder"><span data-icon="plus"></span><span class="sa-label">Add folder</span></button></div>
           <div id="projFilterWrap" class="proj-filter-wrap hidden"><input id="projFilter" type="search" class="proj-filter" placeholder="Filter projects…" aria-label="Filter projects" autocomplete="off" /></div>
           <nav id="projects"></nav>
         </section>
         <section class="side-sec side-live">
-          <!-- 071: Catch up – what is going on in every active session (shown while something is active) -->
-          <div class="side-title">Active <span id="acount" class="dim side-count"></span><span class="spacer"></span><button id="catchupBtn" type="button" class="btn ghost tiny side-act cu-btn hidden" title="Catch up – what is going on in every active session" aria-label="Catch up – what is going on in every active session"><span data-icon="sparkle"></span><span class="sa-label">Catch up</span><span class="cu-count"></span></button></div>
+          <div class="side-title">Active <span id="acount" class="dim side-count"></span></div>
           <nav id="active"></nav>
           <details id="recentSec" class="side-recent" open>
             <summary class="side-title">Recent</summary>
@@ -92,8 +91,6 @@
           <section id="allp" class="hidden"></section>
           <section id="detail" class="hidden"></section>
           <section id="inbox" class="hidden"></section>
-          <!-- 071: "What's going on" – one card per active session -->
-          <section id="catchup" class="hidden"></section>
         <section id="term" class="hidden">
           <div class="term-head conv-head">
             <!-- phone only (≤ 600 px): ‹ = hide the panel, like the back swipe (the session keeps running) -->
@@ -205,7 +202,6 @@
         <nav id="mobNav" class="mob-nav" aria-label="Quick navigation">
           <button type="button" class="mob-tab" data-mob="projects"><span data-icon="grid" data-icon-size="19"></span><span>Projects</span></button>
           <button type="button" class="mob-tab" data-mob="inbox"><span data-icon="inbox" data-icon-size="19"></span><span>Inbox</span><span id="mobInboxBadge" class="mob-badge hidden"></span></button>
-          <button type="button" class="mob-tab" data-mob="active"><span data-icon="windows" data-icon-size="19"></span><span>Active</span><span id="mobActiveBadge" class="mob-badge hidden"></span></button>
           <button type="button" class="mob-tab mob-new" data-mob="new"><span data-icon="plus" data-icon-size="19"></span><span>New</span></button>
         </nav>
       </div>
@@ -229,6 +225,7 @@
     <script src="viewer.js"></script>
     <script src="tab-scope.js"></script>
     <script src="project-split.js"></script>
+    <script src="notch-model.js"></script>
     <script src="plain-errors.js"></script>
     <script src="timeline.js"></script>
     <script src="whats-new.js"></script>

@@ -136,7 +136,7 @@ test('a Codex task: argv (codex exec --json … -), prompt on stdin, result, tok
   assert.equal(l.cwd, dir);
   const ai = l.argv.indexOf('--add-dir'); // the outbox in ~/.domek-outbox is outside the project
   assert.ok(ai > 0 && l.argv[ai + 1].startsWith(projectOutboxPath(dir)), String(l.argv));
-  assert.deepEqual(l.argv.filter((a, i, all) => a !== '--add-dir' && all[i - 1] !== '--add-dir'), ['exec', '--json', '--skip-git-repo-check', '--sandbox', 'workspace-write', '-m', 'gpt-5-codex', '-c', 'model_reasoning_effort="xhigh"', '-']);
+  assert.deepEqual(l.argv.filter((a, i, all) => a !== '--add-dir' && all[i - 1] !== '--add-dir'), ['exec', '--json', '--skip-git-repo-check', '-m', 'gpt-5-codex', '-c', 'model_reasoning_effort="xhigh"', '-']);
   for (const f of ['--full-auto', '--ask-for-approval', '--approve-for-me', 'resume', '-p', '--resume']) assert.ok(!l.argv.includes(f), f);
   const saved = listRuns(dir).find((x) => x.id === r.id);
   assert.equal(noSessionReason(saved), null);
@@ -168,22 +168,22 @@ test('a Codex task: argv (codex exec --json … -), prompt on stdin, result, tok
   e.stop();
 });
 
-test('permission modes map to codex sandbox flags; Claude model names are skipped; effort; resume goes after the flags', () => {
+test('no sandbox / approval flags (Codex config.toml decides) except bypassPermissions; Claude model names are skipped; effort; resume goes after the flags', () => {
   const a = (permissionMode, extra = {}) => codexArgs({ permissionMode, ...extra });
   const base = ['exec', '--json', '--skip-git-repo-check'];
-  assert.deepEqual(a('auto'), [...base, '--sandbox', 'workspace-write', '-']);
-  assert.deepEqual(a(undefined), [...base, '--sandbox', 'workspace-write', '-']); // the default mode is auto
-  assert.deepEqual(a('acceptEdits'), [...base, '--sandbox', 'workspace-write', '-']);
-  assert.deepEqual(a('dontAsk'), [...base, '--sandbox', 'workspace-write', '-']);
-  assert.deepEqual(a('plan'), [...base, '--sandbox', 'read-only', '-']);
-  assert.deepEqual(a('default'), [...base, '-']); // Codex's own config.toml
+  // DECYZJE 2026-12-13: domek.sh does not impose a sandbox – no --sandbox / --ask-for-approval for any mode
+  for (const m of ['auto', undefined, 'acceptEdits', 'dontAsk', 'plan', 'default']) {
+    const argv = a(m);
+    assert.deepEqual(argv, [...base, '-'], String(m));
+    assert.ok(!argv.some((x) => /^--(sandbox|ask-for-approval|full-auto)$|^-[sa]$/.test(x)), String(m));
+  }
   assert.deepEqual(a('bypassPermissions'), [...base, '--dangerously-bypass-approvals-and-sandbox', '-']);
-  assert.deepEqual(a('auto', { model: 'sonnet' }), [...base, '--sandbox', 'workspace-write', '-']);
-  assert.deepEqual(a('auto', { model: 'claude-opus-4-5' }), [...base, '--sandbox', 'workspace-write', '-']);
-  assert.deepEqual(a('plan', { effort: 'low' }), [...base, '--sandbox', 'read-only', '-c', 'model_reasoning_effort="low"', '-']);
-  assert.deepEqual(codexArgs({ permissionMode: 'auto', sessionId: THREAD }, { resume: true, addDirs: ['/o'] }), [...base, '--sandbox', 'workspace-write', '--add-dir', '/o', 'resume', THREAD, '-']);
+  assert.deepEqual(a('auto', { model: 'sonnet' }), [...base, '-']);
+  assert.deepEqual(a('auto', { model: 'claude-opus-4-5' }), [...base, '-']);
+  assert.deepEqual(a('plan', { effort: 'low' }), [...base, '-c', 'model_reasoning_effort="low"', '-']);
+  assert.deepEqual(codexArgs({ permissionMode: 'auto', sessionId: THREAD }, { resume: true, addDirs: ['/o'] }), [...base, '--add-dir', '/o', 'resume', THREAD, '-']);
   // resume without an id: a fresh start, never a bare `resume` (that would pick a session itself)
-  assert.deepEqual(codexArgs({ permissionMode: 'auto' }, { resume: true }), [...base, '--sandbox', 'workspace-write', '-']);
+  assert.deepEqual(codexArgs({ permissionMode: 'auto' }, { resume: true }), [...base, '-']);
 });
 
 test('not signed in: turn.failed with a 401 → error with a sign-in hint; the thread id is kept', async () => {
@@ -219,10 +219,13 @@ test('timeoutMin stops a hung codex run; a missing codex says how to install it 
   assert.equal(r.status, 'error');
   assert.match(r.error, /timed out/);
   e.stop();
-  const h = missingRunHint({ agent: 'codex', error: 'failed to start "codex": spawn codex ENOENT' });
-  assert.equal(h.agent, null);
+  // 191: a full path that does not exist – a bare "codex" is looked up on PATH and in Codex's install folders, and
+  // `npm test` puts every parent's node_modules/.bin on PATH (a real codex there turned this into "installed at …")
+  const gone = path.join(tmp, 'no-such-dir', 'codex');
+  const h = missingRunHint({ agent: 'codex', error: `failed to start "${gone}": spawn ${gone} ENOENT` });
+  assert.equal(h.agent, 'codex'); // 187 e2: Codex has an AGENT_SETUP entry – Install… in Agents
   assert.match(h.text, /OpenAI Codex/);
-  assert.match(h.text, /npm i -g @openai\/codex/);
+  assert.match(h.text, /npm install -g @openai\/codex/);
 });
 
 test('declared input: needs-input.json → waiting_input → answer → codex exec … resume <thread id> - with the answer on stdin', async () => {
@@ -250,12 +253,12 @@ test('declared input: needs-input.json → waiting_input → answer → codex ex
   e.stop();
 });
 
-test('validation: "codex" is a task agent only (free model names); no session, chat or main agent; review on Claude', () => {
+test('validation: "codex" is a task, session and main agent (free model names); no chat; review on Claude', () => {
   assert.ok(TASK_AGENTS.includes('codex'));
-  assert.ok(!AGENTS.includes('codex'));
+  assert.ok(AGENTS.includes('codex')); // 187 e2: live sessions and the main agent
   assert.ok(!CHAT_AGENTS.includes('codex'));
   assert.equal(reviewAgentFor('codex'), 'claude');
-  assert.equal(mainAgentOf({ mainAgent: 'codex' }), mainAgentOf(null)); // not a main agent (yet)
+  assert.equal(mainAgentOf({ mainAgent: 'codex' }), 'codex');
   const schedules = normalize({ schedules: [task({ model: 'gpt-5-codex' }), task({ id: 'u', model: 'whatever-model' })] });
   for (const s of schedules) assert.equal(s.error, null, s.error);
   assert.equal(schedules[0].command, fakeCodex); // the Codex CLI (DOMEK_CODEX_BIN), not the project's claude
@@ -264,11 +267,21 @@ test('validation: "codex" is a task agent only (free model names); no session, c
   assert.ok(FORM_OPTIONS.agent.includes('codex'));
   assert.equal(FORM_OPTIONS.agentLabels.codex, 'OpenAI Codex');
   assert.ok(agentList().some((a) => a.id === 'codex' && a.bin === 'codex' && a.tag === 'codex'));
-  assert.equal(sessionAgentOk('codex'), false);
+  assert.equal(sessionAgentOk('codex'), true);
   assert.equal(sessionAgentOk('antigravity'), true);
   const dir = project({ schedules: [] });
-  assert.throws(() => sessionPlan(dir, 'codex'), /unknown agent/);
-  assert.equal(adapterOf('codex').run.promptOnStdin, true);
+  // a live session: plain interactive `codex` – no sandbox / approval flags (its config.toml decides)
+  const p = sessionPlan(dir, 'codex');
+  assert.equal(p.agent, 'codex');
+  assert.deepEqual(p.argv, [fakeCodex]);
+  assert.equal(p.run.sessionId, null);
+  const a = adapterOf('codex');
+  assert.equal(a.run.promptOnStdin, true);
+  assert.deepEqual(a.continueArgs({ parts: ['codex'], run: { sessionId: THREAD } }), ['codex', 'resume', THREAD]);
+  assert.deepEqual(a.wakeArgs({ parts: ['codex'], run: { sessionId: null } }), ['codex']); // nothing said yet: a fresh start
+  assert.deepEqual(a.branch.args(THREAD), ['fork', THREAD]); // 185: `codex fork <id>`
+  assert.deepEqual(a.continueArgs({ parts: ['codex'], run: { sessionId: null, parentSessionId: THREAD } }), ['codex', 'fork', THREAD]); // an unwritten branch forks again
+  assert.deepEqual(a.live.firstPromptArgs('-plan it'), ['--', '-plan it']); // MCP start_session: `codex -- <prompt>`
 });
 
 test('stream parsing: tool items, MCP call, failed turn, top-level error, continue marker; tokens', () => {

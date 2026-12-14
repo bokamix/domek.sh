@@ -1,0 +1,81 @@
+/* 192: the notch overlay – JedeNotch's look (~/JedeNotch, Views.swift): a black NotchHugShape glued to the top edge
+   (concave top shoulders of 13, bottom corners 18 collapsed / 22 expanded), SF Pro, white on black. The shape is an
+   SVG drawn by notch.js at the box's size; the content sits inside the body (13 in from each side). */
+:root {
+  --font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', sans-serif;
+  --rounded: 'SF Pro Rounded', ui-rounded, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html,
+body {
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+  font-family: var(--font);
+  color: #fff;
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: default;
+  -webkit-font-smoothing: antialiased;
+}
+.notch { position: absolute; top: 0; left: 50%; transform: translateX(-50%); overflow: hidden; }
+.shape { position: absolute; top: 0; left: 0; display: block; }
+.box { position: absolute; top: 0; left: 50%; transform: translateX(-50%); }
+
+/* ---------- collapsed: a notched Mac – the belt round the camera ---------- */
+.belt { display: flex; align-items: center; height: 100%; padding: 0 8px; }
+.belt .side { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; }
+.belt .side.r { justify-content: flex-end; }
+.belt .cam { flex: none; height: 100%; }
+.num { font-family: var(--rounded); font-weight: 700; font-size: 12px; font-variant-numeric: tabular-nums; color: #fff; line-height: 1; }
+.num.big { font-size: 13px; }
+.waves { display: block; flex: none; }
+
+/* ---------- collapsed: no notch – a 210 × 34 pill ---------- */
+.pill { display: flex; align-items: center; justify-content: center; gap: 7px; height: 100%; padding: 0 14px; }
+.pill .word { font-size: 10px; color: #a6a6a6; }
+.dot6 { width: 6px; height: 6px; border-radius: 50%; flex: none; }
+
+/* ---------- expanded: 380 wide, header + up to 7 rows ---------- */
+.list { display: flex; flex-direction: column; }
+.head { display: flex; align-items: center; gap: 8px; padding: 12px 14px 8px; }
+.head .brand { font-size: 11px; font-weight: 600; color: #999; }
+.head .spacer { flex: 1; }
+.head .sum { font-size: 10px; color: #808080; white-space: nowrap; }
+.head .x {
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 50%;
+  background: #292929;
+  color: #8c8c8c;
+  font: 700 12px/20px var(--font);
+  text-align: center;
+  cursor: pointer;
+  flex: none;
+}
+.head .x:hover { color: #ccc; }
+.row { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 14px; cursor: pointer; border-radius: 10px; }
+.row:hover { background: rgba(255, 255, 255, 0.05); }
+.dot9 { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.row .main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; margin-right: 6px; }
+.row .t { font-size: 12px; font-weight: 600; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .s { font-size: 10px; color: #999; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.btn {
+  flex: none;
+  width: 28px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.btn.hide { background: #292929; color: #a6a6a6; }
+.btn.go { background: #2e2e2e; color: #fff; font: 700 13px/1 var(--font); }
+.btn:hover { filter: brightness(1.35); }
+.foot { font-size: 10px; color: #808080; text-align: center; padding-top: 6px; height: 16px; line-height: 1; }
+.empty { font-size: 11px; color: #737373; text-align: center; padding: 14px 0; }
+.more { font-size: 10px; color: #808080; padding: 4px 14px 0; height: 22px; }

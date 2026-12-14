@@ -734,9 +734,18 @@ export const FORM_OPTIONS = {
   },
   // Google Antigravity (agy, 052) – how the form fields map to its flags (see the adapter in runner.js)
   antigravityNotes: {
+    how: 'Runs headless (agy -p) – sign in once by running agy in a terminal.',
     model: 'a model slug from `agy models` (empty = Antigravity default)',
     permissionMode: 'auto → --mode auto · acceptEdits → --mode accept-edits · plan → --mode plan · bypassPermissions → --dangerously-skip-permissions · default / dontAsk → agy settings. Runs never ask: what needs approval is skipped',
     effort: 'passed as --effort',
+  },
+  // OpenAI Codex (codex exec, 187) – a free model name; no sandbox from domek.sh (DECYZJE 2026-12-13): Codex's config.toml
+  codexNotes: {
+    how: 'Runs headless (codex exec) – sign in once with codex login.',
+    model: 'an OpenAI model name as Codex /model lists it (empty = Codex default)',
+    placeholder: 'Codex default · e.g. gpt-5-codex',
+    permissionMode: 'Codex’s own config.toml decides (sandbox_mode, approval_policy) · bypassPermissions → --dangerously-bypass-approvals-and-sandbox. Runs never ask: what its sandbox blocks is declined',
+    effort: 'passed as model_reasoning_effort (max → xhigh)',
   },
   // fields Hermes has no equivalent for – the form shows "n/a for Hermes" (see the adapter in runner.js)
   hermesNotes: {
@@ -1856,7 +1865,7 @@ export function activeView(hub, liveTerms = [], now = new Date(), opts = {}) {
     const prompted = first ? oneLineTitle(first) : '';
     const origin = x.runId ? sessRuns.get(`${x.dir}\n${x.runId}`)?.origin : null;
     const own = x.runId ? sessRuns.get(`${x.dir}\n${x.runId}`) : null;
-    active.push({ ...(asks ? { approvals: asks } : {}), ...(origin?.by === 'mcp' ? { origin } : {}), ...(own && x.agent !== 'shell' ? branchInfo(own) : {}), type: 'term', pty: x.id, dir: x.dir, project: path.basename(x.dir), runId: x.runId || null, agent: x.agent || 'claude', title: (x.runId && named.get(`${x.dir}\n${x.runId}`)) || prompted || x.title || 'Terminal', named: !!(x.runId && named.has(`${x.dir}\n${x.runId}`)), ...(prompted ? { promptTitle: true } : {}), kind: x.kind || null, startedAt: x.startedAt ? new Date(x.startedAt).toISOString() : null, state: asks || termWaits.has(x.id) ? 'waiting' : x.sleeping ? 'sleeping' : working ? 'working' : 'idle', ...(x.lastAt || x.sleeping ? { lastAt: x.lastAt ? new Date(x.lastAt).toISOString() : null } : {}) });
+    active.push({ ...(asks ? { approvals: asks } : {}), ...(origin?.by === 'mcp' ? { origin } : {}), ...(own && x.agent !== 'shell' ? branchInfo(own) : {}), type: 'term', pty: x.id, dir: x.dir, project: path.basename(x.dir), runId: x.runId || null, agent: x.agent || 'claude', title: (x.runId && named.get(`${x.dir}\n${x.runId}`)) || prompted || x.title || 'Terminal', named: !!(x.runId && named.has(`${x.dir}\n${x.runId}`)), ...(prompted ? { promptTitle: true } : {}), kind: x.kind || null, startedAt: x.startedAt ? new Date(x.startedAt).toISOString() : null, state: asks || termWaits.has(x.id) ? 'waiting' : x.sleeping ? 'sleeping' : working ? 'working' : 'idle', ...(x.waiting?.since ? { waitSince: x.waiting.since } : {}), ...(x.lastAt || x.sleeping ? { lastAt: x.lastAt ? new Date(x.lastAt).toISOString() : null } : {}) });
   }
   active.sort((a, b) => String(b.startedAt || '').localeCompare(String(a.startedAt || '')));
   const when = (a) => String(a.finishedAt || a.lastAt || '');

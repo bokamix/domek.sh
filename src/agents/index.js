@@ -14,11 +14,16 @@ import antigravity from './antigravity.js';
 import codex from './codex.js';
 import { experimentalCodex } from '../brand.js';
 
+/** @typedef {import('../../types/domain.d.ts').AgentId} AgentId */
+/** @typedef {import('../../types/domain.d.ts').AgentAdapter} AgentAdapter */
+/** @typedef {import('../../types/domain.d.ts').AgentListItem} AgentListItem */
+
 // 189: Codex only with DOMEK_EXPERIMENTAL_CODEX=1 – without it "codex" is an unknown agent (as before 187)
 const CODEX_ON = experimentalCodex();
 
 // getters, not values: the adapters import modules that import this one back, so whichever module loads first, an
 // adapter may not be initialised yet while this file runs – it is looked up only when used
+/** @type {Readonly<Record<string, AgentAdapter>>} */
 export const ADAPTERS = Object.freeze(
   Object.defineProperties(
     {},
@@ -30,13 +35,26 @@ export const ADAPTERS = Object.freeze(
     },
   ),
 );
+/** @type {readonly AgentId[]} */
 export const ADAPTER_IDS = Object.freeze(['claude', 'hermes', 'antigravity', ...(CODEX_ON ? ['codex'] : [])]);
 
-/** An agent id as given → the registry's id ('claude' for none / unknown / "shell"). */
+/**
+ * An agent id as given → the registry's id ('claude' for none / unknown / "shell").
+ * @param {unknown} a
+ * @returns {AgentId}
+ */
 export const agentId = (a) => (typeof a === 'string' && Object.prototype.hasOwnProperty.call(ADAPTERS, a) ? a : 'claude');
-/** The agent of a history entry / external row / live terminal ({ agent }). */
+/**
+ * The agent of a history entry / external row / live terminal ({ agent }).
+ * @param {{ agent?: unknown } | null | undefined} x
+ * @returns {AgentId}
+ */
 export const agentOf = (x) => agentId(x?.agent);
-/** The adapter of an id or of an entry. */
+/**
+ * The adapter of an id or of an entry.
+ * @param {AgentId | string | { agent?: unknown } | null | undefined} x
+ * @returns {AgentAdapter}
+ */
 export const adapterOf = (x) => ADAPTERS[typeof x === 'string' || x == null ? agentId(x) : agentOf(x)];
 
 /**
@@ -64,17 +82,34 @@ export const ADAPTER_CONTRACT = Object.freeze({
 /**
  * 187 e1: an agent that runs automations only (adapter.taskOnly – Codex until its e2): no live session, no main
  * agent, no AGENT_SETUP entry. Session paths check sessionAgentOk().
+ * @param {unknown} a
+ * @returns {boolean}
  */
 export const sessionAgentOk = (a) => typeof a === 'string' && ADAPTER_IDS.includes(a) && !ADAPTERS[a].taskOnly;
-/** An id of the registry as given (no fallback to Claude): checks of what a caller asked for. */
+/**
+ * An id of the registry as given (no fallback to Claude): checks of what a caller asked for.
+ * @param {unknown} a
+ * @returns {a is AgentId}
+ */
 export const isAgentId = (a) => typeof a === 'string' && ADAPTER_IDS.includes(a);
-/** Agents with a chat mode (chat.js) / that can run check domek, in the registry's order. */
+/**
+ * Agents with a chat mode (chat.js) / that can run check domek, in the registry's order.
+ * @returns {AgentId[]}
+ */
 export const chatAgentIds = () => ADAPTER_IDS.filter((id) => ADAPTERS[id].chat);
+/** @returns {AgentId[]} */
 export const reviewAgentIds = () => ADAPTER_IDS.filter((id) => ADAPTERS[id].review);
-/** "claude, hermes, antigravity, codex" – the ids for an error message. */
+/**
+ * "claude, hermes, antigravity, codex" – the ids for an error message.
+ * @param {readonly string[]} [ids]
+ * @returns {string}
+ */
 export const idList = (ids = ADAPTER_IDS) => ids.join(', ');
 
-/** What the desktop page knows of every agent (it does not import src/ – FORM_OPTIONS.agents). */
+/**
+ * What the desktop page knows of every agent (it does not import src/ – FORM_OPTIONS.agents).
+ * @returns {AgentListItem[]}
+ */
 export const agentList = () =>
   ADAPTER_IDS.map((id) => {
     const a = ADAPTERS[id];

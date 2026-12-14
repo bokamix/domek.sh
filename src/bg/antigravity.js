@@ -10,7 +10,7 @@
 //   – manage_task: "Task: <id>\nStatus: RUNNING" (status), "Task "<id>" cancelled." (kill), an ERROR "cannot kill task
 //     "<id>": task is not running (status: DONE)";
 //   – invoke_subagent: its result "Created the following subagent: { "conversationId": "<uuid>", … }"; the sub-agent's own
-//     transcript is brain/<uuid>/…/transcript.jsonl; its report: SYSTEM_MESSAGE sender=<uuid>; manage_subagents list:
+//     transcript is brain/<uuid>/…/transcript_full.jsonl (or transcript.jsonl); its report: SYSTEM_MESSAGE sender=<uuid>; manage_subagents list:
 //     "You have N active subagent(s):\n[{ conversationId, state: running | idle, … }]";
 //   – a restart of agy's server: SYSTEM_MESSAGE sender=system "[Notice] All your subagents and background tasks have been
 //     stopped due to server restart." – a weak end (it never overrides an end that came before it).
@@ -132,9 +132,25 @@ export function agyTaskLog(taskId, sessionId, home) {
   if (!m || !home || (sessionId && m[1].toLowerCase() !== String(sessionId).toLowerCase())) return null;
   return path.join(realHome(home), 'brain', m[1], '.system_generated', 'tasks', `task-${m[2]}.log`);
 }
+/**
+ * The transcript file to read in a conversation's logs folder (195): transcript_full.jsonl when agy wrote one (the
+ * steps whole), else transcript.jsonl (agy cuts long steps there: "\n<truncated N bytes>\n" in the middle). When
+ * neither exists: the transcript.jsonl path.
+ */
+export const AGY_TRANSCRIPT_FULL = 'transcript_full.jsonl';
+export const AGY_TRANSCRIPT_SHORT = 'transcript.jsonl';
+export function agyPickTranscript(logsDir) {
+  const full = path.join(logsDir, AGY_TRANSCRIPT_FULL);
+  try {
+    if (fs.statSync(full).isFile()) return full;
+  } catch {}
+  return path.join(logsDir, AGY_TRANSCRIPT_SHORT);
+}
+/** transcript_full.jsonl keeps tool-call args as plain JSON values; transcript.jsonl as JSON-encoded strings. */
+export const agyNativeArgs = (file) => path.basename(String(file || '')) === AGY_TRANSCRIPT_FULL;
 /** A sub-agent's transcript (its own conversation). */
 export function agySubTranscript(subId, home) {
-  return UUID_RE.test(String(subId || '')) && home ? path.join(realHome(home), 'brain', subId, '.system_generated', 'logs', 'transcript.jsonl') : null;
+  return UUID_RE.test(String(subId || '')) && home ? agyPickTranscript(path.join(realHome(home), 'brain', subId, '.system_generated', 'logs')) : null;
 }
 const mtimeOf = (file) => {
   try {

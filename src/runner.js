@@ -136,21 +136,19 @@ export function antigravityArgs(run, { prompt, resume = false, addDirs = [] } = 
  *  - model: `-m <model>`; Claude aliases / claude-… names are skipped.
  *  - effort: `-c model_reasoning_effort="<level>"` (config override); levels vary by model – low/medium/high/xhigh
  *    pass through, our "max" becomes "xhigh" (Codex has no "max").
- *  - permissions: exec never asks (no approval UI headless). permissionMode → plan: --sandbox read-only;
- *    auto / acceptEdits / dontAsk: --sandbox workspace-write (edits and commands inside the workspace, no network –
- *    exec's own default is read-only, so an automation must not fall back to it); bypassPermissions:
- *    --dangerously-bypass-approvals-and-sandbox; default: no flag – Codex's own config.toml decides. `--full-auto`
- *    (removed) and `--approve-for-me` (newer, conflicts with --sandbox) are not used.
+ *  - permissions (DECYZJE 2026-12-13, 187 e2): domek.sh sets NO sandbox / approval flags – Codex runs by its own
+ *    configuration ($CODEX_HOME/config.toml: sandbox_mode, approval_policy; profiles), like any harness. The only
+ *    exception is an explicit permissionMode "bypassPermissions" → --dangerously-bypass-approvals-and-sandbox.
+ *    (exec never asks – what its sandbox does not allow is declined; with no config its sandbox is read-only.)
  *  - always --skip-git-repo-check: codex exec refuses a folder that is not a git repository without it.
  *  - declared outputs: the outbox (and, data outside the project, the run's own folders – outsideDataDirs) with
- *    --add-dir when outside the run's folder (workspace-write blocks writes outside the workspace). No MCP.
+ *    --add-dir when outside the run's folder (a workspace-write sandbox blocks writes outside the workspace). No MCP.
  */
-export const CODEX_SANDBOX = { plan: 'read-only', auto: 'workspace-write', acceptEdits: 'workspace-write', dontAsk: 'workspace-write' };
 export const codexEffort = (e) => (e === 'max' ? 'xhigh' : e);
+/** Codex's own permission flags of a permissionMode: only bypassPermissions has one (else Codex's config decides). */
+export const codexPermissionArgs = (mode) => (mode === 'bypassPermissions' ? ['--dangerously-bypass-approvals-and-sandbox'] : []);
 export function codexArgs(run, { resume = false, addDirs = [] } = {}) {
-  const args = ['exec', '--json', '--skip-git-repo-check'];
-  if (run.permissionMode === 'bypassPermissions') args.push('--dangerously-bypass-approvals-and-sandbox');
-  else if (CODEX_SANDBOX[run.permissionMode || 'auto']) args.push('--sandbox', CODEX_SANDBOX[run.permissionMode || 'auto']);
+  const args = ['exec', '--json', '--skip-git-repo-check', ...codexPermissionArgs(run.permissionMode)];
   if (run.model && !CLAUDE_ONLY_MODELS.has(run.model) && !/^claude-/.test(run.model)) args.push('-m', run.model);
   if (run.effort) args.push('-c', `model_reasoning_effort="${codexEffort(run.effort)}"`);
   for (const d of addDirs) args.push('--add-dir', d);

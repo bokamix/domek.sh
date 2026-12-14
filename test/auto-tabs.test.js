@@ -58,29 +58,31 @@ test('autoTabs: already open tabs are not added; kinds: chat / detached session 
 });
 
 test('autoTabs: a tab closed by × stays closed until new activity (edge, not level)', () => {
-  // closed while working: stays closed while it keeps working
-  let d = { 'term:w': 'working' };
+  // closed while working (186: the entry is { heat, at: closed at, seen } under "<dir>\n<runId>"): stays closed while it works
+  const closedAt = NOW - 3600e3;
+  let d = T.dismissEntry(term('w', { state: 'working', lastAt: ago(1) }), closedAt);
+  assert.deepEqual(J(d), { '/p/a\nr-w': { heat: 'working', at: closedAt, seen: closedAt } });
   let r = T.autoTabs([term('w', { state: 'working', lastAt: ago(0) })], { now: NOW, dismissed: d });
   assert.deepEqual(keys(r), []);
-  assert.deepEqual(J(r.dismissed), { 'term:w': 'working' });
+  assert.deepEqual(J(r.dismissed), { '/p/a\nr-w': { heat: 'working', at: closedAt, seen: NOW } });
   // it calms down – still closed (recently used is not new activity)
   r = T.autoTabs([term('w', { lastAt: ago(0.01) })], { now: NOW, dismissed: r.dismissed });
   assert.deepEqual(keys(r), []);
-  assert.deepEqual(J(r.dismissed), { 'term:w': 'calm' });
+  assert.equal(r.dismissed['/p/a\nr-w'].heat, 'calm');
   // works again → back
   r = T.autoTabs([term('w', { state: 'working', lastAt: ago(0) })], { now: NOW, dismissed: r.dismissed });
   assert.deepEqual(keys(r), ['term:w']);
   assert.deepEqual(J(r.dismissed), {});
-  // closed while idle, then it asks you → back
+  // closed while idle (an entry stored before 186: the heat alone), then it asks you → back
   r = T.autoTabs([term('i', { state: 'waiting' })], { now: NOW, dismissed: { 'term:i': 'calm' } });
   assert.deepEqual(keys(r), ['term:i']);
   // a chat kept "open" by the tab feedback (openChats) and used 5 min ago: closed stays closed
   r = T.autoTabs([{ type: 'chat', dir: '/p/a', runId: 'c1', state: 'open', lastAt: ago(0.08) }], { now: NOW, dismissed: { 'chat:/p/a:c1': 'calm' } });
   assert.deepEqual(keys(r), []);
-  assert.deepEqual(J(r.dismissed), { 'chat:/p/a:c1': 'calm' });
+  assert.deepEqual(Object.keys(r.dismissed), ['/p/a\nc1']);
 });
 
-test('autoTabs: gone sessions and tabs open again leave the dismissed map', () => {
+test('autoTabs: tabs open again leave the dismissed map; gone ones without a close time (before 186) too', () => {
   const r = T.autoTabs([term('a', { lastAt: ago(0.1) })], { now: NOW, open: ['term:a'], dismissed: { 'term:a': 'calm', 'term:gone': 'working' } });
   assert.deepEqual(keys(r), []);
   assert.deepEqual(J(r.dismissed), {});
@@ -104,9 +106,14 @@ test('activeView: a live idle terminal carries lastAt (its last output), not onl
     { id: 'p-idle', dir, agent: 'claude', title: 'Idle', startedAt: NOW - 24 * 3600e3, lastAt: last },
     { id: 'p-new', dir, agent: 'claude', title: 'New', startedAt: NOW - 1000 },
     { id: 'p-sleep', dir, agent: 'claude', title: 'Asleep', startedAt: NOW - 5 * 3600e3, lastAt: NOW - 4 * 3600e3, sleeping: true },
+    { id: 'p-wait', dir, agent: 'claude', title: 'Waits', startedAt: NOW - 3600e3, lastAt: NOW - 120e3, waiting: { since: new Date(NOW - 120e3).toISOString(), text: 'done' } },
   ];
   const v = data.activeView(hub, live, now);
   const by = Object.fromEntries(v.active.map((a) => [a.pty, a]));
+  // 186: when its unseen turn ended – a × after it is not undone by the turn showing as waiting later
+  assert.equal(by['p-wait'].state, 'waiting');
+  assert.equal(by['p-wait'].waitSince, new Date(NOW - 120e3).toISOString());
+  assert.equal(by['p-idle'].waitSince, undefined);
   assert.equal(by['p-idle'].state, 'idle');
   assert.equal(by['p-idle'].lastAt, new Date(last).toISOString());
   assert.equal(by['p-new'].lastAt, undefined, 'no lastAt known – none sent');

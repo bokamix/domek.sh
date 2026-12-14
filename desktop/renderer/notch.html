@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!-- 192: the notch overlay (desktop app, macOS) – its own window, its own small bridge (desktop/notch-preload.cjs) -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:" />
+    <title>domek.sh notch</title>
+    <link rel="stylesheet" href="notch.css" />
+  </head>
+  <body>
+    <div id="notch" class="notch quiet" role="region" aria-label="Sessions of all agents"></div>
+    <script src="notch.js"></script>
+  </body>
+</html>

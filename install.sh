@@ -492,6 +492,18 @@ set_local_helper() {
   git -C "$APP_DIR" config --local --replace-all credential.helper ""
   git -C "$APP_DIR" config --local --add credential.helper "$GH_HELPER"
 }
+# 198: an earlier `npm install` (without --no-save) may have rewritten the lockfiles of a git checkout, and git then
+# refuses the checkout. Only these two files are put back as committed; any other local change still stops the update.
+restore_lockfiles() {
+  local f
+  for f in package-lock.json desktop/package-lock.json; do
+    if git -C "$APP_DIR" ls-files --error-unmatch -- "$f" >/dev/null 2>&1 </dev/null \
+      && ! git -C "$APP_DIR" diff --quiet HEAD -- "$f" </dev/null 2>/dev/null; then
+      git -C "$APP_DIR" checkout -q HEAD -- "$f" </dev/null 2>>"$LOG" && detail "restored $f (rewritten by npm)"
+    fi
+  done
+  return 0
+}
 clone_failed() {
   detail "to install your own fork over SSH: … | DOMEK_REPO=git@github.com:<you>/zenoblue.git bash"
   die "$1 – check your network and that $REPO ($REF) exists"
@@ -691,12 +703,14 @@ elif [ -d "$APP_DIR/.git" ] && [ -z "${DOMEK_TARBALL:-}" ]; then
   if ! git -C "$APP_DIR" fetch --depth 1 origin "$FETCH_REF" -q </dev/null 2>>"$LOG"; then
     { use_gh_for "$ORIGIN" && set_local_helper && git -C "$APP_DIR" fetch --depth 1 origin "$FETCH_REF" -q </dev/null 2>>"$LOG"; } || clone_failed "could not fetch $REF from $ORIGIN"
   fi
+  restore_lockfiles
+  CHECKOUT_FAILED="git checkout $REF failed in $APP_DIR: it has local changes (see: git -C \"$APP_DIR\" status). Commit or drop them, or move $APP_DIR away, then run this installer again"
   if [ -n "$RELEASE" ]; then
-    git -C "$APP_DIR" checkout -q --detach "$REF" </dev/null 2>>"$LOG" || die "git checkout $REF failed in $APP_DIR (local changes?) – see the log"
+    git -C "$APP_DIR" checkout -q --detach "$REF" </dev/null 2>>"$LOG" || die "$CHECKOUT_FAILED"
     git -C "$APP_DIR" config --local zenoblue.release true
     HOW="git $REF"
   else
-    git -C "$APP_DIR" checkout -q -B "$REF" FETCH_HEAD </dev/null
+    git -C "$APP_DIR" checkout -q -B "$REF" FETCH_HEAD </dev/null 2>>"$LOG" || die "$CHECKOUT_FAILED"
     # keep `domek update` (git pull) following this ref
     git -C "$APP_DIR" config --local "branch.$REF.remote" origin
     git -C "$APP_DIR" config --local "branch.$REF.merge" "refs/heads/$REF"
@@ -730,7 +744,8 @@ if [ ! -f "$MAIN_JS" ] && [ -f "$APP_DIR/bin/zenoblue.js" ]; then MAIN_JS="$APP_
 # --- dependencies (npm output goes to the log: a failed optional node-pty build is not an error) ---
 step "Installing dependencies"
 if [ -z "$VIA_NPM" ]; then   # npm install -g brought them already
-  if ! ( cd "$APP_DIR" && run_log npm install --omit=dev --no-audit --no-fund --loglevel=error ); then
+  # --no-save: package-lock.json stays as checked out (198 – a rewritten lockfile made the next checkout fail)
+  if ! ( cd "$APP_DIR" && run_log npm install --no-save --omit=dev --no-audit --no-fund --loglevel=error ); then
     die "npm install failed in $APP_DIR – run this installer again with --verbose to see why"
   fi
   for f in domek.js zenoblue.js zenobot.js ccs.js; do if [ -f "$APP_DIR/bin/$f" ]; then chmod +x "$APP_DIR/bin/$f"; fi; done
@@ -753,7 +768,7 @@ if [ -n "$DESKTOP" ]; then
     warn "the desktop app needs Node.js 22.12+ to install (this is $("$NODE" -v)) – update Node.js, then: domek app"
     done_step "Desktop app not installed"
   elif [ -f "$APP_DIR/desktop/package.json" ]; then
-    if ( cd "$APP_DIR/desktop" && run_log npm install --no-audit --no-fund --loglevel=error ); then
+    if ( cd "$APP_DIR/desktop" && run_log npm install --no-save --no-audit --no-fund --loglevel=error ); then
       DESKTOP_OK=1
       done_step "Desktop app installed"
     else

@@ -932,7 +932,7 @@ export function chatSubagent(dir, id, agentId) {
  */
 export function sessionMessages(info, since = 0) {
   if (!info) return { ok: false, error: 'the terminal session has ended' };
-  // the adapter's reader (Hermes: state.db; Antigravity 052 e2: its transcript.jsonl under brain/<conversation>/)
+  // the adapter's reader (Hermes: state.db; Antigravity 052 e2: its transcript_full.jsonl / transcript.jsonl under brain/<conversation>/)
   return adapterOf(info).live.messages(info, since);
 }
 

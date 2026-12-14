@@ -1218,7 +1218,8 @@ async function appCmd() {
       if (!yes) return fail(`not installed – later: domek app (or ${installCmd})`);
     }
     console.log(`installing the desktop app in ${dir} …`);
-    const r = spawnSync('npm', ['install', '--no-audit', '--no-fund', '--loglevel=error'], { cwd: dir, stdio: 'inherit', env: npmEnv() });
+    // --no-save: desktop/package-lock.json stays as checked out, so `domek update` / install.sh can still check out (198)
+    const r = spawnSync('npm', ['install', '--no-save', '--no-audit', '--no-fund', '--loglevel=error'], { cwd: dir, stdio: 'inherit', env: npmEnv() });
     if (r.status !== 0) return fail(`✖ npm install failed${r.error ? ` (${r.error.message})` : ''} – try: ${installCmd}`);
     bin = electronBin(dir);
     if (!bin) return fail(`✖ Electron is still missing after npm install – try: ${installCmd}`);
@@ -1397,23 +1398,33 @@ domek context undo [--global] [--dir <project>]
 
 /**
  * domek bug (alias report) – 137: a bug report built here (version, system, agents, recent errors – masked), the
- * full text saved in ~/.domek/reports and a new GitHub issue opened in the browser with it. Nothing is sent by us.
- * --print: only print the report and the link; --no-errors: leave the recent errors out; --title / --what / --repro.
+ * full text saved in ~/.domek/reports and a new GitHub issue opened in the browser with it. --send (190): posted
+ * privately to bugs.domek.sh instead (no browser). --print: only print the report and the link; --no-errors: leave the
+ * recent errors out; --title / --what / --repro.
  */
 async function bugCmd() {
+  const br = await import('../src/bugreport.js');
   if (flags.help || flags.h) {
-    return console.log(`domek bug [--title "…"] [--what "…"] [--repro "…"] [--no-errors] [--print]
+    const send = br.sendReady(); // 199: --send is not promised until bugs.domek.sh is deployed
+    return console.log(`domek bug [--title "…"] [--what "…"] [--repro "…"] [--no-errors] [--print${send ? ' | --send' : ''}]
   builds a bug report on this machine (version, install, system, agent versions, recent errors from the local logs –
   tokens, keys and paths masked), saves it in ~/.domek/reports and opens a new GitHub issue with it in the browser.
-  Nothing is sent by ${APP_NAME}: you read and submit the issue yourself. Alias: domek report.
-  --print       print the report and the link only (no file, no browser)
+  Nothing is sent in the background: you read and submit the issue yourself${send ? ', or use --send' : ''}. Alias: domek report.
+${send ? `  --send        send the report privately to the ${APP_NAME} team (bugs.domek.sh) – the printed text, no browser\n` : ''}  --print       print the report and the link only (no file, no browser)
   --no-errors   leave the recent errors and slow calls out
 domek logs export   the full logs as .tar.gz – drag it into the issue to attach it`);
   }
-  const br = await import('../src/bugreport.js');
+  if (flags.send && !br.sendReady()) return fail(`✖ ${br.SEND_NOT_READY}`); // 199: Worker not deployed yet
   const str = (v) => (typeof v === 'string' ? v : '');
   const r = await br.bugReport({ mode: 'cli', title: str(flags.title), what: str(flags.what), steps: str(flags.repro), includeErrors: !flags['no-errors'] });
   if (!r.ok) return fail(`✖ ${r.error}`);
+  if (flags.send) {
+    // 190: the report goes privately to bugs.domek.sh (or $DOMEK_BUGS_URL) – no browser, no file
+    console.log(`# ${r.title}\n\n${r.body}\n`);
+    const s = await br.sendBugReport({ title: r.title, body: r.body, mode: 'cli' });
+    if (!s.ok) return fail(`✖ ${s.error}\n  without sending: ${CMD} bug (opens a GitHub issue) or ${CMD} bug --print`);
+    return console.log(`✓ Sent – report #${s.id}. Thank you! Only the ${APP_NAME} team can read it.`);
+  }
   const link = br.bugReportUrl({ title: r.title, body: r.body });
   if (!link.ok) return fail(`✖ ${link.error}`);
   if (flags.print) {
@@ -1586,8 +1597,8 @@ function help() {
   domek context apply <code> [--item X] [--yes]   preview (and with --yes apply) a proposed fix; context undo
   domek logs [--slow|--all] [--since 2h] [--json] [--follow]   local diagnostic logs: errors, slow calls
   domek logs export [--out file.tar.gz] | path   pack the logs folder (~/.domek/logs) / print where it is
-  domek bug [--print] [--no-errors]   report a bug: a masked report (version, system, recent errors) opened as a
-                               new GitHub issue in the browser – you review and submit it (alias: domek report)
+  domek bug [--print] [--no-errors]   report a bug: a masked report (version, system, recent errors) opened
+                               as a new GitHub issue in the browser – you review and submit it (alias: domek report)
   domek feature --idea "…" [--title "…"] [--print]   request a feature: your idea opened as a new GitHub issue
   domek launchd install|uninstall|status  background daemon via launchd (macOS, starts at login)
   domek app [--foreground] [--yes]   the desktop app (asks to install it the first time; --yes: without asking)

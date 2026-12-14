@@ -31,6 +31,8 @@ jobs:
           cache: npm
       - name: npm ci
         run: npm ci --no-audit --no-fund
+      - name: architectural checks
+        run: npm run check:arch
       - name: npm test
         run: npm test
         env:

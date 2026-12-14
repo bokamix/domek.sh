@@ -27,7 +27,7 @@ const RENDERER_DEFAULT = RENDERER;
 export const DEFAULT_PORT = 7788;
 const MAX_BODY = 1024 * 1024;
 // API methods that are slow by nature (they ask other programs / the network) – "slow" only past 10 s
-const SLOW_BY_NATURE = new Set(['runUpdate', 'stopOldProcesses', 'updateStatus', 'hermesSubagents', 'setHermesSubagents', 'agents', 'agentsCheck', 'reviewStart', 'journalUpdate', 'journalTimeline', 'journalTimelineAll', 'journalBackfill', 'searchDirs', 'suggestedProjects', 'diagExport', 'webpushTest', 'bugReport', 'bugSaveDiagnostics']);
+const SLOW_BY_NATURE = new Set(['runUpdate', 'stopOldProcesses', 'updateStatus', 'hermesSubagents', 'setHermesSubagents', 'agents', 'agentsCheck', 'reviewStart', 'journalUpdate', 'journalTimeline', 'journalTimelineAll', 'journalBackfill', 'searchDirs', 'suggestedProjects', 'diagExport', 'webpushTest', 'bugReport', 'bugSaveDiagnostics', 'bugSend']);
 export const MIN_TOKEN = 16;
 const PING_MS = 30_000;
 /**
@@ -270,6 +270,7 @@ function staticFiles(RENDERER = RENDERER_DEFAULT) {
     '/tab-scope.js': path.join(RENDERER, 'tab-scope.js'),
     '/project-split.js': path.join(RENDERER, 'project-split.js'), // the left column's 48 h split
     '/plain-errors.js': path.join(RENDERER, 'plain-errors.js'), // 181: errors in plain words
+    '/notch-model.js': path.join(RENDERER, 'notch-model.js'), // 192: the desktop app's notch (pure; unused in a browser)
     '/timeline.js': path.join(RENDERER, 'timeline.js'), // 169: the project's Timeline view
     '/whats-new.js': path.join(RENDERER, 'whats-new.js'), // 176: What's new (CHANGELOG.md)
     '/usage.js': path.join(RENDERER, 'usage.js'), // 184: tokens and cost
@@ -508,6 +509,8 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
     bugReport: async (o) => (await import('./bugreport.js')).bugReport({ mode: o?.mode === 'phone' ? 'phone' : 'web', includeErrors: o?.includeErrors !== false }),
     bugReportUrl: async (o) => (await import('./bugreport.js')).bugReportUrl({ title: typeof o?.title === 'string' ? o.title : '', body: typeof o?.body === 'string' ? o.body : '', id: typeof o?.id === 'string' ? o.id : null, kind: o?.kind === 'feature' ? 'feature' : 'bug' }),
     bugSaveDiagnostics: async () => (await import('./bugreport.js')).saveDiagnostics(),
+    // 190: "Send to domek.sh" – posted from here (not from the page), so it works the same from a phone; only on a click
+    bugSend: async (o) => (await import('./bugreport.js')).sendBugReport({ title: typeof o?.title === 'string' ? o.title : '', body: typeof o?.body === 'string' ? o.body : '', kind: o?.kind === 'feature' ? 'feature' : 'bug', mode: o?.mode === 'phone' ? 'phone' : 'web' }),
     // dictation – models and settings (src/dictation.js); the recording itself: POST /dictation/transcribe
     dictationStatus: async () => (await import('./dictation.js')).api.dictationStatus(),
     dictationSettings: async (patch) => (await import('./dictation.js')).api.dictationSettings(patch),

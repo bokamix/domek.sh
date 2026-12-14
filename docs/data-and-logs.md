@@ -26,7 +26,8 @@ Both data folders are created private (`0700`).
 
 Every domek.sh process (the background daemon, `domek serve`, the desktop app's main process and its window, the
 browser / phone page, the TUI and the CLI) writes its errors and slow spots into **`~/.domek/logs/`** (or
-`$DOMEK_HOME/logs`). Only on this machine – nothing is sent anywhere.
+`$DOMEK_HOME/logs`). Only on this machine – nothing is sent anywhere, unless you send a bug report yourself (its
+summary of recent errors, see [Reporting bugs](#reporting-bugs)).
 
 - `<YYYY-MM-DD>.<process>.jsonl` – one event per line (one file per day and process, a new part `….1.jsonl` past 10 MB):
 
@@ -76,9 +77,19 @@ with counts (at most 20) and the slowest calls. Before anything is shown it is m
 `Authorization` values, `?pair=` / `?token=` links, the app folder (`<app>`), your home folder (`~`) and folder names
 under it (`~/…/file.js`). You see the exact text, can edit it and leave the errors out.
 
-- **Open on GitHub** – opens a new issue on `github.com/bokamix/domek.sh` in your browser, with the title and text in
-  the link. Nothing is sent by domek.sh – you read it there and press Submit. A report too long for a link (~7 KB) is
-  shortened (errors first) and the full text is saved in `~/.domek/reports/`.
+- **Send to domek.sh** – sends the report privately to the domek.sh team, no GitHub account needed. What goes out is
+  exactly the title and the text in the preview (after your edits, masked once more the same way) plus five short
+  facts that are already in that text: app version, install channel, OS with its version, architecture and mode
+  (desktop / web / phone / cli). Nothing else – no logs package, no machine id. It goes by HTTPS POST to
+  `https://bugs.domek.sh/report` (a Cloudflare Worker that stores it in a database only the team can read; our
+  server does not store your IP address – it counts reports per address per hour only as a salted hash, deleted
+  within two days). The request comes from domek.sh itself (the desktop app's main process, or the computer
+  running `domek serve` when you use a browser or the phone), and **only when you click** – never in the background.
+  The app shows `Sent – report #<number>`; quote that number if you write to us. If it fails (offline, too many
+  reports in an hour, a report over 64 KB), Open on GitHub and Copy report still work.
+- **Open on GitHub** – opens a new public issue on `github.com/bokamix/domek.sh` in your browser, with the title and
+  text in the link. This button sends nothing itself – you read it there and press Submit. A report too long for a
+  link (~7 KB) is shortened (errors first) and the full text is saved in `~/.domek/reports/`.
 - **Copy report** – the whole text on the clipboard.
 - **Save full diagnostics…** – the logs folder packed as `.tar.gz` (desktop: Downloads; from a browser or the phone: the
   Downloads folder of the computer running domek.sh). Drag it into the issue to attach it.
@@ -88,7 +99,11 @@ In a terminal:
 ```
 domek bug                     # the report on screen, saved in ~/.domek/reports, a new issue opened in the browser
 domek bug --print             # only print the report and the link (nothing opened, nothing saved)
+domek bug --send              # print the report and send it to the domek.sh team (Send to domek.sh, no browser)
 domek bug --what "…" --repro "1. … 2. …" --title "…" [--no-errors]
 domek report                  # the same
 domek feature --idea "…"      # a feature request: only your text, opened as a new issue (label enhancement)
 ```
+
+`DOMEK_BUGS_URL` changes where Send to domek.sh posts (default `https://bugs.domek.sh/report`) – for tests or a local
+`wrangler dev` of the Worker (`site/bugs-worker/` in the dev repo).

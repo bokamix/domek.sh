@@ -41,6 +41,7 @@ import { syncLiveSession } from './live-session.js';
 import { isAlive as isPidAlive, runFile, readJson, readRun, saveRun as saveRunJson } from './store.js';
 import { logError } from './diag.js';
 import { liveAgyConversation, antigravityLiveTurn, AGY_WAITING_NOTE } from './antigravity-live.js';
+import { liveCodexThread, codexLiveTurn } from './codex-live.js';
 import { agyQuestion, agyQuestionView, agyAnswerKeys } from './agy-screen.js';
 import { liveTerminalFor, busyChatFor, TERMINAL_BUSY, CHAT_BUSY } from './session-guard.js';
 import { setupPlan, forgetVersions, SETUP_KINDS } from './agents.js';
@@ -165,8 +166,25 @@ export function terminalIdleMs() {
 
 /** How much of a session's output is kept for a page that attaches (and saved for a shell session). */
 export const BUFFER_MAX = 200 * 1024;
+/** the agent of a PTY: a registry id (claude, hermes, antigravity, codex) or "shell"; anything else is Claude's. */
+const ptyAgent = (a) => (a === 'shell' || isAgentId(a) ? a : 'claude');
 const WAKE_DELAY_MS = 250; // attach → wake after this (an End right after the attach cancels it)
 const WATCH_GAP_MS = 10_000; // watch beats (every ~4 s) closer than this = the session is on screen
+// 197: what the app shows as a session's activity (lastAt → "working" for 5 s, then "unread") is not every byte:
+// - input made only of xterm's focus reports (\x1b[I / \x1b[O – sent when a tab is shown / hidden / closed and the
+//   agent turned them on with \x1b[?1004h) is not the user doing anything;
+// - output right after a resize of a calm session is the agent redrawing its screen (SIGWINCH – a tab attached,
+//   shown, the window resized), not a turn. REDRAW_MS: a TUI answers SIGWINCH with one render, normally well under
+//   a second (not measured on the real agents – the live check used a fake claude that redraws at once); 1.5 s
+//   leaves room for a busy machine and xterm's follow-up fits (each resize opens it again) and stays well under the
+//   5 s of "working". A session that was working at the resize keeps counting its output; input typed in closes the
+//   window (its answer counts).
+// …and xterm's answers to the agent's own queries that may ride along with a focus report: DA1/DA2 (\x1b[?…c /
+// \x1b[>…c) and OSC 10/11/12 colours (\x1b]11;rgb:…BEL or ST). Not CPR (\x1b[r;cR): F3 with a modifier is
+// \x1b[1;2R – a key. (A replayed buffer's answers never get here – the page drops them, replayTerm.)
+const REPORTS_ONLY = /^(?:\x1b\[[IO]|\x1b\[[?>][\d;]*c|\x1b\]1[0-2];[^\x07\x1b]*(?:\x07|\x1b\\))+$/;
+const REDRAW_MS = 1500;
+const ACTIVE_MS = 5000; // = WORKING_MS of live-watch / appdata: output closer than this reads "working"
 const KILL_AFTER_MS = 4000; // SIGHUP first; SIGKILL when it is still there after this
 
 /** Keeps the last `max` characters, cut after a line end when one is near (never in the middle of a line). */
@@ -189,7 +207,7 @@ export function trimOutput(s, max = BUFFER_MAX) {
 export const DEFAULT_MAX_PTYS = 24;
 export const DEFAULT_MAX_TRACKED_PTYS = 64;
 
-export function createTerminals(pty, { idleMs = terminalIdleMs, startGraceMs = START_GRACE_MS, hermesLook = (info) => hermesSessionMessages(info, 0), pollMs = inboxPollMs, maxSessions = null } = {}) {
+export function createTerminals(pty, { idleMs = terminalIdleMs, startGraceMs = START_GRACE_MS, hermesLook = (info) => hermesSessionMessages(info, 0), pollMs = inboxPollMs, maxSessions = null, redrawMs = REDRAW_MS } = {}) {
   const sessions = new Map(); // id -> session
   const envLimit = Number(envVar('MAX_PTYS'));
   const maxActive = Number.isInteger(maxSessions) && maxSessions > 0 ? maxSessions : Number.isInteger(envLimit) && envLimit > 0 ? envLimit : DEFAULT_MAX_PTYS;
@@ -332,6 +350,30 @@ export function createTerminals(pty, { idleMs = terminalIdleMs, startGraceMs = S
       catchId: (info) => liveAgyConversation(info),
       ready: () => false,
     },
+    // 187 e2: Codex – its thread is found in its own session files (src/codex-live.js); working / idle and the
+    // last ended turn from its task_started / task_complete events (kept in the agy fields: busy, turn)
+    codex: {
+      look(s) {
+        let r = null;
+        try {
+          r = codexLiveTurn(s.info);
+        } catch {}
+        if (s.ended || !s.proc) return;
+        s.agyBusy = r ? r.busy : null;
+        const ended = !!r && r.moved && r.turn.state === 'done';
+        if (!ended) s.agyTurn = null;
+        else if (!s.agyTurn || s.agyTurn.sig !== r.sig) s.agyTurn = { at: Date.now(), text: r.turn.text, sig: r.sig };
+      },
+      every: () => Math.max(50, Math.min(2000, Number(pollMs()) || 2000)),
+      turn: (s) => s.agyTurn,
+      reset(s) {
+        // a new process: threads of its folder from now on are its own; the one it resumes is not "new"
+        Object.assign(s.info, { codexSince: Date.now(), codexResumeId: s.info.sessionId || null, codexCache: null, codexLookAt: 0 });
+        Object.assign(s, { agyTurn: null, agyBusy: null });
+      },
+      catchId: (info) => liveCodexThread(info),
+      ready: () => false,
+    },
   };
   const watcherOf = (s) => (Object.prototype.hasOwnProperty.call(WATCHERS, s.info.agent) ? WATCHERS[s.info.agent] : null);
   /** The adapter's live part of a session (null for a shell). */
@@ -383,13 +425,14 @@ export function createTerminals(pty, { idleMs = terminalIdleMs, startGraceMs = S
       logError('pty', e, { agent: spec.agent, kind: spec.kind, project: spec.cwd }); // 055
       throw e;
     }
-    Object.assign(s, { proc, last: Date.now(), started: false, idled: false, killTimer: null, sleeping: false, unanswered: false });
+    Object.assign(s, { proc, last: Date.now(), actAt: Date.now(), started: false, idled: false, killTimer: null, sleeping: false, unanswered: false, redrawUntil: 0 });
     Object.assign(s.info, { tty: ptsName(proc), pid: proc.pid ?? null, startedAt: Date.now() });
     if (spec.logPath) s.info.logPath = spec.logPath; // the adapter's own log of a live session (agy: --log-file)
     watcherOf(s)?.reset(s);
     proc.onData((d) => {
       if (s.proc !== proc) return;
       s.last = Date.now();
+      if (!(s.last < s.redrawUntil)) s.actAt = s.last; // 197: a redraw after a resize is not activity
       s.started = true;
       s.outAt = Date.now();
       s.unanswered = false; // it answered the input (a flag, not times – both can fall in the same ms)
@@ -469,7 +512,8 @@ export function createTerminals(pty, { idleMs = terminalIdleMs, startGraceMs = S
     const returnFile = spec.returnFile ? path.join(os.tmpdir(), `ccs-return-app-${process.pid}-${id}-${Date.now()}`) : null;
     // info: what the Messages view needs (never sent to the page): the agent and its session id, when known
     // (052: "antigravity" – New session / Continue / a run reopened with `agy --resume`; logPath: its --log-file)
-    const agent = ['hermes', 'shell', 'antigravity'].includes(spec.agent) ? spec.agent : 'claude';
+    // (187 e2: "codex" too – before, an Open session of a Codex run was turned into a Claude PTY here)
+    const agent = ptyAgent(spec.agent);
     const s = newSession(id, {
       returnFile,
       onReturn,
@@ -524,7 +568,9 @@ export function createTerminals(pty, { idleMs = terminalIdleMs, startGraceMs = S
       holdWhileViewed: false,
       buf: '',
       total: 0,
-      last: Date.now(),
+      last: Date.now(), // the last output or input (the idle limit, sleep, expiry)
+      actAt: Date.now(), // 197: the last activity the app shows (lastAt) – without focus reports and redraws
+      redrawUntil: 0, // 197: output before this (a resize of a calm session) is a redraw
       startedAt: Date.now(),
       started: false, // the first output (or input) seen: only from then on the idle limit counts
       idled: false,
@@ -554,7 +600,7 @@ export function createTerminals(pty, { idleMs = terminalIdleMs, startGraceMs = S
    */
   function adopt(rec) {
     if (!rec?.id || sessions.has(rec.id)) return null;
-    const agent = ['hermes', 'shell', 'antigravity'].includes(rec.info?.agent) ? rec.info.agent : 'claude';
+    const agent = ptyAgent(rec.info?.agent);
     const s = newSession(rec.id, {
       respawn: rec.respawn,
       onSleep: rec.onSleep,
@@ -566,6 +612,7 @@ export function createTerminals(pty, { idleMs = terminalIdleMs, startGraceMs = S
       sleeping: true,
       sleptAt: Date.now(),
       last: Number(rec.last) || Date.now(),
+      actAt: Number(rec.last) || Date.now(),
       startedAt: Number(rec.startedAt) || Date.now(),
     });
     s.buf = String(rec.buf || '');
@@ -704,7 +751,8 @@ export function createTerminals(pty, { idleMs = terminalIdleMs, startGraceMs = S
     s.typed = true;
     if (s.sleeping || s.waking) {
       s.queue.push(...keys);
-      s.last = Date.now();
+      s.last = s.actAt = Date.now();
+      s.redrawUntil = 0;
       wake(s.id);
       return;
     }
@@ -766,7 +814,19 @@ export function createTerminals(pty, { idleMs = terminalIdleMs, startGraceMs = S
   function write(id, d, viewer = null) {
     const s = sessions.get(id);
     if (!s || s.ended) return false; // 146: a confirmed write (Messages) hears it went nowhere
-    s.last = Date.now();
+    // 197: xterm's focus reports (a tab shown / hidden / closed) go to the agent and nothing else: no activity, no
+    // "typed", no unanswered input – and a sleeping session is not woken for them (dropped: nothing has focus there)
+    if (REPORTS_ONLY.test(String(d))) {
+      if (!s.proc || s.sleeping || s.sleepReq) return;
+      redrawWindow(s); // what a TUI prints for a focus change (a cursor, a status line) is a redraw too
+      // the viewer that got focus gets its size back (036) – a resize of a calm session opens the window itself
+      const want = viewer != null ? s.sizes.get(viewer) : null;
+      if (want && (want.cols !== s.cols || want.rows !== s.rows)) setSize(s, want.cols, want.rows);
+      s.proc.write(d);
+      return;
+    }
+    s.last = s.actAt = Date.now();
+    s.redrawUntil = 0; // typed in: what it prints now answers the input
     s.started = true;
     if (viewer != null) s.watchedAt = Date.now(); // typing in it = the user is there
     const want = viewer != null ? s.sizes.get(viewer) : null;
@@ -784,8 +844,16 @@ export function createTerminals(pty, { idleMs = terminalIdleMs, startGraceMs = S
     s.unanswered = true;
   }
 
+  /** 197: the output of the next redrawMs is a redraw – only for a calm session (a working one keeps counting). */
+  function redrawWindow(s) {
+    const now = Date.now();
+    if (now < s.redrawUntil || now - s.actAt >= ACTIVE_MS) s.redrawUntil = now + (Number(redrawMs) || 0);
+  }
+
   function setSize(s, cols, rows) {
     try {
+      // 197: a new size makes the agent redraw – of a calm session that output is not a turn (REDRAW_MS above)
+      if (s.proc && (cols !== s.cols || rows !== s.rows)) redrawWindow(s);
       s.proc?.resize(cols, rows);
       s.cols = cols;
       s.rows = rows;
@@ -866,7 +934,7 @@ export function createTerminals(pty, { idleMs = terminalIdleMs, startGraceMs = S
     const now = Date.now();
     for (const s of sessions.values()) if (!s.ended && s.proc) syncClaude(s); // 179: /clear, /resume
     // busy – Antigravity's working / idle from its transcript (the PTY's output says nothing: its screen redraws)
-    return [...sessions.values()].filter((s) => !s.ended).map((s) => ({ id: s.id, ...s.meta, startedAt: s.startedAt, lastAt: s.last, viewers: s.viewers.size, waiting: waitingOf(s, now), question: s.question, ...(s.proc && typeof s.agyBusy === 'boolean' ? { busy: s.agyBusy } : {}), ...(s.sleeping ? { sleeping: true } : {}), ...(s.waking ? { waking: true } : {}) }));
+    return [...sessions.values()].filter((s) => !s.ended).map((s) => ({ id: s.id, ...s.meta, startedAt: s.startedAt, lastAt: s.actAt, viewers: s.viewers.size, waiting: waitingOf(s, now), question: s.question, ...(s.proc && typeof s.agyBusy === 'boolean' ? { busy: s.agyBusy } : {}), ...(s.sleeping ? { sleeping: true } : {}), ...(s.waking ? { waking: true } : {}) }));
   };
 
   // the live PTY of a Claude session id (039 e1: one engine per session), or null
@@ -906,7 +974,8 @@ export function createTerminals(pty, { idleMs = terminalIdleMs, startGraceMs = S
 
   /** keys to a session one write at a time, `gap` ms apart (Enter separate: TUIs take text + \r as a paste). */
   function sendKeys(s, keys, gap) {
-    s.last = Date.now();
+    s.last = s.actAt = Date.now();
+    s.redrawUntil = 0; // input closes a redraw window: its answer is activity
     s.started = true;
     keys.forEach((k, i) => {
       const go = () => {
@@ -1063,7 +1132,7 @@ export function createTermHost(pty, hub, opts = {}) {
         buf = fs.readFileSync(runFile(dir, run.id, 'term'), 'utf8');
       } catch {}
       const id = a.pty;
-      const agent = ['hermes', 'shell', 'antigravity'].includes(run.agent) ? run.agent : 'claude';
+      const agent = ptyAgent(run.agent);
       // the permission hook only when its key (checked by the reader, settings path derived from it) was made for
       // this very entry – never a --settings file named by the entry
       const approvals = a.approvals && readTerminalMeta(a.approvals)?.runId === run.id ? a.approvals : null;
