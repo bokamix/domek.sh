@@ -13,8 +13,8 @@ for (const k of ['ZENOBLUE_', 'CCS_']) {
   process.env[`${k}HOME`] = path.join(tmp, 'data');
   process.env[`${k}NO_DISCOVERY`] = '1';
 }
-const br = await import('../src/bugreport.js');
-const { ISSUES_NEW_URL } = await import('../src/brand.js');
+const br = await import('../src/server/bugreport.js');
+const { ISSUES_NEW_URL } = await import('../src/core/brand.js');
 const { allowed } = await import('../scripts/export-release.mjs');
 
 const HOME = '/Users/alice';

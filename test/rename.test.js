@@ -23,8 +23,8 @@ process.env.CCS_NO_DISCOVERY = '1';
 process.env.CCS_NO_AUTO_DAEMON = '1';
 process.env.CCS_SKILLS_DIR = path.join(tmp, 'skills');
 
-const { envVar, envPair, PROCESS_RE } = await import('../src/brand.js');
-const mig = await import('../src/migrate.js');
+const { envVar, envPair, PROCESS_RE } = await import('../src/core/brand.js');
+const mig = await import('../src/core/migrate.js');
 
 const GEN = {
   zenoblue: { dir: '.zenoblue', cfg: 'zenoblue.json' },
@@ -268,10 +268,10 @@ test('migrateHome: a fresh lock of another process is waited for, a stale one is
 
 for (const gen of ['zenoblue', 'zenobot', 'cc-scheduler']) {
   test(`project (${gen}): old names are read until the project is used; engine start renames; history kept; idempotent`, async () => {
-    const { Engine } = await import('../src/engine.js');
-    const { loadConfig, configPath, saveConfig, findProjectDir } = await import('../src/config.js');
-    const { listRuns, dataPath } = await import('../src/store.js');
-    const { approveProject, projectApproval, fileConfig } = await import('../src/registry.js');
+    const { Engine } = await import('../src/core/engine.js');
+    const { loadConfig, configPath, saveConfig, findProjectDir } = await import('../src/core/config.js');
+    const { listRuns, dataPath } = await import('../src/core/store.js');
+    const { approveProject, projectApproval, fileConfig } = await import('../src/core/registry.js');
     const L = legacyLayout(`proj-${gen}`, gen);
     const [p1, p2] = L.projects;
     approveProject(p1); // a real signature of the file – it must survive the rename
@@ -316,8 +316,8 @@ test('project with several old generations: the newest (zenoblue) wins, the olde
 
 for (const gen of ['zenoblue', 'zenobot', 'cc-scheduler']) {
   test(`project used by a running old version (live lock in ${GEN[gen].dir}/): not moved, not taken over`, async () => {
-    const { acquireLock, readLock, dataPath } = await import('../src/store.js');
-    const { configPath } = await import('../src/config.js');
+    const { acquireLock, readLock, dataPath } = await import('../src/core/store.js');
+    const { configPath } = await import('../src/core/config.js');
     const L = legacyLayout(`proj-lock-${gen}`, gen);
     const [p1] = L.projects;
     const old = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
@@ -376,7 +376,7 @@ test('outside config of a running old version (fresh lock of another process nex
 });
 
 test('stored ".zenoblue/…" names (history, chats from before the rename) still resolve – outside data and the project’s own folder', async () => {
-  const { resolveIn } = await import('../src/files.js');
+  const { resolveIn } = await import('../src/files/files.js');
   // outside data: ~/.domek/projects/<slug>-<hash>/uploads/…
   const p = path.join(tmp, 'proj-rel-out');
   fs.mkdirSync(p);
@@ -435,7 +435,7 @@ test('aliases: zenoblue / zenobot / ccs print one notice line and work; zb links
 });
 
 test('skill install: new name domek, the old zenoblue, zenobot and cc-scheduler skills are removed', async () => {
-  const { installSkill, skillPath } = await import('../src/skill.js');
+  const { installSkill, skillPath } = await import('../src/guards/skill.js');
   const olds = ['zenoblue', 'zenobot', 'cc-scheduler'].map((n) => path.join(process.env.CCS_SKILLS_DIR, n));
   for (const o of olds) {
     fs.mkdirSync(o, { recursive: true });

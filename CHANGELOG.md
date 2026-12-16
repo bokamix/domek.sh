@@ -5,6 +5,60 @@ and the project uses [Semantic Versioning](https://semver.org/) (while in 0.x: m
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-17
+
+### Added
+- **The Assistant is always at hand.** A panel on the right of every view (✨ or ⌘J), a bubble with a sheet on the phone.
+  When an agent wants something from you, it says who and what in a sentence or two, with quick replies, your own answer
+  and **Go to chat**. A quick reply goes to that session at once. Its conversation starts fresh each day, or when it got long.
+- **How full the context is.** Messages of a Claude Code session and the Assistant's conversation show **ctx N%** in the
+  header, amber from 60% and red above 85%. Hover it for the tokens and the model.
+- **Pull requests waiting for your review.** A project on GitHub shows **Needs your review** while someone waits for you
+  (it asks your own `gh`, the GitHub CLI). **Review** starts a session of the project's default agent that reads the pull
+  request and tells you what it found – it is told to publish nothing on GitHub and to leave your working copy alone.
+- **Active filter in the Timeline.** One click shows only the open sessions and the automations running or waiting for
+  you right now – in a project and across all projects in the Inbox. *Now* also lists live sessions first.
+- **Not delivered in the Inbox.** A message that did not reach its agent is listed with the reason, a way to its
+  conversation (also of an ended session), Send again, Copy and Dismiss. **All messages** shows everything you sent.
+- **Claude sessions open in another terminal show as live** – in the project, the Timeline and the left column, also when
+  they have been idle since yesterday. Click one to read it or take it over.
+- **Switch sessions on the phone.** The header of a session shows **‹ 2/5 ›**: tap the arrows for the previous / next
+  session of the same project, or the number for the list. An amber dot means another one is waiting for you.
+- **Examples of automations.** A project or an Inbox without automations says what they do in one sentence and offers a
+  few ready ideas (a review of pull requests, nightly tests, a morning brief …). A click opens the form filled in;
+  nothing runs until you save it. **With Claude** in the form finishes the draft with you in a session.
+- **Open in default app** in a file's preview (desktop app), for documents, pictures, audio and video. Scripts and
+  programs are never started from there.
+
+### Changed
+- **× on a tab ends the session**, the same as × in the left column: an idle one at once (Continue stays in the history); for
+  one that is working or waiting for you it asks first, with **Keep in background**. ⌘W and a middle click only hide the tab.
+- **Installs and updates use the release archive**, checked against its SHA-256, instead of git. An older git install
+  switches over with its next update after this one and stops, touching nothing, if you changed files in it. When
+  installing the dependencies fails, the previous version stays in place.
+- **The Assistant is a live session.** A new conversation runs like a project's session: **Messages** (as before) or
+  **Terminal**, with your permission questions, follow-ups while it works, and sleep and wake. It still sends nothing
+  without your OK – also after `/clear`, sleep or a restart. Conversations from before stay chats. The first time the
+  agent may ask in Terminal whether you trust the Assistant's own folder.
+- **Pick the Assistant's agent**: Claude Code or Hermes Agent (Google Antigravity is not available yet). **New conversation** starts one with
+  the agent you used last; the arrow next to it picks another, on the computer and the phone alike. The Assistant's tools
+  are added for that conversation only – your agents' own settings stay as they are. An agent that cannot get them on
+  this computer says why.
+- **A project without automations starts with its sessions.** The Automations card is small and sits under Sessions until
+  you add the first one.
+
+### Fixed
+- **"Working" means working.** A Claude session is marked as working only while it runs a turn, no longer whenever its
+  terminal redraws.
+- **Messages do not get lost silently.** When a sleeping session cannot be woken, your message is marked **Not sent**;
+  `domek logs --messages` lists what did not arrive. The log stays on your computer.
+- **Antigravity limits and model errors show in Messages**, and the session no longer looks busy after one.
+- **No blank page after an update.** When a part of the page cannot load, a screen says so and offers the way on.
+- Timeline: the dots sit on the line, and the status window in the left column is no longer covered by the page.
+- **Links and full paths from an agent open on a click**, in Terminal and in Messages, also on the phone. A web address
+  opens in your default browser (no confirmation window; also when it is wrapped over several lines or in code). A full
+  path – `/Users/…`, `~/…`, with spaces, non-English letters or `:12` – opens the file's preview; a folder opens in Finder.
+
 ## [0.3.0] - 2026-12-14
 
 ### Added
@@ -121,7 +175,8 @@ and the project uses [Semantic Versioning](https://semver.org/) (while in 0.x: m
 - **Report a bug** builds a report locally (secrets and paths masked), lets you review it and opens a GitHub issue –
   nothing is sent by the app. Local diagnostic logs in `~/.domek/logs` (no message content).
 
-[Unreleased]: https://github.com/bokamix/domek.sh/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/bokamix/domek.sh/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/bokamix/domek.sh/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/bokamix/domek.sh/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/bokamix/domek.sh/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/bokamix/domek.sh/compare/v0.0.2...v0.1.0

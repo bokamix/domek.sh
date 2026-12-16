@@ -14,7 +14,7 @@ process.env.CCS_NO_DISCOVERY = '1';
 delete process.env.ZENOBLUE_HOME;
 delete process.env.ZENOBLUE_DEBUG;
 delete process.env.CCS_DEBUG;
-const diag = await import('../src/diag.js');
+const diag = await import('../src/server/diag.js');
 const BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'domek.js');
 const LOGS = path.join(HOME, 'logs');
 
@@ -164,7 +164,7 @@ test('reports from the page: capped, masked, longtasks into the aggregates', () 
 test('a crash is logged and the process still exits with an error', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ccs-diag-crash-'));
   const script = path.join(dir, 'crash.mjs');
-  const mod = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'diag.js');
+  const mod = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'server', 'diag.js');
   fs.writeFileSync(script, `import { initDiag } from ${JSON.stringify(mod)};\ninitDiag({ proc: 'crash' });\nsetTimeout(() => Promise.reject(new Error('async boom')), 5);\n`);
   const r = spawnSync(process.execPath, [script], { env: { ...process.env, CCS_HOME: dir }, encoding: 'utf8' });
   assert.notEqual(r.status, 0);

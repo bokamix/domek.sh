@@ -133,14 +133,14 @@ delete process.env.CCS_TERMINAL_IDLE_MS;
 delete process.env.ZENOBLUE_MCP_DEPTH;
 delete process.env.CCS_MCP_DEPTH;
 
-const { loadPty } = await import('../src/terminal.js');
-const { saveConfig } = await import('../src/config.js');
-const { Hub } = await import('../src/hub.js');
-const { registerProject, globalConfigPath } = await import('../src/registry.js');
-const { startServer } = await import('../src/serve.js');
-const { createControl } = await import('../src/control-mcp.js');
-const { picksFor, plainEntries } = await import('../src/session-mcp.js');
-const { listRuns, saveRun } = await import('../src/store.js');
+const { loadPty } = await import('../src/sessions/terminal.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { Hub } = await import('../src/core/hub.js');
+const { registerProject, globalConfigPath } = await import('../src/core/registry.js');
+const { startServer } = await import('../src/server/serve.js');
+const { createControl } = await import('../src/mcp/control-mcp.js');
+const { picksFor, plainEntries } = await import('../src/mcp/session-mcp.js');
+const { listRuns, saveRun } = await import('../src/core/store.js');
 const data = await import('../src/appdata.js');
 
 const keep = setInterval(() => {}, 1000);
@@ -260,7 +260,7 @@ test('recursion guard and hourly limit cover start_session', async () => {
   assert.equal(r.isError, true);
   assert.match(r.text, /2 level\(s\) deep/);
   // the limit counts runs and sessions started over MCP together
-  const { listProjects } = await import('../src/registry.js');
+  const { listProjects } = await import('../src/core/registry.js');
   const already = listProjects().reduce((n, d) => n + listRuns(d).filter((x) => x.via === 'mcp').length, 0); // earlier tests
   globalCfg({ mcpRunsPerHour: already + 1 });
   try {

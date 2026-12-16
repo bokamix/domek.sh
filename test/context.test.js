@@ -8,7 +8,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const ctx = await import('../src/context.js');
+const ctx = await import('../src/guards/context.js');
 const BIN = fileURLToPath(new URL('../bin/domek.js', import.meta.url));
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zb-context-')));
 const HOME = path.join(tmp, 'home');

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { detectNotch, pickDisplay, overlayBounds, hugPath, withoutHidden, NOTCH_RATIO, SHOULDER, FLANK_W, PILL_W, PILL_H, ROW_H, MORE_H, SUM_H } from '../desktop/notch-geometry.js';
+import { readRendererApp } from './_renderer-src.js';
 
 /** Just enough DOM for desktop/renderer/notch.js to load in node:vm. */
 function fakeDoc() {
@@ -164,7 +165,7 @@ test('overlay: a hidden session stays out (list and counts) until its state chan
 test('wiring: off by default, its own window and bridge, a click opens the session the left-column way', () => {
   const main = read('desktop/main.js');
   const win = read('desktop/notch-window.js');
-  const app = read('desktop/renderer/app.js');
+  const app = readRendererApp();
   const html = read('desktop/renderer/index.html');
   assert.match(win, /\.enabled === true/); // a missing / broken notch.json = off
   assert.match(win, /focusable: false/);
@@ -176,7 +177,8 @@ test('wiring: off by default, its own window and bridge, a click opens the sessi
   assert.match(app, /act\.focusTag\.startsWith\('active:'\)/);
   assert.match(app, /openActive\(a\)/);
   assert.match(app, /'Notch'/);
-  assert.ok(html.indexOf('notch-model.js') > 0 && html.indexOf('notch-model.js') < html.indexOf('src="app.js"'));
+  assert.match(html, /<script\s+type="module"\s+src="app\.js"><\/script>/);
+  assert.ok(app.includes("import './notch-model.js';"));
   // the overlay's page gets only its own calls, the main page's bridge stays index.html-only
   assert.match(read('desktop/preload.cjs'), /renderer\\\/index\\\.html/);
   assert.match(read('desktop/notch-preload.cjs'), /renderer\\\/notch\\\.html/);
@@ -188,7 +190,7 @@ test('wiring: off by default, its own window and bridge, a click opens the sessi
 
 test('tray: "Show Notch" checkbox on macOS, the same setting as Settings – both follow each other', () => {
   const main = read('desktop/main.js');
-  const app = read('desktop/renderer/app.js');
+  const app = readRendererApp();
   assert.match(main, /process\.platform === 'darwin' && notch\?\.state\(\)\.supported/);
   assert.match(main, /label: 'Show Notch', type: 'checkbox', checked: !!notch\.state\(\)\.enabled, click: \(item\) => notch\?\.setEnabled\(item\.checked\)/);
   // the tray is made before the notch controller → redrawn once it exists, and on every change

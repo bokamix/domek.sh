@@ -45,9 +45,9 @@ fs.writeFileSync(path.join(home, 'ready-' + process.pid), kid ? String(kid.pid) 
 );
 process.env.CCS_CODE_DIR = code;
 
-const cs = await import('../src/codestamp.js');
-const op = await import('../src/oldprocs.js');
-const { saveHistoryActivity, historyLastMs } = await import('../src/history-folders.js');
+const cs = await import('../src/server/codestamp.js');
+const op = await import('../src/server/oldprocs.js');
+const { saveHistoryActivity, historyLastMs } = await import('../src/sessions/history-folders.js');
 const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'domek.js');
 const disk = cs.readStamp(code);
 const kids = new Set();
@@ -206,7 +206,7 @@ test('update actions: after an update the old processes are stopped (log), a ris
     if (opts.force) return { stopped: [risky], risky: [], stillRunning: [], skipped: [] };
     return { stopped: [{ pid: 4141, kind: 'daemon', version: '0.9.0', recorded: true, how: 'record' }], risky: [risky], stillRunning: [], skipped: [] };
   };
-  const { updateActions } = await import('../src/update-actions.js');
+  const { updateActions } = await import('../src/server/update-actions.js');
   const a = updateActions({ dir: app, mode: 'app', restart: () => {}, stopOld });
   const r = await a.runUpdate();
   delete process.env.ZENOBLUE_UPDATE_URL;

@@ -3,14 +3,14 @@
 // `--log-file runs/<id>.agylog` (075: the path always from the entry's id, never from its content) and the id is read
 // from there (src/antigravity-live.js). What agy keeps on disk: see antigravity-live.js.
 import fs from 'node:fs';
-import { defaultAntigravityCommand } from '../config.js';
-import { runFile } from '../store.js';
-import { validSessionId } from '../runmeta.js';
-import { chatEntries } from '../chat.js';
-import { titlePrompt } from '../session.js';
-import { antigravityRunArgs } from '../runner.js';
-import { conversationFromLog, readAntigravityConversation, antigravitySessionMessages, agyPromptsIn, agyConversationsIn, antigravityFirstPrompt, agyModelLabel, transcriptPathOf, isConversationId, agySessionBg, agyBgView, antigravitySubagentView } from '../antigravity-live.js';
+import { defaultAntigravityCommand, validSessionId } from './meta.js';
+import { runFile } from '../core/store-io.js';
+import { chatEntries } from '../sessions/chat-entries.js';
+import { titlePrompt } from '../sessions/transcript-utils.js';
+import { antigravityRunArgs } from '../sessions/run-args.js';
+import { conversationFromLog, readAntigravityConversation, antigravitySessionMessages, agyPromptsIn, agyConversationsIn, antigravityFirstPrompt, agyModelLabel, transcriptPathOf, isConversationId, agySessionBg, agyBgView, antigravitySubagentView } from './antigravity-live.js';
 import { BG_ADAPTERS } from '../bg/index.js';
+import { antigravityAssistant } from './assistant-launch.js';
 
 export const ACTIVE_MS = 2 * 60 * 1000;
 const LIST_TTL = 3000;
@@ -61,7 +61,8 @@ export default {
     const logged = fs.existsSync(log);
     const fromLog = conversationFromLog(log);
     const id = validSessionId(fromLog) ? fromLog : run.sessionId || null;
-    const a = id ? readAntigravityConversation(id) : null;
+    // its model errors (a quota, 209) are only in this log – read into the history before it is removed
+    const a = id ? readAntigravityConversation(id, undefined, { logFile: logged ? log : null }) : null;
     let note = null;
     if (!a) {
       if (!logged && !id) note = 'no transcript – Antigravity did not write its log, so its conversation could not be found';
@@ -149,6 +150,7 @@ export default {
   review: null,
   branch: null, // 185: no fork of a conversation in agy (none in its CLI) – Branch is hidden for it
   chat: null, // live sessions only (a terminal: agy --resume)
+  assistant: antigravityAssistant, // 223
   live: {
     messagesSource: 'antigravity',
     needsSessionId: false,

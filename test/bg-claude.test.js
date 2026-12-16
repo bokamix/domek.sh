@@ -18,10 +18,10 @@ process.env.CCS_NO_PTY = '1';
 process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude');
 process.env.HERMES_HOME = path.join(tmp, 'hermes');
 
-const { fromClaudeTranscript } = await import('../src/session.js');
-const chat = await import('../src/chat.js');
-const sub = await import('../src/subagents.js');
-const sh = await import('../src/shells.js');
+const { fromClaudeTranscript } = await import('../src/sessions/session.js');
+const chat = await import('../src/sessions/chat.js');
+const sub = await import('../src/agents/subagents.js');
+const sh = await import('../src/sessions/shells.js');
 const { bgTasks } = await import('../src/bg/index.js');
 
 after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));

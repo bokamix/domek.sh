@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
+import { readRendererApp } from './_renderer-src.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ctx = { window: {} };
@@ -89,7 +90,7 @@ test('061/074: the left edge opens the drawer over every window and dialog; noth
 // layer openLayers() (app.js) can report must have a row in G.LAYERS, and for every one of them the left edge opens
 // the drawer and no swipe ever goes back.
 test('074: view → edge effect table – every layer of openLayers() is listed, the edge always opens the drawer, nothing goes back', () => {
-  const src = fs.readFileSync(path.join(root, 'desktop/renderer/app.js'), 'utf8');
+  const src = readRendererApp(root);
   const body = src.slice(src.indexOf('function openLayers()'), src.indexOf('function closeLayer('));
   const pushed = [...body.matchAll(/L\.push\('([a-z]+)'\)/g)].map((m) => m[1]).filter((n) => n !== 'drawer');
   // All projects and the Inbox are tab screens of the phone's tab bar now, not layers (8 left; Catch up gone in 194)

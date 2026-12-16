@@ -1,0 +1,204 @@
+/* ---------- 210 e2: the Assistant's panel on the right of the window (desktop/renderer/app/assistant-panel.js) ---------- */
+#asstPanel { width: var(--ap-w, 360px); flex: none; position: relative; display: flex; flex-direction: column; min-height: 0; min-width: 0; border-left: 1px solid var(--border); background: var(--side); }
+#asstPanel.hidden { display: none; }
+#work { min-width: 0; }
+.ap-resize { position: absolute; left: -4px; top: 0; bottom: 0; width: 8px; cursor: col-resize; z-index: 5; touch-action: none; }
+.ap-resize:focus-visible, body.ap-dragging .ap-resize { background: linear-gradient(90deg, transparent 3px, var(--live) 3px, var(--live) 5px, transparent 5px); outline: none; }
+@media (hover: hover) { .ap-resize:hover { background: linear-gradient(90deg, transparent 3px, var(--live) 3px, var(--live) 5px, transparent 5px); } }
+body.ap-dragging { cursor: col-resize; user-select: none; }
+body.ap-dragging #panes { pointer-events: none; }
+
+/* the header: ✨ Assistant · N waiting · open in a tab · × */
+.ap-head { position: relative; display: flex; align-items: center; gap: 6px; height: 38px; flex: none; padding: 0 6px 0 12px; border-bottom: 1px solid var(--border); }
+.ap-av { display: inline-grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 7px; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.ap-title { font-weight: 600; font-size: 13px; }
+.ap-count { font-size: var(--fs-xs); color: var(--on-waiting); background: var(--waiting); border-radius: var(--r-pill); padding: 0 7px; line-height: 17px; }
+.ap-head .btn.icon { width: 26px; height: 26px; padding: 0; display: inline-grid; place-items: center; }
+.ap-head > * { flex: none; }
+.ap-head > .spacer { flex: 1; }
+.ap-count { white-space: nowrap; }
+#asstPanel { container-type: inline-size; }
+
+
+/* body: the pings (their own scroll, up to about half) over the conversation (its own scroll, stuck to the bottom) */
+.ap-scroll { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ap-pings { flex: 0 1 auto; max-height: 55%; overflow: auto; display: flex; flex-direction: column; gap: 8px; padding: 10px 10px 10px; border-bottom: 1px solid var(--border); }
+.ap-pings.hidden { display: none; }
+.ap-conv { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 12px 12px 8px; }
+.ap-conv .msg { max-width: 100%; font-size: 13px; }
+.ap-conv .msg.user.pending { opacity: 0.6; }
+.ap-hint { font-size: 12.5px; line-height: 1.5; padding: 4px 2px; }
+.ap-err { display: flex; align-items: center; gap: 8px; }
+
+/* one ping – a message of the Assistant: who · summary · quick replies · own answer · Go to chat / Dismiss */
+.ap-ping { border: 1px solid var(--border); border-radius: var(--r2); background: var(--panel); padding: 9px 10px 6px; font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
+.ap-ping.ap-k-approval, .ap-ping.ap-k-question { border-left: 2px solid var(--waiting); }
+.ap-ping.ap-k-waiting, .ap-ping.ap-k-input { border-left: 2px solid var(--info); }
+.ap-ping.busy { opacity: 0.7; }
+.ap-p-meta { display: flex; align-items: center; gap: 8px; font-size: var(--fs-xs); }
+.ap-kind { color: var(--dim); text-transform: uppercase; letter-spacing: 0.04em; font-size: 10.5px; }
+.ap-sending { margin-left: auto; }
+.ap-p-lead { color: var(--dim); overflow-wrap: anywhere; }
+.ap-p-lead b { color: var(--text); font-weight: 600; }
+.ap-p-sum { line-height: 1.45; overflow-wrap: anywhere; }
+.ap-p-sum.pending { color: var(--dim); }
+.ap-replies { display: flex; flex-wrap: wrap; gap: 6px; }
+.ap-reply { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; white-space: normal; text-align: left; font-size: 12.5px; }
+.ap-reply.sug svg { color: var(--accent); }
+.ap-own { display: flex; align-items: center; gap: 4px; }
+.ap-own-in { flex: 1; min-width: 0; height: 28px; padding: 0 8px; border: 1px solid var(--border); border-radius: var(--r1); background: var(--bg); color: var(--text); font: inherit; font-size: 12.5px; }
+.ap-own-in:focus { outline: none; border-color: var(--line-strong); }
+.ap-own .btn.icon { width: 28px; height: 28px; padding: 0; display: inline-grid; place-items: center; }
+.ap-p-acts { display: flex; align-items: center; gap: 4px; margin: 0 -4px; }
+.ap-go { display: inline-flex; align-items: center; gap: 2px; }
+/* answered / dismissed: one greyed line */
+.ap-earlier { font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: 0.04em; padding: 4px 2px 0; }
+.ap-ping.ap-closed { flex-direction: row; align-items: center; gap: 7px; padding: 4px 4px 4px 9px; color: var(--faint); background: none; font-size: 12px; }
+.ap-c-who { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--dim); }
+.ap-c-st { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ap-c-go { flex: none; padding: 2px 4px; }
+
+/* the field (the drafts of 168 above it) */
+#apDrafts.in-panel { flex: none; max-height: 40%; overflow: auto; padding: 8px 10px 0; background: none; border-top: 1px solid var(--border); }
+#apDrafts.hidden { display: none; }
+.ap-form { flex: none; display: flex; align-items: flex-end; gap: 6px; padding: 8px 10px 10px; }
+.ap-form textarea { flex: 1; min-width: 0; min-height: 34px; height: 34px; resize: none; max-height: 160px; padding: 7px 10px; border: 1px solid var(--border); border-radius: var(--r2); background: var(--bg); color: var(--text); font: inherit; font-size: 13px; line-height: 1.4; }
+.ap-form textarea:focus { outline: none; border-color: var(--line-strong); }
+.ap-form .send-btn { width: 32px; height: 32px; padding: 0; display: inline-grid; place-items: center; flex: none; }
+
+/* the button in the tab bar and its dot */
+.ap-btn { position: relative; }
+.ap-btn.on { color: var(--accent); }
+.ap-badge { position: absolute; top: -3px; right: -4px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: var(--r-pill); background: var(--waiting); color: var(--on-waiting); font-size: 10px; font-weight: 600; line-height: 15px; text-align: center; box-shadow: 0 0 0 2px var(--side); }
+.ap-badge.hidden { display: none; }
+
+/* a new ping while the panel is closed: a quiet line at the right edge */
+.ap-toast { position: fixed; right: 10px; top: 44px; z-index: 60; display: flex; align-items: center; max-width: min(380px, 40vw); border: 1px solid var(--border); border-radius: var(--r2); background: var(--raised, var(--panel)); box-shadow: 0 10px 28px rgb(0 0 0 / calc(0.4 * var(--sh))); animation: ap-in var(--dur-base, 0.2s) var(--ease-out, ease-out); }
+.ap-toast.hidden { display: none; }
+.ap-t-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 8px 4px 8px 10px; border: 0; background: none; color: var(--text); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
+.ap-t-txt { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--dim); }
+.ap-t-txt b { color: var(--text); font-weight: 600; }
+.ap-t-more { flex: none; font-size: var(--fs-xs); color: var(--dim); }
+.ap-t-x { flex: none; width: 26px; height: 26px; margin-right: 4px; border: 0; background: none; color: var(--faint); display: inline-grid; place-items: center; border-radius: var(--r1); cursor: pointer; }
+@media (hover: hover) { .ap-t-x:hover { color: var(--text); background: var(--hover); } .ap-t-main:hover .ap-t-txt { color: var(--text); } }
+@keyframes ap-in { from { opacity: 0; transform: translateX(12px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .ap-toast { animation: none; } }
+
+/* the app's toasts (top right) move left of the open panel */
+@media (min-width: 901px) {
+  body.ap-open #toast { right: calc(var(--ap-w, 360px) + 16px); }
+}
+/* a ping opened from a notification / the speech bubble: lit for a few seconds */
+.ap-ping.ap-hl { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent); transition: box-shadow var(--dur-slow, 0.4s) ease, border-color var(--dur-slow, 0.4s) ease; }
+/* 153: offline – the pings readable, their buttons off */
+.ap-off { display: flex; align-items: center; gap: 6px; padding: 5px 9px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--err, #d33) 14%, transparent); color: var(--err, #d33); font-size: 12px; align-self: flex-start; }
+.ap-ping.off :is(.ap-reply, .ap-own, .ap-dismiss) { opacity: 0.5; }
+
+/* ---------- 210 e3: a narrow window / a phone – the ✨ bubble, its speech bubble, the panel as a sheet ---------- */
+.ap-fab, .ap-bubble, .ap-scrim, .ap-grab { display: none; }
+@media (max-width: 900px) {
+  .ap-btn, .ap-toast, .ap-resize { display: none !important; }
+  /* the bubble: bottom right, above the tab bar / a session's field (--ap-fab-b, measured), never over the keyboard */
+  .ap-fab { position: fixed; z-index: 55; right: calc(14px + env(safe-area-inset-right)); bottom: calc(max(var(--ap-fab-b, 0px), env(safe-area-inset-bottom)) + 14px); display: grid; place-items: center; width: 50px; height: 50px; padding: 0; border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border)); border-radius: 50%; background: var(--raised, var(--panel)); color: var(--accent); box-shadow: 0 8px 24px rgb(0 0 0 / calc(0.45 * var(--sh, 1))); cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation; transition: transform var(--dur-fast, 0.12s) ease; }
+  .ap-fab:active { transform: scale(0.94); }
+  .ap-fab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .ap-fab .ap-badge { top: -2px; right: -2px; min-width: 19px; height: 19px; line-height: 19px; font-size: 11px; box-shadow: 0 0 0 2px var(--bg); }
+  /* a session's own round buttons at the bottom right of its log (Latest, the terminal's mic) move left of the bubble */
+  body:has(#apFab:not(.hidden)):not(.drawer) :is(#chat, #term) :is(.jump-bottom, .term-mic) { right: calc(78px + env(safe-area-inset-right)); }
+  /* one line by the bubble, a few seconds */
+  .ap-bubble { position: fixed; z-index: 55; right: calc(74px + env(safe-area-inset-right)); bottom: calc(max(var(--ap-fab-b, 0px), env(safe-area-inset-bottom)) + 22px); display: block; max-width: calc(100vw - 96px - env(safe-area-inset-right)); padding: 8px 12px; border: 1px solid var(--border); border-radius: 16px 16px 4px 16px; background: var(--raised, var(--panel)); color: var(--dim); font: inherit; font-size: 13px; line-height: 1.3; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 8px 24px rgb(0 0 0 / calc(0.4 * var(--sh, 1))); cursor: pointer; animation: ap-pop var(--dur-base, 0.2s) var(--ease-out, ease-out); -webkit-tap-highlight-color: transparent; }
+  .ap-bubble b { color: var(--text); font-weight: 600; }
+  /* hidden: closed, with the keyboard up, the sheet / a dialog / the drawer / the Files view over the page */
+  .ap-fab.hidden, .ap-bubble.hidden, html.kb-open :is(.ap-fab, .ap-bubble), body.ap-sheet-open :is(.ap-fab, .ap-bubble), body.drawer :is(.ap-fab, .ap-bubble), body:has(#modal:not(.hidden)) :is(.ap-fab, .ap-bubble), body:has(#rpanel.rp-phone:not(.hidden)) :is(.ap-fab, .ap-bubble) { display: none; }
+
+  /* the sheet: the same panel from the bottom, almost the full height of what is visible (the keyboard shrinks it) */
+  .ap-scrim { position: fixed; inset: 0; z-index: 75; display: block; background: rgb(5 6 8 / calc(0.55 * var(--scrim, 1))); animation: ap-fade var(--dur-base, 0.2s) ease-out; }
+  .ap-scrim.hidden { display: none; }
+  #asstPanel.ap-sheet { position: fixed; z-index: 76; left: 0; right: 0; margin: 0 auto; max-width: 640px; width: auto; top: calc(var(--vvt, 0px) + env(safe-area-inset-top) + 32px); height: calc(var(--vvh, 100dvh) - env(safe-area-inset-top) - 32px); border: 1px solid var(--border); border-bottom: 0; border-radius: 16px 16px 0 0; background: var(--side); box-shadow: 0 -10px 40px rgb(0 0 0 / calc(0.45 * var(--sh, 1))); padding-bottom: env(safe-area-inset-bottom); animation: ap-up var(--dur-base, 0.24s) var(--ease-out, ease-out); transition: transform var(--dur-base, 0.2s) var(--ease-out, ease-out); }
+  html.kb-open #asstPanel.ap-sheet { padding-bottom: 0; }
+  #asstPanel.ap-sheet.ap-dragging-y { transition: none; }
+  .ap-sheet .ap-grab { display: block; flex: none; height: 18px; touch-action: none; cursor: grab; position: relative; }
+  .ap-sheet .ap-grab::after { content: ''; position: absolute; left: 50%; top: 7px; width: 38px; height: 5px; margin-left: -19px; border-radius: 3px; background: var(--line-strong, var(--border)); }
+  .ap-sheet .ap-head { height: 44px; touch-action: none; border-bottom: 1px solid var(--border); }
+  .ap-sheet .ap-head .btn.icon { width: 36px; height: 36px; }
+  /* the pings take what they need (up to ~70 %), the conversation keeps at least the rest */
+  .ap-sheet .ap-pings { max-height: none; flex: 0 1 auto; min-height: 0; }
+  .ap-sheet .ap-conv { flex: 1 0 30%; }
+  .ap-sheet .ap-ping { font-size: 14px; }
+  .ap-sheet .ap-reply { min-height: 36px; font-size: 14px; }
+  .ap-sheet .ap-p-acts .btn { min-height: 34px; }
+  /* 16 px fields: iOS does not zoom into them */
+  .ap-sheet .ap-own-in { height: 36px; font-size: 16px; }
+  .ap-sheet .ap-own .btn.icon { width: 36px; height: 36px; }
+  .ap-sheet .ap-form textarea { font-size: 16px; min-height: 40px; height: 40px; padding: 9px 12px; }
+  .ap-sheet .ap-form .send-btn { width: 40px; height: 40px; }
+}
+@keyframes ap-up { from { transform: translateY(40%); opacity: 0.4; } to { transform: none; opacity: 1; } }
+@keyframes ap-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ap-pop { from { opacity: 0; transform: translateX(10px) scale(0.96); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { #asstPanel.ap-sheet, .ap-scrim, .ap-bubble { animation: none; transition: none; } }
+
+/* 211: "ctx 22%" with a thin bar in the head of every chat (helpers.js paintCtx) */
+.ctx-meter { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; font-size: var(--fs-xs, 11px); color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: default; }
+.ctx-meter .ctx-lbl { color: var(--faint, var(--dim)); }
+.ctx-meter .ctx-bar { position: relative; width: 36px; height: 3px; border-radius: 2px; background: color-mix(in srgb, var(--dim) 28%, transparent); overflow: hidden; }
+.ctx-meter .ctx-fill { position: absolute; inset: 0 auto 0 0; background: var(--dim); border-radius: 2px; }
+.ctx-meter.ctx-warn, .ctx-meter.ctx-warn .ctx-lbl { color: var(--warn); }
+.ctx-meter.ctx-warn .ctx-fill { background: var(--warn); }
+.ctx-meter.ctx-hot, .ctx-meter.ctx-hot .ctx-lbl { color: var(--err); }
+.ctx-meter.ctx-hot .ctx-fill { background: var(--err); }
+.conv-head .ctx-meter { margin-left: 8px; }
+.ap-head .ctx-meter { margin-left: 6px; }
+@media (max-width: 600px) {
+  .ctx-meter .ctx-lbl, .ctx-meter .ctx-bar { display: none; }
+  .conv-head .ctx-meter { margin-left: 4px; }
+}
+
+/* 221: ‹ 2/5 › in the head of a session (app/session-hop.js) – the phone only */
+.sess-hop { display: none; }
+@media (max-width: 600px) {
+  .sess-hop:not(.hidden) { display: inline-flex; align-items: center; flex: none; }
+  .sess-hop button { display: inline-flex; align-items: center; justify-content: center; height: 44px; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--dim); font: inherit; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+  .sess-hop button:active { background: color-mix(in srgb, var(--text) 8%, transparent); }
+  .sess-hop .hop-btn { width: 32px; }
+  .sess-hop .chev { width: 8px; height: 8px; margin-left: 3px; border-left: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg); }
+  .sess-hop .hop-next .chev { margin: 0 3px 0 0; transform: rotate(225deg); }
+  .sess-hop .hop-n { position: relative; min-width: 34px; padding: 0 2px; color: var(--text); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .sess-hop .hop-n.waits::after { content: ''; position: absolute; top: 7px; right: 0; width: 7px; height: 7px; border-radius: 50%; background: var(--waiting); }
+  /* with it the head has two lines: the title, the state under it; Terminal | Messages become their icons */
+  .conv-head.has-hop { display: grid; grid-template: minmax(0, 1fr) auto / auto auto minmax(0, auto) minmax(0, 1fr) auto auto auto; column-gap: 2px; align-items: center; padding-block: 5px 6px; }
+  .conv-head.has-hop > .back-btn { grid-area: 1 / 1 / 3 / 2; height: 37px; }
+  .conv-head.has-hop > .term-title { grid-area: 1 / 2 / 2 / 5; }
+  .conv-head.has-hop > .term-dot { grid-area: 2 / 2; margin: 0 4px 0 1px; }
+  .conv-head.has-hop > .term-state { grid-area: 2 / 3; font-size: 11px; line-height: 14px; }
+  #term .has-hop > .term-state { display: inline; }
+  .conv-head.has-hop > .ctx-meter { grid-area: 2 / 4; justify-self: start; font-size: 11px; line-height: 14px; }
+  .conv-head.has-hop > .spacer { display: none; }
+  .conv-head.has-hop > .sess-hop { grid-area: 1 / 5 / 3 / 6; }
+  .conv-head.has-hop > .mode-tabs { grid-area: 1 / 6 / 3 / 7; align-self: center; gap: 0; height: 44px; }
+  .conv-head.has-hop > .head-more { grid-area: 1 / 7 / 3 / 8; min-width: 36px; height: 44px; padding: 0; }
+  #term .has-hop .mode-tabs button { width: 34px; padding: 0; justify-content: center; }
+  .has-hop .mode-tabs button .ico { display: block; }
+  .has-hop .mode-tabs .mt-lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .hop-row .win-lbl { display: flex; flex-direction: column; }
+  .hop-row .hop-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hop-row .hop-agent { color: var(--dim); font-size: 12px; }
+  .hop-row .ss { flex: none; }
+}
+
+/* 217: the Automations card without automations – one sentence and examples that open the form (app/automation-examples.js) */
+.auto-empty { padding: 0 20px 16px; }
+.ae-text { color: var(--dim); font-size: var(--fs-sm); line-height: 1.45; max-width: 90ch; }
+.ae-list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.ae-item { display: inline-flex; align-items: center; gap: 8px; min-width: 0; font: inherit; font-size: var(--fs-sm); text-align: left; color: var(--text); background: transparent; border: 1px solid var(--line-strong); border-radius: 999px; padding: 5px 10px 5px 13px; cursor: pointer; }
+.ae-when { color: var(--dim); font-size: var(--fs-xs); white-space: nowrap; }
+.ae-item .ico { color: var(--dim); flex: none; }
+.ae-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (hover: hover) { .ae-item:hover { background: var(--hover); border-color: var(--accent); } }
+.task-form .tf-claude { display: inline-flex; align-items: center; gap: 6px; }
+@media (max-width: 600px) {
+  .auto-empty { padding: 0 12px 12px; }
+  .ae-list { flex-direction: column; }
+  .ae-item { width: 100%; min-height: 44px; border-radius: 10px; padding: 8px 12px; }
+  .ae-label { flex: 1; min-width: 0; }
+}

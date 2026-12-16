@@ -13,8 +13,8 @@ for (const k of ['HOME', 'NO_DISCOVERY', 'NO_UPDATE_CHECK', 'NO_AUTO_DAEMON', 'U
 process.env.CCS_HOME = path.join(tmp, 'home');
 process.env.CCS_NO_DISCOVERY = '1';
 delete process.env.CCS_NO_AUTO_DAEMON;
-const { ensureDaemon, ensureServe, stopAutoServe, autoServePidFile } = await import('../src/daemon.js');
-const { servePort } = await import('../src/config.js');
+const { ensureDaemon, ensureServe, stopAutoServe, autoServePidFile } = await import('../src/server/daemon.js');
+const { servePort } = await import('../src/core/config.js');
 const { spawn } = await import('node:child_process');
 after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
 

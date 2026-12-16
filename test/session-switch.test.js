@@ -85,17 +85,17 @@ process.env.SHELL = '/bin/sh';
 delete process.env.CCS_NO_PTY;
 delete process.env.CCS_TERMINAL_IDLE_MS;
 
-const { loadPty } = await import('../src/terminal.js');
-const approve = await import('../src/approve.js');
-const { sessionChain, syncLiveSession } = await import('../src/live-session.js');
-const session = await import('../src/session.js');
-const chat = await import('../src/chat.js');
+const { loadPty } = await import('../src/sessions/terminal.js');
+const approve = await import('../src/guards/approve.js');
+const { sessionChain, syncLiveSession } = await import('../src/sessions/live-session.js');
+const session = await import('../src/sessions/session.js');
+const chat = await import('../src/sessions/chat.js');
 const { adapterOf } = await import('../src/agents/index.js');
-const { saveConfig } = await import('../src/config.js');
-const { Hub } = await import('../src/hub.js');
-const { registerProject } = await import('../src/registry.js');
-const { startServer } = await import('../src/serve.js');
-const { readRun, saveRun, runFile } = await import('../src/store.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { Hub } = await import('../src/core/hub.js');
+const { registerProject } = await import('../src/core/registry.js');
+const { startServer } = await import('../src/server/serve.js');
+const { readRun, saveRun, runFile } = await import('../src/core/store.js');
 
 const keep = setInterval(() => {}, 1000);
 const servers = [];

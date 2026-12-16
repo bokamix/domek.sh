@@ -47,14 +47,14 @@ Object.assign(process.env, {
 });
 for (const k of ['CCS_MCP_DEPTH', 'DOMEK_MCP_DEPTH', 'ZENOBLUE_MCP_DEPTH', 'DOMEK_ASSISTANT', 'CCS_ASSISTANT', 'ZENOBLUE_ASSISTANT', 'ZENOBOT_ASSISTANT']) delete process.env[k];
 
-const { saveConfig } = await import('../src/config.js');
-const { registerProject } = await import('../src/registry.js');
-const { createControl } = await import('../src/control-mcp.js');
-const { saveRun, runFile, dataDir, readRun } = await import('../src/store.js');
-const ext = await import('../src/external.js');
-const A = await import('../src/assistant.js');
-const { approvalDir } = await import('../src/approve.js');
-const { isAssistantDir } = await import('../src/assistant-env.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { registerProject } = await import('../src/core/registry.js');
+const { createControl } = await import('../src/mcp/control-mcp.js');
+const { saveRun, runFile, dataDir, readRun } = await import('../src/core/store.js');
+const ext = await import('../src/sessions/external.js');
+const A = await import('../src/sessions/assistant.js');
+const { approvalDir } = await import('../src/guards/approve.js');
+const { isAssistantDir } = await import('../src/sessions/assistant-env.js');
 const data = await import('../src/appdata.js');
 
 const keep = setInterval(() => {}, 1000);
@@ -334,7 +334,7 @@ test('the Assistant chat: its folder, instructions, tools and the domek-control 
 test('an interrupted Send (state sending, no lock) is shown, counted and can be cancelled or sent again; a shell session is never read back', async () => {
   const d = await asst.tool('send_message', { session_id: chatId, text: 'half sent' });
   const cur = A.readDraft(d.data.draft_id);
-  const dir = (await import('../src/store.js')).dataPath(A.assistantDir());
+  const dir = (await import('../src/core/store.js')).dataPath(A.assistantDir());
   fs.writeFileSync(path.join(dir, 'drafts', cur.id + '.json'), JSON.stringify({ ...cur, state: 'sending' }));
   const v = data.assistantDraftsFor().drafts.find((x) => x.id === cur.id);
   assert.equal(v.interrupted, true);
@@ -380,13 +380,13 @@ test('the real server: domek mcp --all with the Assistant marker lists draft_sta
   const out = JSON.parse(m.result.content[0].text);
   assert.equal(out.state, 'pending', m.result.content[0].text);
   assert.equal(A.rejectDraft(out.draft_id).ok, true);
-  const { cleanAgentEnv } = await import('../src/agent-env.js');
+  const { cleanAgentEnv } = await import('../src/agents/agent-env.js');
   assert.equal(cleanAgentEnv({ DOMEK_ASSISTANT: '1', CCS_ASSISTANT: '1', PATH: '/bin' }).DOMEK_ASSISTANT, undefined);
 });
 
 test('serve API: assistantOpen → the chat view reads its chat; drafts listed and cancelled; other folders stay unknown', async () => {
-  const { Hub } = await import('../src/hub.js');
-  const { startServer } = await import('../src/serve.js');
+  const { Hub } = await import('../src/core/hub.js');
+  const { startServer } = await import('../src/server/serve.js');
   const hub = new Hub({ mode: 'serve' }).start();
   const TOKEN = 'assistant-token-1234567890';
   const srv = await startServer({ hub, host: '127.0.0.1', port: 0, token: TOKEN });

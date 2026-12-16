@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseChangelog, inline, splitPoint, whatsNew, cmpVer } from '../src/whats-new.js';
+import { parseChangelog, inline, splitPoint, whatsNew, cmpVer } from '../src/core/whats-new.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const textOf = (tokens) => tokens.map((t) => t.v).join('');

@@ -64,7 +64,7 @@ if (arg('-l') === 'auto') console.error('whisper_full_with_state: auto-detected 
 );
 fs.chmodSync(fakeWhisper, 0o755);
 
-const d = await import('../src/dictation.js');
+const d = await import('../src/server/dictation.js');
 const keep = setInterval(() => {}, 1000);
 after(() => {
   clearInterval(keep);
@@ -231,8 +231,8 @@ test('download can be cancelled (no partial file left)', async () => {
 });
 
 test('zenobot serve: JSON API + POST /dictation/transcribe behind the token', async () => {
-  const { Hub } = await import('../src/hub.js');
-  const { startServer } = await import('../src/serve.js');
+  const { Hub } = await import('../src/core/hub.js');
+  const { startServer } = await import('../src/server/serve.js');
   const hub = new Hub({ mode: 'serve' }).start();
   const TOKEN = 'dict-token-1234567890';
   const open = await startServer({ hub, host: '127.0.0.1', port: 0, token: TOKEN });
@@ -318,8 +318,8 @@ test('072 language: detected on stderr, the page language used only with Auto, a
   d.setSettings({ language: 'auto' });
 
   // the same over POST /dictation/transcribe?lang=
-  const { Hub } = await import('../src/hub.js');
-  const { startServer } = await import('../src/serve.js');
+  const { Hub } = await import('../src/core/hub.js');
+  const { startServer } = await import('../src/server/serve.js');
   const hub = new Hub({ mode: 'serve' }).start();
   const TOKEN = 'dict-token-0987654321';
   const open = await startServer({ hub, host: '127.0.0.1', port: 0, token: TOKEN });

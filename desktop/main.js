@@ -6,27 +6,34 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Hub } from '../src/hub.js';
-import { turnOffAutoEndOnce } from '../src/config.js';
-import { ensureDaemon, daemonPid, ensureServe, stopDaemon, stopAutoServe } from '../src/daemon.js';
-import { watchCode, recordProcess, runningProcesses, codeStale, diskStamp, startStamp } from '../src/codestamp.js';
-import { startAutoUpdates } from '../src/auto-update.js';
-import { updateActions } from '../src/update-actions.js';
-import { whatsNew } from '../src/whats-new.js';
+import { Hub } from '../src/core/hub.js';
+import { turnOffAutoEndOnce } from '../src/core/config.js';
+import { ensureDaemon, daemonPid, ensureServe, stopDaemon, stopAutoServe } from '../src/server/daemon.js';
+import { watchCode, recordProcess, runningProcesses, codeStale, diskStamp, startStamp } from '../src/server/codestamp.js';
+import { startAutoUpdates } from '../src/server/auto-update.js';
+import { updateActions } from '../src/server/update-actions.js';
+import { whatsNew } from '../src/core/whats-new.js';
 import * as data from './data.js';
+import { hybridAssistantHost } from '../src/appdata/assistant-live.js';
 import * as term from './terminal.js';
-import { envVar, APP_NAME, LEGACY_APP_NAMES } from '../src/brand.js';
-import { createRemoteTerms, annotateRemote } from '../src/remote-terms.js';
-import * as diag from '../src/diag.js';
-import { createInboxEvents } from '../src/inbox-events.js';
-import { watchShell, shellDirs } from '../src/shell-watch.js';
-import { watchDrafts } from '../src/assistant-watch.js';
+import { envVar, APP_NAME, LEGACY_APP_NAMES } from '../src/core/brand.js';
+import { createRemoteTerms, annotateRemote } from '../src/sessions/remote-terms.js';
+import * as diag from '../src/server/diag.js';
+import { createInboxEvents } from '../src/notify/inbox-events.js';
+import { createPings, pingsPath } from '../src/notify/pings.js';
+import { watchShell, shellDirs } from '../src/sessions/shell-watch.js';
+import { watchDrafts } from '../src/sessions/assistant-watch.js';
+import { startExternalLive } from '../src/sessions/external-live.js';
+import { messageLogRemove, messageReport } from '../src/sessions/message-track.js';
 import { notchController } from './notch-window.js';
+import { isSmokeMode, initSmokeUserData, attachSmokeTest } from './smoke.js';
+
+const SMOKE = isSmokeMode();
 
 // local diagnostic logs (~/.domek/logs): crashes, IPC errors and timings, memory, the renderer's reports
-diag.initDiag({ proc: 'desktop-main', memory: true });
+if (!SMOKE) diag.initDiag({ proc: 'desktop-main', memory: true });
 // IPC methods that are slow by nature (other programs, dialogs, the network) – "slow" only past 10 s
-const IPC_SLOW_BY_NATURE = /^ccs:(runUpdate|stopOldProcesses|updateStatus|hermesSubagents|setHermesSubagents|agents|reviewStart|journalUpdate|journalTimeline|journalTimelineAll|journalBackfill|pickFolder|diagExport|bugReport|bugSaveDiagnostics|bugSend|outputOpen|startDaemon|rescan)$/;
+const IPC_SLOW_BY_NATURE = /^ccs:(runUpdate|stopOldProcesses|updateStatus|hermesSubagents|setHermesSubagents|agents|reviewStart|prReviews|journalUpdate|journalTimeline|journalTimelineAll|journalBackfill|pickFolder|diagExport|bugReport|bugSaveDiagnostics|bugSend|outputOpen|startDaemon|rescan)$/;
 
 // when `domek serve` hosts the shared sessions, the app's terminals live there (the same PTY as `domek claude` and
 // the phone); without it the app keeps its own PTYs as before
@@ -39,14 +46,18 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 // the app was renamed (Zeno Bot, cc-scheduler before it) – Electron keeps its own data (window size, theme) in a
 // folder named after the app: move the newest old one once, so nothing is lost.
 app.setName(APP_NAME);
-try {
-  const userData = path.join(app.getPath('appData'), APP_NAME);
-  if (!fs.existsSync(userData)) {
-    const old = LEGACY_APP_NAMES.map((n) => path.join(app.getPath('appData'), n)).find((p) => fs.existsSync(p));
-    if (old) fs.renameSync(old, userData);
-  }
-  app.setPath('userData', userData);
-} catch {}
+if (SMOKE) {
+  initSmokeUserData(app);
+} else {
+  try {
+    const userData = path.join(app.getPath('appData'), APP_NAME);
+    if (!fs.existsSync(userData)) {
+      const old = LEGACY_APP_NAMES.map((n) => path.join(app.getPath('appData'), n)).find((p) => fs.existsSync(p));
+      if (old) fs.renameSync(old, userData);
+    }
+    app.setPath('userData', userData);
+  } catch {}
+}
 const DOMEK_BIN = path.resolve(here, '..', 'bin', 'domek.js'); // the CLI
 const SHOT = envVar('APP_SCREENSHOT') || null; // test/demo: render, save a PNG, quit
 let select = null;
@@ -118,7 +129,7 @@ function loadWinState() {
   }
 }
 function saveWinState() {
-  if (!win || win.isDestroyed() || SHOT) return;
+  if (!win || win.isDestroyed() || SHOT || SMOKE) return;
   try {
     const maximized = win.isMaximized();
     const b = win.getNormalBounds ? win.getNormalBounds() : win.getBounds();
@@ -352,7 +363,7 @@ function applyTheme(mode) {
 
 function createWindow() {
   const bg = applyTheme(savedTheme());
-  const saved = SHOT ? null : loadWinState();
+  const saved = SHOT || SMOKE ? null : loadWinState();
   win = new BrowserWindow({
     width: saved?.width || 1440,
     height: saved?.height || 900,
@@ -363,7 +374,7 @@ function createWindow() {
     icon: ICON,
     backgroundColor: bg,
     titleBarStyle: 'hiddenInset',
-    show: !SHOT || !!envVar('APP_SHOW'),
+    show: (!SHOT && !SMOKE) || !!envVar('APP_SHOW'),
     webPreferences: {
       preload: path.join(here, 'preload.cjs'),
       contextIsolation: true,
@@ -410,7 +421,7 @@ function createWindow() {
   // On macOS, clicking the red close button hides the window to Dock/Tray instead of quitting the app
   win.on('close', (e) => {
     saveWinState();
-    if (process.platform === 'darwin' && !appQuitting && !SHOT) {
+    if (process.platform === 'darwin' && !appQuitting && !SHOT && !SMOKE) {
       e.preventDefault();
       win.hide();
     }
@@ -476,7 +487,7 @@ function wireIpc() {
   // opts.deleteFiles: also .domek/files/<id>/ (files pinned to the task – the page asks first)
   handle('ccs:deleteTask', onTask(async (_e, dir, id, opts) => {
     const r = data.deleteTask(hub, dir, id);
-    if (r.ok && opts?.deleteFiles === true) (await import('../src/taskfiles.js')).removeTaskFiles(dir, id);
+    if (r.ok && opts?.deleteFiles === true) (await import('../src/files/taskfiles.js')).removeTaskFiles(dir, id);
     return r;
   }));
   // Duplicate: both the source and the target (opts.toDir) must be registered projects
@@ -489,6 +500,7 @@ function wireIpc() {
   handle('ccs:journalBackfill', onProject((_e, dir, opts) => data.journalBackfillFor(hub, dir, opts))); // 169 e2: Build history
   // main agent + check domek
   handle('ccs:setMainAgent', onProject((_e, dir, agent) => data.setMainAgentFor(hub, dir, agent)));
+  handle('ccs:prReviews', onProject((_e, dir, opts) => data.prReviewsFor(hub, dir, opts))); // 220
   handle('ccs:reviewStart', onProject((_e, dir) => data.reviewStartFor(hub, dir)));
   handle('ccs:reviewAct', onProject((_e, dir, proposalId, action) => data.reviewActFor(hub, dir, proposalId, action)));
   handle('ccs:deleteRun', onTask((_e, dir, runId) => data.deleteHistoryEntry(dir, runId)));
@@ -552,6 +564,10 @@ function wireIpc() {
   });
   const mine = (e, id) => remote.owns(e.sender.id, id);
   on('pty:write', (e, id, d) => (mine(e, id) ? remote.write(e.sender.id, id, d) : host.write(e.sender.id, id, d)));
+  // a message from a send field: confirmed, with its key (a Retry is not typed twice) and logged – here or by the serve
+  handle('pty:writeAck', (e, id, d, key, msg) =>
+    mine(e, id) || !host.terms.has(id) ? remote.writeAck(e.sender.id, id, d, key, msg) : host.writeMsg(e.sender.id, id, d, { key: key ? `${key}:0` : null, msg }),
+  );
   on('pty:resize', (e, id, cols, rows) => (mine(e, id) ? remote.resize(e.sender.id, id, cols, rows) : host.resize(e.sender.id, id, cols, rows)));
   on('pty:detach', (e, id) => (mine(e, id) ? remote.detach(e.sender.id, id) : host.detach(e.sender.id, id)));
   on('pty:kill', (e, id) => {
@@ -563,34 +579,62 @@ function wireIpc() {
     }
     host.kill(e.sender.id, id);
   });
-  handle('pty:messages', (e, id, since) => (mine(e, id) ? remote.messages(e.sender.id, id, since) : host.messages(e.sender.id, id, since)));
+  handle('pty:messages', (e, id, since, sent) => (mine(e, id) ? remote.messages(e.sender.id, id, since, sent) : host.messages(e.sender.id, id, since, sent)));
   handle('pty:subagent', (e, id, agentId) => (mine(e, id) ? remote.subagent(e.sender.id, id, agentId) : host.subagent(e.sender.id, id, agentId)));
   // the page shows this terminal now; the Inbox's reply / answer to a question (a session of this app or of the serve)
   on('pty:watch', (e, id) => (mine(e, id) ? remote.watch(e.sender.id, id) : host.watch(e.sender.id, id)));
   const inboxCall = async (t, id, a, b) => {
-    if (typeof id === 'string' && host.terms.has(id)) return t === 'pty:reply' ? host.reply(id, a) : host.answer(id, a, b);
-    return (await remote.call(t, [id, a, b])) || { ok: false, gone: true, error: 'this session has ended' };
+    if (typeof id === 'string' && host.terms.has(id)) return t === 'pty:reply' ? host.reply(id, a, b) : host.answer(id, a, b);
+    return (await remote.call(t, [id, a, b])) || (remote.available() ? { ok: false, error: 'domek serve did not answer – try again' } : { ok: false, gone: true, error: 'this session has ended' });
   };
-  handle('pty:reply', (_e, id, text) => inboxCall('pty:reply', id, text));
+  handle('pty:reply', (_e, id, text, o) => inboxCall('pty:reply', id, text, o));
+  // 223: the Assistant's conversation as a live session – in `domek serve` when one runs (shared with the phone), else here
+  const asstHost = (v = null) => hybridAssistantHost({ host, remote, viewer: v, reply: (id, text, o) => inboxCall('pty:reply', id, text, o) });
+  const asst = (op, dir, id, ...rest) => data.assistantCall(hub, asstHost(), op, dir, id, ...rest);
+  // the log of messages sent to agents (src/sessions/message-log.js) – the same files as serve's
+  handle('ccs:messageLog', (_e, opts) => data.messageLogView(hub, opts));
+  handle('ccs:messageLogRemove', (_e, id) => messageLogRemove(id));
+  handle('ccs:messageReport', (_e, items) => messageReport(items, (dir) => known(dir) || data.isAssistantDir(dir)));
   handle('pty:answer', (_e, id, qid, answers) => inboxCall('pty:answer', id, qid, answers));
   handle('ccs:sessionAgents', (_e, dir) => data.sessionAgentInfo(hub, dir));
   // the left column (021): live windows of all projects + the Inbox (approvals waiting for the user)
   // Inbox events → notification channels (src/inbox-events.js): fed by the page's active call, read back by it
   const inboxEvents = createInboxEvents();
+  // 210: the Assistant's pings – fed with the same Inbox, answered with the same calls as the Inbox's buttons
+  const inboxItems = async () => data.inboxView(hub, [...host.terms.list(), ...(await remote.list())]).items;
+  const pings = createPings({
+    host: 'app',
+    getItem: async (key) => (await inboxItems()).find((i) => i.key === key) || null,
+    deps: {
+      termDecide: (key, rid, d) => data.termDecideFor(hub, key, rid, d),
+      chatDecide: (dir, chatId, rid, d) => (hub.dirs().includes(dir) || data.isAssistantDir(dir) ? data.chatDecideFor(hub, dir, chatId, rid, d) : { ok: false, error: 'unknown project' }),
+      ptyAnswer: (id, qid, answers) => inboxCall('pty:answer', id, qid, answers),
+      ptyReply: (id, text, o) => inboxCall('pty:reply', id, text, o),
+      answerInput: async (runId, rid, a) => (await import('../src/mcp/io-api.js')).answerInput(hub, runId, rid, a),
+    },
+    onChange: () => hub?.onChange?.(),
+  });
+  const onInbox = (items) => {
+    inboxEvents.observe(items);
+    pings.observe(items);
+  };
+  handle('ccs:assistantPings', (_e, opts) => pings.list(opts));
+  handle('ccs:assistantPingReply', (_e, opts) => pings.reply(opts));
+  handle('ccs:assistantPingDismiss', (_e, id) => pings.dismiss(id));
   handle('ccs:active', async (e, opts) => {
     const o = opts && typeof opts === 'object' ? opts : {};
-    const v = data.activeView(hub, [...host.terms.list(), ...(await remote.list())], new Date(), { ...o, onInbox: inboxEvents.observe });
+    const v = data.activeView(hub, [...host.terms.list(), ...(await remote.list())], new Date(), { ...o, onInbox });
     return { ...v, inboxEvents: inboxEvents.since(o.inboxSince, o.inboxBoot) };
   });
   handle('ccs:setUnreadMark', (_e, key, on) => data.setUnreadMarkFor(key, on)); // 183: the same file as serve's
   handle('ccs:usage', (_e, opts) => data.usageFor(opts)); // 184: tokens and cost – the same summary as serve's
   handle('ccs:inbox', async () => data.inboxView(hub, [...host.terms.list(), ...(await remote.list())]));
   // declared inputs / outputs (028, src/io-api.js – the same as domek serve): answers, uploads, seen, outputs
-  const ioApi = () => import('../src/io-api.js');
+  const ioApi = () => import('../src/mcp/io-api.js');
   handle('ccs:answerInput', async (_e, runId, rid, answer) => (await ioApi()).answerInput(hub, runId, rid, answer));
   handle('ccs:answerUpload', async (_e, runId, rid, name, bytes, text) => (await ioApi()).uploadAnswer(hub, runId, rid, name, bytes ? Buffer.from(bytes) : null, text));
   handle('ccs:markOutputSeen', async (_e, runId, name) => (await ioApi()).markOutputSeen(hub, runId, name));
-  handle('ccs:paidApiDecide', async (_e, dir, allow) => (hub.dirs().includes(dir) || data.isAssistantDir(dir) ? (await import('../src/billing.js')).decidePaidApi(hub.dirs().includes(dir) ? dir : data.homeKey(), allow === true) : { ok: false, error: 'unknown project' })); // 093 · 174: + the Inbox's automations
+  handle('ccs:paidApiDecide', async (_e, dir, allow) => (hub.dirs().includes(dir) || data.isAssistantDir(dir) ? (await import('../src/core/billing.js')).decidePaidApi(hub.dirs().includes(dir) ? dir : data.homeKey(), allow === true) : { ok: false, error: 'unknown project' })); // 093 · 174: + the Inbox's automations
   handle('ccs:dismissMissing', async (_e, runId, name) => (await ioApi()).dismissMissing(hub, runId, name));
   // preview: images as data: URLs (the window's CSP allows data: images), text as text, PDF / other files open outside
   handle('ccs:outputPreview', async (_e, runId, name) => {
@@ -622,16 +666,16 @@ function wireIpc() {
   // chat sessions (src/chat.js) – the same as the domek serve API
   handle('ccs:chatOptions', () => data.CHAT_OPTIONS);
   handle('ccs:chatStart', onProject((_e, dir, opts) => data.chatStartFor(hub, dir, opts)));
-  handle('ccs:chatSend', onChat((_e, dir, chatId, text) => data.chatSendFor(hub, dir, chatId, text)));
-  handle('ccs:chatEvents', onChat((_e, dir, chatId, since) => data.chatEventsFor(dir, chatId, since)));
-  handle('ccs:chatDecide', onChat((_e, dir, chatId, requestId, decision) => data.chatDecideFor(hub, dir, chatId, requestId, decision)));
+  handle('ccs:chatSend', onChat((_e, dir, chatId, text) => asst('send', dir, chatId, text) || data.chatSendFor(hub, dir, chatId, text)));
+  handle('ccs:chatEvents', onChat((_e, dir, chatId, since) => asst('events', dir, chatId, since) || data.chatEventsFor(dir, chatId, since)));
+  handle('ccs:chatDecide', onChat((_e, dir, chatId, requestId, decision) => asst('decide', dir, chatId, requestId, decision) || data.chatDecideFor(hub, dir, chatId, requestId, decision)));
   handle('ccs:termDecide', (_e, key, requestId, decision) => data.termDecideFor(hub, key, requestId, decision));
-  handle('ccs:chatStop', onChat((_e, dir, chatId) => data.chatStopFor(hub, dir, chatId)));
-  handle('ccs:chatEnd', onChat((_e, dir, chatId) => data.chatEndFor(hub, dir, chatId)));
+  handle('ccs:chatStop', onChat((_e, dir, chatId) => asst('stop', dir, chatId) || data.chatStopFor(hub, dir, chatId)));
+  handle('ccs:chatEnd', onChat((_e, dir, chatId) => asst('end', dir, chatId) || data.chatEndFor(hub, dir, chatId)));
   // 168: the Assistant – open (→ { dir, chatId } for the chat view), its drafts and Send / Edit / Cancel
-  handle('ccs:assistantOpen', (_e, opts) => data.assistantOpenFor(hub, opts));
-  handle('ccs:assistantDrafts', (_e, opts) => data.assistantDraftsFor(opts));
-  handle('ccs:assistantChats', (_e, opts) => data.assistantChatsFor(opts)); // 170
+  handle('ccs:assistantOpen', (e, opts) => data.assistantOpenFor(hub, opts, asstHost(viewerOf(e))));
+  handle('ccs:assistantDrafts', (_e, opts) => data.assistantDraftsFor(opts, { terminal: true }));
+  handle('ccs:assistantChats', async (_e, opts) => data.assistantChatsFor(opts, [...host.terms.list(), ...(await remote.list())])); // 170
   handle('ccs:assistantDraftApprove', (_e, id, edits) => data.assistantDraftApproveFor(hub, id, edits));
   handle('ccs:assistantDraftEdit', (_e, id, edits) => data.assistantDraftEditFor(hub, id, edits));
   handle('ccs:assistantDraftReject', (_e, id) => data.assistantDraftRejectFor(hub, id));
@@ -649,7 +693,7 @@ function wireIpc() {
   handle('ccs:setUpdateMode', (_e, mode) => updates.setUpdateMode(mode));
   handle('ccs:dismissAutoFailure', () => updates.dismissAutoFailure());
   // automatic updates: this app's terminals and runs count as work (the daemon updates only when nothing works)
-  startAutoUpdates({ tick: false, activity: () => ({ busy: hub?.busy?.(), sessions: host.terms.list() }) });
+  if (!SMOKE) startAutoUpdates({ tick: false, activity: () => ({ busy: hub?.busy?.(), sessions: host.terms.list() }) });
   handle('ccs:rendered', async () => {
     if (!SHOT || !win) return;
     await new Promise((ok) => setTimeout(ok, 400));
@@ -661,9 +705,10 @@ function wireIpc() {
   });
   // Files / Changes panel (src/files.js): read-only, inside the project (realpath), as in domek serve.
   // Images/PDF: ccs:fileData (a data: URL, up to 20 MB). Other files are never opened by the app itself:
-  // ccs:openFile opens only images/PDF in the default app (shell.openPath would run a .command/.app),
+  // ccs:openFile opens only documents, pictures, media (files.js opensSafely – shell.openPath would run a .command/.app),
   // ccs:revealFile shows any file in Finder/Explorer.
-  const files = () => import('../src/files.js');
+  const files = () => import('../src/files/files.js');
+  const NOT_OPENED = 'this type of file is not opened from here – use "Show in folder"';
   handle('ccs:listDir', onProject(async (_e, dir, rel) => (await files()).listDir(dir, rel)));
   handle('ccs:listAllFiles', onProject(async (_e, dir) => (await files()).listAllFiles(dir)));
   handle('ccs:readFile', onProject(async (_e, dir, rel) => (await files()).readFile(dir, rel)));
@@ -682,13 +727,13 @@ function wireIpc() {
   handle('ccs:openFile', onProject(async (_e, dir, rel) => {
     const f = (await files()).rawFile(dir, rel);
     if (!f.ok) return f;
-    if (!f.inline) return { ok: false, error: 'only images and PDF open in the default app – use "Show in folder"' };
+    if (!(await files()).opensSafely(f.path)) return { ok: false, error: NOT_OPENED };
     const err = await shell.openPath(f.path);
     return err ? { ok: false, error: err } : { ok: true };
   }));
   // files an agent linked in Messages (src/linked-files.js) – the same rules as domek serve: a path outside
   // the project only when it was linked in an agent message of that session (chat / external / live terminal)
-  const linked = () => import('../src/linked-files.js');
+  const linked = () => import('../src/files/linked-files.js');
   async function linkedSession(e, src, want = null) {
     const L = await linked();
     const ref = L.sessionRef(src);
@@ -699,9 +744,10 @@ function wireIpc() {
       const load = ref.kind === 'chat' ? () => data.chatEventsFor(ref.dir, ref.id, 0) : () => data.externalSessionFor(ref.dir, ref.agent, ref.id, 0);
       return { ok: true, links: await L.sessionLinks(key, load, { want }), dir: ref.dir };
     }
-    // a terminal this window is attached to (the app's own PTY or one of the serve's)
+    // a terminal this window is attached to (the app's own PTY or one of the serve's); 215: + what it printed
+    const output = () => (remote.owns(e.sender.id, ref.id) ? remote.output(e.sender.id, ref.id) : host.terms.attached(ref.id, e.sender.id) ? L.terminalOutput(host.terms, ref.id) : null);
     const load = () => (remote.owns(e.sender.id, ref.id) ? remote.messages(e.sender.id, ref.id, 0) : host.messages(e.sender.id, ref.id, 0));
-    return { ok: true, links: await L.sessionLinks(`${key}\u0001${e.sender.id}`, load, { want }), dir: ref.dir && known(ref.dir) ? ref.dir : null };
+    return { ok: true, links: await L.sessionLinks(`${key}\u0001${e.sender.id}`, load, { want, output }), dir: ref.dir && known(ref.dir) ? ref.dir : null };
   }
   handle('ccs:linkedFile', async (e, src, p, opts) => {
     const s = await linkedSession(e, src, p);
@@ -719,10 +765,18 @@ function wireIpc() {
   handle('ccs:linkedReveal', async (e, src, p) => {
     const s = await linkedSession(e, src, p);
     if (!s.ok) return s;
-    const f = (await linked()).linkedRaw(s.links, p, { dir: s.dir, download: true });
+    const f = (await linked()).linkedPlace(s.links, p, { dir: s.dir });
+    return f.ok ? revealReal(f.real, f.folder) : f;
+  });
+  // 215: the system's default app – only types that run nothing (files.js opensSafely, checked on the real path)
+  handle('ccs:linkedOpen', async (e, src, p) => {
+    const s = await linkedSession(e, src, p);
+    if (!s.ok) return s;
+    const f = (await linked()).linkedRaw(s.links, p, { dir: s.dir });
     if (!f.ok) return f;
-    shell.showItemInFolder(f.path);
-    return { ok: true };
+    if (!(await files()).opensSafely(f.path)) return { ok: false, error: NOT_OPENED };
+    const err = await shell.openPath(f.path);
+    return err ? { ok: false, error: err } : { ok: true };
   });
   handle('ccs:linkedSave', async (e, src, p) => {
     const s = await linkedSession(e, src, p);
@@ -734,24 +788,22 @@ function wireIpc() {
     fs.copyFileSync(f.path, r.filePath);
     return { ok: true, path: r.filePath };
   });
-  handle('ccs:revealFile', onProject(async (_e, dir, rel) => {
-    const r = (await files()).resolveIn(dir, rel);
-    if (!r.ok) return r;
+  async function revealReal(real, isDir) {
     // a plain folder (the project, a folder of the tree) opens in Finder; a file or a bundle (Foo.app – openPath
     // would launch it) is selected in its folder
-    let dirOpen = false;
-    try {
-      dirOpen = fs.statSync(r.real).isDirectory() && !/.\.[A-Za-z0-9]+$/.test(path.basename(r.real));
-    } catch {}
-    if (dirOpen) {
-      const err = await shell.openPath(r.real);
+    if (isDir && !/.\.[A-Za-z0-9]+$/.test(path.basename(real))) {
+      const err = await shell.openPath(real);
       return err ? { ok: false, error: err } : { ok: true };
     }
-    shell.showItemInFolder(r.real);
+    shell.showItemInFolder(real);
     return { ok: true };
+  }
+  handle('ccs:revealFile', onProject(async (_e, dir, rel) => {
+    const r = (await files()).resolveIn(dir, rel);
+    return r.ok ? revealReal(r.real, !!fs.statSync(r.real, { throwIfNoEntry: false })?.isDirectory()) : r;
   }));
   // "Add folder" search (src/dirsearch.js): only folder names inside $HOME, as in domek serve
-  const dirs = () => import('../src/dirsearch.js');
+  const dirs = () => import('../src/files/dirsearch.js');
   handle('ccs:listHomeDirs', async (_e, p, opts) => (await dirs()).listHomeDirs(p, { prefix: opts?.prefix }));
   handle('ccs:searchDirs', async (_e, query) => (await dirs()).searchDirs(query));
   handle('ccs:suggestedProjects', async () => (await dirs()).suggestedProjects());
@@ -760,9 +812,9 @@ function wireIpc() {
   // chat attachments (src/uploads.js) → <data>/uploads/<chat>/ (the project's data folder, src/migrate.js); then ccs:chatSend with
   // { text, attachments: [path…] }. Paths to copy come only from the native dialog here, never from the page;
   // dropped / pasted files come as bytes (ccs:attachData).
-  const uploads = () => import('../src/uploads.js');
+  const uploads = () => import('../src/files/uploads.js');
   // files pinned to an automation (src/taskfiles.js) → <data>/files/<task>/
-  const taskfiles = () => import('../src/taskfiles.js');
+  const taskfiles = () => import('../src/files/taskfiles.js');
   handle('ccs:taskFiles', onTask(async (_e, dir, id) => (await taskfiles()).taskFiles(dir, id)));
   handle('ccs:deleteTaskFile', onTask(async (_e, dir, id, name) => (await taskfiles()).deleteTaskFile(dir, id, name)));
   handle('ccs:pickTaskFiles', onProject(async (_e, dir, id) => {
@@ -829,34 +881,34 @@ function wireIpc() {
   handle('ccs:termFileData', handleTermFileData);
   handle('ccs:termImageData', handleTermFileData);
   // Hermes subagent limit (src/hermes-config.js – the same as domek serve's api.hermesSubagents)
-  handle('ccs:hermesSubagents', async () => (await import('../src/hermes-config.js')).getSubagentLimit());
-  handle('ccs:setHermesSubagents', async (_e, n) => (await import('../src/hermes-config.js')).setSubagentLimit(n));
+  handle('ccs:hermesSubagents', async () => (await import('../src/agents/hermes-config.js')).getSubagentLimit());
+  handle('ccs:setHermesSubagents', async (_e, n) => (await import('../src/agents/hermes-config.js')).setSubagentLimit(n));
   // Settings → Sessions (the same as domek serve's api.sessionSettings)
-  handle('ccs:sessionSettings', async () => (await import('../src/terminal.js')).sessionSettings());
+  handle('ccs:sessionSettings', async () => (await import('../src/sessions/terminal.js')).sessionSettings());
   // Settings → ntfy – the same ~/.domek/config.json that domek serve reads for every push; the test here has
   // no test button (a button token is the serve's – this process could not answer the tap)
-  handle('ccs:ntfySettings', async () => (await import('../src/ntfy.js')).ntfySettings());
-  handle('ccs:setNtfySettings', async (_e, patch) => (await import('../src/ntfy.js')).setNtfySettings(patch));
-  handle('ccs:ntfyTest', async (_e, patch) => (await import('../src/ntfy.js')).createNtfy().test(patch, { button: false }));
+  handle('ccs:ntfySettings', async () => (await import('../src/notify/ntfy.js')).ntfySettings());
+  handle('ccs:setNtfySettings', async (_e, patch) => (await import('../src/notify/ntfy.js')).setNtfySettings(patch));
+  handle('ccs:ntfyTest', async (_e, patch) => (await import('../src/notify/ntfy.js')).createNtfy().test(patch, { button: false }));
   // Settings → Telegram – the same config; domek serve (started by this app) polls the bot and completes the
   // pairing. The test here has no test button (only the polling serve could answer its tap)
-  handle('ccs:telegramSettings', async () => (await import('../src/telegram.js')).telegramSettings());
-  handle('ccs:setTelegramSettings', async (_e, patch) => (await import('../src/telegram.js')).setTelegramSettings(patch));
-  handle('ccs:telegramPair', async () => (await import('../src/telegram.js')).telegramPair());
-  handle('ccs:telegramUnpair', async () => (await import('../src/telegram.js')).telegramUnpair());
-  handle('ccs:telegramTest', async () => (await import('../src/telegram.js')).createTelegram().test({ button: false }));
-  handle('ccs:setSessionSettings', async (_e, v) => (await import('../src/terminal.js')).setSessionSettings(v));
+  handle('ccs:telegramSettings', async () => (await import('../src/notify/telegram.js')).telegramSettings());
+  handle('ccs:setTelegramSettings', async (_e, patch) => (await import('../src/notify/telegram.js')).setTelegramSettings(patch));
+  handle('ccs:telegramPair', async () => (await import('../src/notify/telegram.js')).telegramPair());
+  handle('ccs:telegramUnpair', async () => (await import('../src/notify/telegram.js')).telegramUnpair());
+  handle('ccs:telegramTest', async () => (await import('../src/notify/telegram.js')).createTelegram().test({ button: false }));
+  handle('ccs:setSessionSettings', async (_e, v) => (await import('../src/sessions/terminal.js')).setSessionSettings(v));
   // Settings → Agents – installed / signed in / version of every agent (src/agents.js, as serve's api.agents)
-  handle('ccs:agents', async () => ({ ok: true, agents: await (await import('../src/agents.js')).agentsStatus() }));
+  handle('ccs:agents', async () => ({ ok: true, agents: await (await import('../src/agents/agents.js')).agentsStatus() }));
   // Agents → Check for tonight (as serve's api.agentsCheck)
   handle('ccs:agentsCheck', async () => (await import('../src/appdata.js')).agentsCheck(hub));
   // the Context screen (as serve's api.contextStatus) – null = the global layer, else a registered project
-  handle('ccs:contextStatus', async (_e, dir) => (dir == null || known(dir) ? (await import('../src/context-apply.js')).contextStatusApi(dir) : notKnown));
+  handle('ccs:contextStatus', async (_e, dir) => (dir == null || known(dir) ? (await import('../src/guards/context-apply.js')).contextStatusApi(dir) : notKnown));
   // Apply in a project (as serve's api.contextPlan / contextApply / contextUndo) – a registered project only;
   // dir === null = the global layer (the desktop app runs on this machine, so it may apply it)
-  handle('ccs:contextPlan', async (_e, dir, code, item, opts) => (dir === null || known(dir) ? (await import('../src/context-apply.js')).contextPlan(dir, code, item ?? null, opts) : notKnown));
-  handle('ccs:contextApply', async (_e, dir, code, item, opts) => (dir === null || known(dir) ? (await import('../src/context-apply.js')).contextApply(dir, code, item ?? null, opts) : notKnown));
-  handle('ccs:contextUndo', async (_e, dir, id) => (dir === null || known(dir) ? (await import('../src/context-apply.js')).contextUndo(dir, id ?? null) : notKnown));
+  handle('ccs:contextPlan', async (_e, dir, code, item, opts) => (dir === null || known(dir) ? (await import('../src/guards/context-apply.js')).contextPlan(dir, code, item ?? null, opts) : notKnown));
+  handle('ccs:contextApply', async (_e, dir, code, item, opts) => (dir === null || known(dir) ? (await import('../src/guards/context-apply.js')).contextApply(dir, code, item ?? null, opts) : notKnown));
+  handle('ccs:contextUndo', async (_e, dir, id) => (dir === null || known(dir) ? (await import('../src/guards/context-apply.js')).contextUndo(dir, id ?? null) : notKnown));
   // Settings → Diagnostics + the page's own errors / long tasks (desktop/renderer/diag.js)
   handle('ccs:diagStatus', () => diag.diagStatus());
   handle('ccs:diagReport', (_e, events) => diag.reportFromPage(events, 'renderer'));
@@ -874,30 +926,30 @@ function wireIpc() {
   });
   // Report a bug (src/bugreport.js – the same code as `domek bug` and serve's api); the link opens in the
   // browser (window.open → setWindowOpenHandler → shell.openExternal), "Save full diagnostics…" → Downloads + Finder
-  handle('ccs:bugReport', async (_e, o) => (await import('../src/bugreport.js')).bugReport({ mode: 'desktop', includeErrors: o?.includeErrors !== false }));
-  handle('ccs:bugReportUrl', async (_e, o) => (await import('../src/bugreport.js')).bugReportUrl({ title: typeof o?.title === 'string' ? o.title : '', body: typeof o?.body === 'string' ? o.body : '', id: typeof o?.id === 'string' ? o.id : null, kind: o?.kind === 'feature' ? 'feature' : 'bug' }));
+  handle('ccs:bugReport', async (_e, o) => (await import('../src/server/bugreport.js')).bugReport({ mode: 'desktop', includeErrors: o?.includeErrors !== false }));
+  handle('ccs:bugReportUrl', async (_e, o) => (await import('../src/server/bugreport.js')).bugReportUrl({ title: typeof o?.title === 'string' ? o.title : '', body: typeof o?.body === 'string' ? o.body : '', id: typeof o?.id === 'string' ? o.id : null, kind: o?.kind === 'feature' ? 'feature' : 'bug' }));
   // 190: "Send to domek.sh" – posted from the main process to bugs.domek.sh, only after the click
-  handle('ccs:bugSend', async (_e, o) => (await import('../src/bugreport.js')).sendBugReport({ title: typeof o?.title === 'string' ? o.title : '', body: typeof o?.body === 'string' ? o.body : '', kind: o?.kind === 'feature' ? 'feature' : 'bug', mode: 'desktop' }));
+  handle('ccs:bugSend', async (_e, o) => (await import('../src/server/bugreport.js')).sendBugReport({ title: typeof o?.title === 'string' ? o.title : '', body: typeof o?.body === 'string' ? o.body : '', kind: o?.kind === 'feature' ? 'feature' : 'bug', mode: 'desktop' }));
   handle('ccs:bugSaveDiagnostics', async () => {
-    const r = (await import('../src/bugreport.js')).saveDiagnostics({ outDir: app.getPath('downloads') });
+    const r = (await import('../src/server/bugreport.js')).saveDiagnostics({ outDir: app.getPath('downloads') });
     if (r.ok) shell.showItemInFolder(r.file);
     return r;
   });
   // dictation – local Whisper (src/dictation.js, the same calls as domek serve's api / POST /dictation/transcribe)
   handle('ccs:dictation', async (_e, name, arg) => {
-    const d = await import('../src/dictation.js');
+    const d = await import('../src/server/dictation.js');
     if (!Object.hasOwn(d.api, name)) throw new Error('unknown method');
     return d.api[name](arg);
   });
   // opts.partial (067): live dictation – the recording so far, skipped when the engine is busy
   // opts.language (072): the language the page fixed for this dictation (used with the Auto setting only)
-  handle('ccs:dictationTranscribe', async (_e, wav, opts) => (await import('../src/dictation.js')).transcribe(wav ? Buffer.from(wav) : null, { partial: !!opts?.partial, language: typeof opts?.language === 'string' ? opts.language : undefined }));
+  handle('ccs:dictationTranscribe', async (_e, wav, opts) => (await import('../src/server/dictation.js')).transcribe(wav ? Buffer.from(wav) : null, { partial: !!opts?.partial, language: typeof opts?.language === 'string' ? opts.language : undefined }));
   // Learn – lessons and the progress (src/learn.js, the same as domek serve's api.learnState / api.learnMark)
-  handle('ccs:learnState', async () => (await import('../src/learn.js')).learnState(hub));
-  handle('ccs:learnMark', async (_e, id, action) => (await import('../src/learn.js')).learnMark(hub, id, action));
+  handle('ccs:learnState', async () => (await import('../src/core/learn.js')).learnState(hub));
+  handle('ccs:learnMark', async (_e, id, action) => (await import('../src/core/learn.js')).learnMark(hub, id, action));
   // "All projects" overview (src/overview.js – the same as domek serve's api.overview)
   handle('ccs:overview', async (_e, opts) => {
-    const ov = await import('../src/overview.js');
+    const ov = await import('../src/core/overview.js');
     return ov.overviewView(hub, { ...ov.overviewOptions(opts), openChats: ov.openChatList(opts?.openChats), liveTerms: [...host.terms.list(), ...(await remote.list())] });
   });
   // Native OS notifications, macOS Dock badge & Tray sync
@@ -917,7 +969,7 @@ function wireIpc() {
     return { ok: true };
   });
   handle('ccs:notify', (_e, opts) => {
-    if (!Notification.isSupported()) return { ok: false, error: 'not supported' };
+    if (SMOKE || !Notification.isSupported()) return { ok: false, error: 'not supported' };
     try {
       const n = new Notification({ title: String(opts?.title || APP_NAME), body: String(opts?.body || ''), icon: fs.existsSync(ICON) ? ICON : undefined });
       // held until clicked (the last 50) – a collected Notification loses its click handler (macOS); not dropped on
@@ -933,30 +985,45 @@ function wireIpc() {
   });
   // Phone pairing info (115: `tailscale serve` HTTPS first; http://IP:port only when the running serve listens there)
   const pairingServer = async () => {
-    const [{ DEFAULT_PORT }, { servePort }, { findServer }] = await Promise.all([import('../src/serve.js'), import('../src/daemon.js'), import('../src/session-host.js')]);
+    const [{ DEFAULT_PORT }, { servePort }, { findServer }] = await Promise.all([import('../src/server/serve.js'), import('../src/server/daemon.js'), import('../src/sessions/session-host.js')]);
     const cur = findServer();
     return { port: cur?.port ?? servePort() ?? DEFAULT_PORT, host: cur?.host ?? '127.0.0.1' };
   };
   handle('ccs:pairingInfo', async () => {
-    const [{ globalConfig }, ts, srv] = await Promise.all([import('../src/registry.js'), import('../src/tailscale.js'), pairingServer()]);
+    const [{ globalConfig }, ts, srv] = await Promise.all([import('../src/core/registry.js'), import('../src/server/tailscale.js'), pairingServer()]);
     return ts.pairingInfo({ ...srv, token: globalConfig().serveToken || null }); // links carry a single-use ?pair= code
   });
   // 127 (P2-1): the addresses only (Settings → ntfy / Telegram "Use…") – no pairing code is made for them
   handle('ccs:serveAddresses', async () => {
-    const [ts, srv] = await Promise.all([import('../src/tailscale.js'), pairingServer()]);
+    const [ts, srv] = await Promise.all([import('../src/server/tailscale.js'), pairingServer()]);
     const info = await ts.pairingInfo({ ...srv, token: null, withCode: false });
     return { ok: true, port: info.port, listen: info.listen, urls: info.urls.map((u) => ({ ...u, url: u.url.replace(/[?#].*$/, '') })), tailscale: info.tailscale };
   });
   // "Turn on phone access" – `tailscale serve --bg <port>` (a free HTTPS port, never over another share)
   handle('ccs:enableTailscaleServe', async () => {
-    const [ts, srv] = await Promise.all([import('../src/tailscale.js'), pairingServer()]);
+    const [ts, srv] = await Promise.all([import('../src/server/tailscale.js'), pairingServer()]);
     return ts.enableTailscaleServe(srv.port);
   });
 }
 
 app.whenReady().then(() => {
+  if (SMOKE) {
+    hub = new Hub({ mode: 'app' }).start();
+    wireIpc();
+    createWindow();
+    attachSmokeTest({
+      app,
+      win,
+      cleanup: () => {
+        term.killAll();
+        remote.close();
+        hub?.stop();
+      },
+    });
+    return;
+  }
   // an agent in ~/.local/bin (official installers) runs even when the app was started without it on PATH
-  import('../src/agents.js').then((m) => m.adoptAgentPaths()).catch(() => {});
+  import('../src/agents/agents.js').then((m) => m.adoptAgentPaths()).catch(() => {});
   // started from source (domek app): the dock shows Electron's icon unless we set ours
   if (process.platform === 'darwin' && app.dock && fs.existsSync(ICON)) app.dock.setIcon(ICON);
   // which code this app runs (status) and whether the disk has newer – the page asks through the snapshot
@@ -979,6 +1046,8 @@ app.whenReady().then(() => {
   };
   // 168 e2: a draft of the Assistant (its domek-control is another process) → the page refreshes at once
   watchDrafts(() => hub?.onChange?.());
+  watchDrafts(() => hub?.onChange?.(), { dir: pingsPath() }); // 210: pings written by domek serve too
+  startExternalLive({ onChange: () => hub?.onChange?.() }); // 219: claude open in other terminals
   wireIpc();
   installMenu();
   createWindow();
@@ -1014,7 +1083,7 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin' || SHOT) app.quit();
+  if (process.platform !== 'darwin' || SHOT || SMOKE) app.quit();
 });
 app.on('before-quit', () => {
   appQuitting = true;

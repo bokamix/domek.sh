@@ -2,7 +2,7 @@
 import './_agy-home.js'; // a temporary Antigravity folder, never the real ~/.gemini
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { asksUser } from '../src/asks.js';
+import { asksUser } from '../src/mcp/asks.js';
 
 const YES = [
   'Mam scalić?',

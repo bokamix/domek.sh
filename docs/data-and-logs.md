@@ -19,7 +19,7 @@
 
 `~/.domek/` (or `$DOMEK_HOME`): `projects.json` (registry, hidden folders, approvals), `config.json` (global
 settings), `hooks.json` (webhook tokens, 0600), `update-check.json` (last new-version check), `daemon.log` (launchd),
-`logs/` ([diagnostic logs](#diagnostic-logs-errors-and-performance)).
+`logs/` ([diagnostic logs](#diagnostic-logs-errors-and-performance)), `messages/` ([messages sent to agents](#messages-sent-to-agents)).
 Both data folders are created private (`0700`).
 
 ## Diagnostic logs (errors and performance)
@@ -67,6 +67,49 @@ slowest methods, **Open logs folder** (desktop app) and **Export** (desktop: a `
 `stack`, `src` and `ctx.method` say where it broke; `domek logs --slow` says what is slow. More detail:
 `DOMEK_DEBUG=1` (also every call ≥ 50 ms and memory samples); `DOMEK_SLOW_MS=500` changes the slow limit;
 `DOMEK_NO_DIAG=1` turns logging off.
+
+## Messages sent to agents
+
+Every message you send to an agent from the app – Messages and the send field of Terminal, a reply from the Inbox or a
+notification, a chat and its queued follow-up, the Assistant – is logged with what became of it, so a message that did not
+get there is never gone: its text and its conversation are kept. Messages an agent sends to a live session over MCP
+(`via: "agent"`) are logged too.
+
+**In the app:** what did not arrive is in the Inbox under *Not delivered* and counts in its counter (there is no extra
+notification). **All messages** in the Inbox's header lists every message, with a filter Not delivered / Not confirmed / All.
+
+- **Open conversation** opens the conversation also when its session has ended. If it was deleted, the row says so and
+  only Copy and Dismiss are left.
+- **Send again** sends to the same conversation as the same message, so it is never typed twice. An ended session is
+  opened instead: press Continue there, then Retry under the message. Nothing is sent by itself. Attachments are not kept
+  in the log – attach them again.
+- **Dismiss** deletes the message with its text. An empty file `<message id>.gone` stays for 30 days, so your other
+  devices drop their "Not sent" bubble too.
+
+- **Where:** `~/.domek/messages/<message id>.jsonl` (or `$DOMEK_HOME/messages`), one file per message, readable only by you
+  (folder `0700`, files `0600`). Retry is the same message: one file, `attempts` goes up.
+- **What:** the text, when, the project folder, the conversation (`kind` session / chat / assistant, `runId` – the history
+  entry or chat id, which still opens it after the session ended), the agent, where it was sent from (`via`) and the state:
+
+  | `state` | meaning |
+  |---|---|
+  | `pending` | on its way: typed into the session, or kept until it wakes up. Typed while the agent works it waits in the agent's own queue – that is not "lost" |
+  | `arrived` | the conversation shows it (matched by its text) |
+  | `failed` | it did not get there, `reason` says why: the session did not wake up, ended or restarted without it, no connection, … |
+  | `unconfirmed` | typed, but nothing can tell: a slash command, or a conversation domek.sh cannot read |
+
+- **Not logged:** what you type key by key in Terminal, anything sent to a shell, answers to questions and approvals.
+- **How long:** 30 days, at most 1000 messages (the oldest go first, those that arrived before the others).
+- **Private:** these files are not part of the diagnostic logs: they are never in `~/.domek/logs/`, in
+  `domek logs export` / **Export**, in **Save full diagnostics…** or in a bug report. Nothing is sent anywhere.
+- A message that failed for want of a connection is written down once the page reaches the server again.
+
+```
+domek logs --messages                  # messages that did not arrive, are on their way or cannot be confirmed
+domek logs --messages --all --since 3d # every message of the last 3 days
+domek logs --messages --json           # raw entries (id, state, reason, text, dir, runId, …)
+domek logs --messages rm <id>          # delete one, with its text
+```
 
 ## Reporting bugs
 

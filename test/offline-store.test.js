@@ -96,11 +96,13 @@ test('conversations: merged piece by piece, a tail kept, replayed from 0 without
   assert.equal(off.readKey('project', ['/d']), 'c:project:/d');
   assert.equal(off.readKey('active', [{ inboxSince: 5 }]), 'c:active');
   assert.equal(off.readKey('runNow', ['/d', 't']), null); // actions are never kept
+  assert.equal(off.readKey('assistantPings', [{ limit: 40 }]), 'c:assistantPings'); // 210 e3: offline, the last pings
+  assert.equal(off.readKey('assistantPingReply', [{ pingId: 'p-1' }]), null);
   assert.deepEqual(plain(off.forReplay('active', { active: [1], inboxEvents: [{ id: 'e' }] })), { active: [1], inboxEvents: [], cached: true });
 });
 
 test('msg-out: a queued message survives a reload as queued, is not taken by a new user entry, a lost write turns queued', async () => {
-  const out = mo.queue(mo.create('hi', ['hi', '\r'], [0, 80], 1, 2));
+  const out = mo.queue(mo.create('hi', ['hi', '\r'], [0, 80]));
   assert.equal(out.state, 'queued');
   assert.match(mo.label(out), /^Queued/);
   const back = mo.fromSaved(plain(mo.toSaved([out])));
@@ -108,18 +110,18 @@ test('msg-out: a queued message survives a reload as queued, is not taken by a n
   assert.equal(back[0].state, 'queued');
   assert.equal(back[0].id, out.id); // the same id – the server takes it once
   // settle never removes a queued one (it has not gone anywhere)
-  assert.equal(mo.settle([out], 1, 5, 9, false, Date.now() + 1e9).length, 1);
+  assert.equal(mo.settle([out], [{ role: 'user', text: 'hi' }], { now: Date.now() + 1e9 }).length, 1);
   // a write that failed for want of a connection → lostLink; another error → not
-  const o2 = mo.create('x', ['x', '\r'], [0, 80], 0, 0);
+  const o2 = mo.create('x', ['x', '\r'], [0, 80]);
   await mo.deliver(o2, { write: async () => ({ ok: false, offline: true, error: 'No connection to the server' }), wait: async () => {}, alive: () => true });
   assert.equal(mo.lostLink(o2), true);
-  const o3 = mo.create('y', ['y'], [0], 0, 0);
+  const o3 = mo.create('y', ['y'], [0]);
   await mo.deliver(o3, { write: async () => ({ ok: false, error: 'the session has ended' }), wait: async () => {}, alive: () => true });
   assert.equal(mo.lostLink(o3), false);
   // order: oldest first; sent ones are not queued
-  const a = { ...mo.create('a', ['a'], [0], 0, 0, 10), state: 'queued' };
-  const b = { ...mo.create('b', ['b'], [0], 0, 0, 5), state: 'queued' };
-  const c = { ...mo.create('c', ['c'], [0], 0, 0, 1), state: 'sent' };
+  const a = { ...mo.create('a', ['a'], [0], [], [], 10), state: 'queued' };
+  const b = { ...mo.create('b', ['b'], [0], [], [], 5), state: 'queued' };
+  const c = { ...mo.create('c', ['c'], [0], [], [], 1), state: 'sent' };
   assert.deepEqual(Array.from(mo.queuedOf([a, c, b]), (o) => o.text), ['b', 'a']);
 });
 

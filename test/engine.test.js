@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { projectDataPath as dataPathOf } from '../src/migrate.js'; // the data folder may be in ~/.domek/projects/
+import { projectDataPath as dataPathOf } from '../src/core/migrate.js'; // the data folder may be in ~/.domek/projects/
 
 // realpath: on macOS /var is a symlink to /private/var and the registry stores canonical paths
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ccs-test-')));
@@ -33,9 +33,9 @@ process.env.CCS_CLAUDE_BIN = fake;
 process.env.CCS_HOME = path.join(tmp, 'home');
 process.env.CCS_NO_DISCOVERY = '1';
 
-const { Engine } = await import('../src/engine.js');
-const { saveConfig } = await import('../src/config.js');
-const { listRuns, loadState, saveState } = await import('../src/store.js');
+const { Engine } = await import('../src/core/engine.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { listRuns, loadState, saveState } = await import('../src/core/store.js');
 
 function project(schedules) {
   const dir = fs.mkdtempSync(path.join(tmp, 'p-'));
@@ -169,9 +169,9 @@ test('model typo: error and no firing', () => {
   e.stop();
 });
 
-const { registerProject, listProjects, unregisterProject, ignoredProjects, splitCommand, canon } = await import('../src/registry.js');
-const { Hub, projectStats } = await import('../src/hub.js');
-const { discoverProjects } = await import('../src/discover.js');
+const { registerProject, listProjects, unregisterProject, ignoredProjects, splitCommand, canon } = await import('../src/core/registry.js');
+const { Hub, projectStats } = await import('../src/core/hub.js');
+const { discoverProjects } = await import('../src/core/discover.js');
 
 test('project registry and a hub running many folders', async () => {
   const a = project([{ id: 'a1', name: 'A1', schedule: 'every 5m', prompt: 'x' }]);

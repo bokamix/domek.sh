@@ -27,14 +27,14 @@ process.env.CCS_SKILLS_DIR = path.join(tmp, 'skills');
 process.env.FAKE_DEFER_LOG = path.join(tmp, 'defer.log');
 delete process.env.ZENOBLUE_INPUT_WAIT_MS;
 
-const { listRuns } = await import('../src/store.js');
-const { Hub } = await import('../src/hub.js');
-const { registerProject } = await import('../src/registry.js');
-const { assistantRaw } = await import('../src/assistant-env.js');
+const { listRuns } = await import('../src/core/store.js');
+const { Hub } = await import('../src/core/hub.js');
+const { registerProject } = await import('../src/core/registry.js');
+const { assistantRaw } = await import('../src/sessions/assistant-env.js');
 const data = await import('../src/appdata.js');
-const ioApi = await import('../src/io-api.js');
-const { saveRun } = await import('../src/store.js');
-const approve = await import('../src/approve.js');
+const ioApi = await import('../src/mcp/io-api.js');
+const { saveRun } = await import('../src/core/store.js');
+const approve = await import('../src/guards/approve.js');
 
 const keep = setInterval(() => {}, 1000); // fake claude is unref'd – hold the event loop
 const hub = new Hub({ mode: 'serve' }).start();

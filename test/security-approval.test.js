@@ -9,8 +9,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { projectConfigPath as cfgPathOf } from '../src/migrate.js'; // the config may be in ~/.domek/projects/
-import { projectDataPath as dataPathOf } from '../src/migrate.js'; // the data folder may be in ~/.domek/projects/
+import { projectConfigPath as cfgPathOf } from '../src/core/migrate.js'; // the config may be in ~/.domek/projects/
+import { projectDataPath as dataPathOf } from '../src/core/migrate.js'; // the data folder may be in ~/.domek/projects/
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zb-sec-approval-')));
 const argvLog = path.join(tmp, 'argv.log');
@@ -46,14 +46,14 @@ const env = {
 Object.assign(process.env, env);
 fs.mkdirSync(env.CLAUDE_CONFIG_DIR, { recursive: true });
 
-const registry = await import('../src/registry.js');
-const config = await import('../src/config.js');
-const { Engine } = await import('../src/engine.js');
-const { Hub } = await import('../src/hub.js');
+const registry = await import('../src/core/registry.js');
+const config = await import('../src/core/config.js');
+const { Engine } = await import('../src/core/engine.js');
+const { Hub } = await import('../src/core/hub.js');
 const appdata = await import('../src/appdata.js');
-const ca = await import('../src/context-apply.js');
-const { approvalView, approvalLines } = await import('../src/approval-view.js');
-const session = await import('../src/session.js');
+const ca = await import('../src/guards/context-apply.js');
+const { approvalView, approvalLines } = await import('../src/guards/approval-view.js');
+const session = await import('../src/sessions/session.js');
 
 const keep = setInterval(() => {}, 1000);
 after(() => {

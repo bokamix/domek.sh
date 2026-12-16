@@ -1,3 +1,4 @@
+// @ts-check
 // the registry of agent adapters – one module per agent (./claude.js, ./hermes.js, ./antigravity.js, ./codex.js), listed
 // here. A new agent = a new adapter file + its line below + its AGENT_SETUP entry (src/agents.js: install, sign-in,
 // the Agents screen). test/agent-adapters.test.js checks that every adapter has the fields in ADAPTER_CONTRACT.
@@ -12,7 +13,7 @@ import claude from './claude.js';
 import hermes from './hermes.js';
 import antigravity from './antigravity.js';
 import codex from './codex.js';
-import { experimentalCodex } from '../brand.js';
+import { experimentalCodex } from '../core/brand.js';
 
 /** @typedef {import('../../types/domain.d.ts').AgentId} AgentId */
 /** @typedef {import('../../types/domain.d.ts').AgentAdapter} AgentAdapter */
@@ -36,14 +37,14 @@ export const ADAPTERS = Object.freeze(
   ),
 );
 /** @type {readonly AgentId[]} */
-export const ADAPTER_IDS = Object.freeze(['claude', 'hermes', 'antigravity', ...(CODEX_ON ? ['codex'] : [])]);
+export const ADAPTER_IDS = Object.freeze(/** @type {AgentId[]} */ (['claude', 'hermes', 'antigravity', ...(CODEX_ON ? ['codex'] : [])]));
 
 /**
  * An agent id as given → the registry's id ('claude' for none / unknown / "shell").
  * @param {unknown} a
  * @returns {AgentId}
  */
-export const agentId = (a) => (typeof a === 'string' && Object.prototype.hasOwnProperty.call(ADAPTERS, a) ? a : 'claude');
+export const agentId = (a) => (typeof a === 'string' && Object.prototype.hasOwnProperty.call(ADAPTERS, a) ? /** @type {AgentId} */ (a) : 'claude');
 /**
  * The agent of a history entry / external row / live terminal ({ agent }).
  * @param {{ agent?: unknown } | null | undefined} x
@@ -85,13 +86,13 @@ export const ADAPTER_CONTRACT = Object.freeze({
  * @param {unknown} a
  * @returns {boolean}
  */
-export const sessionAgentOk = (a) => typeof a === 'string' && ADAPTER_IDS.includes(a) && !ADAPTERS[a].taskOnly;
+export const sessionAgentOk = (a) => typeof a === 'string' && ADAPTER_IDS.includes(/** @type {AgentId} */ (a)) && !ADAPTERS[a].taskOnly;
 /**
  * An id of the registry as given (no fallback to Claude): checks of what a caller asked for.
  * @param {unknown} a
  * @returns {a is AgentId}
  */
-export const isAgentId = (a) => typeof a === 'string' && ADAPTER_IDS.includes(a);
+export const isAgentId = (a) => typeof a === 'string' && ADAPTER_IDS.includes(/** @type {AgentId} */ (a));
 /**
  * Agents with a chat mode (chat.js) / that can run check domek, in the registry's order.
  * @returns {AgentId[]}

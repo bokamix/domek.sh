@@ -9,7 +9,8 @@
     <!-- phones (domek serve); the desktop app ignores it -->
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>domek.sh</title>
-    <!-- 021 e3: icons + the saved light / dark theme, applied before the first paint -->
+    <!-- 021 e3: icons + the saved light / dark theme, applied before the first paint; 213 / 224: a module of app.js that
+         cannot load → "was updated – Reload / Restart" instead of a blank page -->
     <script src="icons.js"></script>
     <link rel="stylesheet" href="../node_modules/@xterm/xterm/css/xterm.css" />
     <link rel="stylesheet" href="style.css" />
@@ -84,6 +85,8 @@
           <div id="tabNotice" class="tab-notice"></div>
           <div id="updSlot" class="upd-slot"></div>
           <button id="rpanelBtn" class="tab-new rpanel-btn" title="Side panel: Files · Changes · Automations" aria-label="Side panel"><span data-icon="panel"></span></button>
+          <!-- 210 e2: the Assistant's panel on the right of the window (a wide window only); the dot = open pings -->
+          <button id="apBtn" class="tab-new ap-btn hidden" title="Assistant (⌘J)" aria-label="Assistant panel" aria-expanded="false"><span data-icon="sparkle"></span><span id="apBadge" class="ap-badge hidden"></span></button>
         </nav>
         <div id="panes">
           <main id="main"></main>
@@ -98,7 +101,11 @@
             <span class="term-dot"></span>
             <span id="termTitle" class="term-title"></span>
             <span id="termState" class="term-state"></span>
+            <!-- 211: how full the context is ("ctx 22%") – Messages only -->
+            <span id="termCtx" class="ctx-meter hidden" role="img"></span>
             <span class="spacer"></span>
+            <!-- 221, phone only: ‹ 2/5 › – the other sessions of this project (app/session-hop.js) -->
+            <div class="sess-hop hidden"></div>
             <!-- Terminal | Messages: the same session, as the raw terminal or as chat bubbles (Claude's transcript) -->
             <!-- 053: light text tabs (underline) on the phone; 101: a compact segmented pill on the desktop -->
             <div id="termModes" class="mode-tabs" role="tablist" aria-label="View">
@@ -109,6 +116,9 @@
                  live in this menu (042: End is not a second Stop – Messages has its own Stop = Esc) -->
             <button id="termMore" type="button" class="btn ghost icon head-more hidden" title="Session actions" aria-label="Session actions" aria-haspopup="menu"><span data-icon="more"></span></button>
           </div>
+          <!-- 223: the Assistant's conversation – its strip; in Terminal one line about the drafts that wait -->
+          <div id="termAsstTop" class="asst-top hidden"></div>
+          <button id="termAsstDue" type="button" class="asst-due hidden"></button>
           <div class="term-stack">
             <div id="termFind" class="find-bar hidden" role="search"></div>
             <div id="termWake" class="wake-banner hidden" role="status"><span class="ac-spin"></span><span>Waking session…</span></div>
@@ -122,6 +132,7 @@
             <!-- 060 / 072: dictation's anchor in the terminal (always hidden) – the floating orb is placed over this area -->
             <div id="termDictBar" class="term-dict-bar hidden" aria-hidden="true"></div>
           </div>
+          <div id="termAsstDrafts" class="asst-drafts in-chat hidden" aria-label="Drafts of the Assistant"></div>
           <!-- touch screens (always) and Messages (desktop too): type here, Send = text + Enter to the terminal;
                the key row only in Terminal (042: #term.msgs .term-keys is hidden) -->
 
@@ -161,7 +172,9 @@
             <span class="term-dot"></span>
             <span id="chatTitle" class="term-title"></span>
             <span id="chatState" class="term-state"></span>
+            <span id="chatCtx" class="ctx-meter hidden" role="img"></span>
             <span class="spacer"></span>
+            <div class="sess-hop hidden"></div>
             <!-- 053: Rename · End session in a menu, like the terminal head; closing = the tab's × / Cmd+W / ‹ Back -->
             <button id="chatMore" type="button" class="btn ghost icon head-more hidden" title="Session actions" aria-label="Session actions" aria-haspopup="menu"><span data-icon="more"></span></button>
           </div>
@@ -205,6 +218,25 @@
           <button type="button" class="mob-tab mob-new" data-mob="new"><span data-icon="plus" data-icon-size="19"></span><span>New</span></button>
         </nav>
       </div>
+      <!-- 210 e2: the Assistant's panel – pings of agents that want something, quick replies, its conversation, its
+           memory (desktop/renderer/app/assistant-panel.js); every view, a wide window only (> 900 px) -->
+      <aside id="asstPanel" class="hidden" aria-label="Assistant">
+        <div id="apResize" class="ap-resize" role="separator" aria-orientation="vertical" aria-label="Resize the Assistant panel" tabindex="0" title="Drag to resize · double click: default width"></div>
+        <!-- 210 e3: the sheet's handle (a narrow window) – drag it down to close -->
+        <div id="apGrab" class="ap-grab" aria-hidden="true"></div>
+        <div id="apHead" class="ap-head"></div>
+        <div id="apScroll" class="ap-scroll">
+          <div id="apPings" class="ap-pings" aria-label="Agents that want something from you"></div>
+          <div id="apConv" class="ap-conv" aria-label="Conversation with the Assistant"></div>
+        </div>
+        <div id="apDrafts" class="asst-drafts in-chat in-panel hidden" aria-label="Drafts of the Assistant"></div>
+        <form id="apForm" class="ap-form"><textarea id="apInput" rows="1" placeholder="Ask the Assistant…" autocomplete="off" spellcheck="true" aria-label="Message the Assistant"></textarea><button id="apSend" class="btn primary send-btn" type="submit" title="Send (Enter)" aria-label="Send"><span data-icon="arrow-up" data-icon-size="16"></span></button></form>
+      </aside>
+      <div id="apToast" class="ap-toast hidden" role="status"></div>
+      <!-- 210 e3: a phone / a window ≤ 900 px – the ✨ bubble (open pings counted), its one-line speech bubble, the sheet's scrim -->
+      <div id="apScrim" class="ap-scrim hidden" aria-hidden="true"></div>
+      <button id="apFab" type="button" class="ap-fab hidden" aria-label="Assistant" aria-haspopup="dialog" aria-expanded="false"><span data-icon="sparkle" data-icon-size="22"></span><span id="apFabN" class="ap-badge hidden"></span></button>
+      <button id="apBubble" type="button" class="ap-bubble hidden" role="status"></button>
     </div>
     <!-- modals live outside #main/#detail: render() never replaces them -->
     <div id="modal" class="hidden"></div>
@@ -215,26 +247,6 @@
     <div id="toastAlert" class="sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>
     <script src="../node_modules/@xterm/xterm/lib/xterm.js"></script>
     <script src="../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
-    <!-- browser (domek serve): window.ccs over HTTP + WebSocket; in Electron the preload already defined it -->
-    <script src="offline-store.js"></script>
-    <script src="web-api.js"></script>
-    <script src="diag.js"></script>
-    <script src="term-kit.js"></script>
-    <script src="gestures.js"></script>
-    <script src="viewport.js"></script>
-    <script src="viewer.js"></script>
-    <script src="tab-scope.js"></script>
-    <script src="project-split.js"></script>
-    <script src="notch-model.js"></script>
-    <script src="plain-errors.js"></script>
-    <script src="timeline.js"></script>
-    <script src="whats-new.js"></script>
-    <script src="usage.js"></script>
-    <script src="assistant.js"></script>
-    <script src="msg-out.js"></script>
-    <script src="qr.js"></script>
-    <script src="ux-plus.js"></script>
-    <script src="dictation.js"></script>
-    <script src="app.js"></script>
+    <script type="module" src="app.js"></script>
   </body>
 </html>

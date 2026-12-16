@@ -79,12 +79,12 @@ process.env.CCS_NO_PTY = '1';
 process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude'); // no real ~/.claude sessions
 process.env.HERMES_HOME = path.join(tmp, 'hermes'); // never the real ~/.hermes
 
-const rv = await import('../src/review.js');
-const { saveConfig, loadConfig, mainAgentOf } = await import('../src/config.js');
-const { saveRun, dataDir, listRuns, runFile } = await import('../src/store.js');
-const { registerProject } = await import('../src/registry.js');
-const { Hub } = await import('../src/hub.js');
-const { startServer } = await import('../src/serve.js');
+const rv = await import('../src/sessions/review.js');
+const { saveConfig, loadConfig, mainAgentOf } = await import('../src/core/config.js');
+const { saveRun, dataDir, listRuns, runFile } = await import('../src/core/store.js');
+const { registerProject } = await import('../src/core/registry.js');
+const { Hub } = await import('../src/core/hub.js');
+const { startServer } = await import('../src/server/serve.js');
 
 const keep = setInterval(() => {}, 1000); // the fakes are detached (unref) – hold the event loop
 after(() => clearInterval(keep));
@@ -159,7 +159,7 @@ test('corrections: a short "no / nie" only at the start, never "no ok"; longer p
 
 test('a review\'s own Claude session never comes back as a session "started outside"', async () => {
   const dir = project();
-  const { encodeClaudeDir } = await import('../src/external.js');
+  const { encodeClaudeDir } = await import('../src/sessions/external.js');
   const folder = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', encodeClaudeDir(dir));
   fs.mkdirSync(folder, { recursive: true });
   const line = (o) => JSON.stringify({ cwd: dir, sessionId: 'x', isSidechain: false, timestamp: new Date().toISOString(), ...o });

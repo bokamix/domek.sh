@@ -11,7 +11,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
-import { projectConfigPath as cfgPathOf } from '../src/migrate.js'; // the config may be in ~/.domek/projects/
+import { projectConfigPath as cfgPathOf } from '../src/core/migrate.js'; // the config may be in ~/.domek/projects/
 
 const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'domek.js');
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ccs-shared-')));
@@ -51,14 +51,14 @@ Object.assign(process.env, env);
 delete process.env.CCS_NO_PTY;
 delete process.env.CCS_TERMINAL_IDLE_MS;
 
-const { loadPty } = await import('../src/terminal.js');
-const { claudeSessionArg, cliSessionTitle } = await import('../src/session.js');
-const { findDetach, pickSession, formatList } = await import('../src/attach-cli.js');
-const { findServer, socketPath, infoFile, SOCK_MAX } = await import('../src/session-host.js');
-const { Hub } = await import('../src/hub.js');
-const { listProjects, canon } = await import('../src/registry.js');
-const { startServer } = await import('../src/serve.js');
-const { listRuns } = await import('../src/store.js');
+const { loadPty } = await import('../src/sessions/terminal.js');
+const { claudeSessionArg, cliSessionTitle } = await import('../src/sessions/session.js');
+const { findDetach, pickSession, formatList } = await import('../src/sessions/attach-cli.js');
+const { findServer, socketPath, infoFile, SOCK_MAX } = await import('../src/sessions/session-host.js');
+const { Hub } = await import('../src/core/hub.js');
+const { listProjects, canon } = await import('../src/core/registry.js');
+const { startServer } = await import('../src/server/serve.js');
+const { listRuns } = await import('../src/core/store.js');
 
 const keep = setInterval(() => {}, 1000);
 const servers = [];
@@ -197,7 +197,7 @@ test('zb claude in a subfolder joins its project; a folder with its own domek.js
   const refused = host.start('v', () => {}, { cwd: repo, agent: 'claude', args: [], cols: 80, rows: 24 });
   assert.equal(refused.ok, false);
   assert.match(refused.error, /not approved yet/);
-  const { pendingProjects } = await import('../src/registry.js');
+  const { pendingProjects } = await import('../src/core/registry.js');
   assert.ok(pendingProjects().some((p) => p.path === canon(repo)));
   host.killAll();
 });
@@ -286,7 +286,7 @@ test('zb claude + a page share one PTY: each sees the other\'s input, detach kee
   assert.match(back.out, /the session ended/);
 
   // the desktop app as a viewer (remote-terms.js): New session opens in the serve, events come like local ones
-  const { createRemoteTerms, annotateRemote } = await import('../src/remote-terms.js');
+  const { createRemoteTerms, annotateRemote } = await import('../src/sessions/remote-terms.js');
   const remote = createRemoteTerms({ listMaxAgeMs: 0 });
   assert.equal(remote.available(), true);
   const got = [];

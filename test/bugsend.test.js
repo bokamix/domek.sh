@@ -16,7 +16,7 @@ for (const k of ['DOMEK_', 'ZENOBLUE_', 'CCS_']) {
   process.env[`${k}NO_DISCOVERY`] = '1';
 }
 process.env.DOMEK_BUGS_URL = 'http://127.0.0.1:9/report'; // nothing listens there – a forgotten url would fail, not leak
-const br = await import('../src/bugreport.js');
+const br = await import('../src/server/bugreport.js');
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const INFO = { version: '0.2.0', install: 'release', platform: 'darwin', arch: 'arm64', osName: 'macOS', osVersion: '15.2', node: '22.0.0', agents: {} };
@@ -143,7 +143,7 @@ test('nothing in the background: building the report and the GitHub link sends n
 
 test('every entry point has bugSend: serve api, Electron IPC + preload, web-api, the dialog', () => {
   const read = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
-  assert.match(read('src/serve.js'), /bugSend: async \(o\) => \(await import\('\.\/bugreport\.js'\)\)\.sendBugReport\(/);
+  assert.match(read('src/server/serve.js'), /bugSend: async \(o\) => \(await import\('\.\/bugreport\.js'\)\)\.sendBugReport\(/);
   assert.match(read('desktop/main.js'), /handle\('ccs:bugSend'/);
   assert.match(read('desktop/preload.cjs'), /bugSend: \(o\) => ipcRenderer\.invoke\('ccs:bugSend'/);
   assert.match(read('desktop/renderer/web-api.js'), /bugSend: api\('bugSend'\)/);

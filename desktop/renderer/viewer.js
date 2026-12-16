@@ -3,7 +3,8 @@
 //  - highlight(text, lang) → lines of [class, text] tokens; joined, the texts are exactly the input (app.js puts them
 //    into text nodes only – nothing here is ever parsed as HTML);
 //  - parseDiff(text) → hunks with old/new line numbers; foldLines() folds long unchanged runs;
-//  - mdBlocks(text) → a small markdown tree (blocks + inline parts); links only http(s).
+//  - mdBlocks(text) → a small markdown tree (blocks + inline parts); links only http(s);
+//  - textLinks(text) → addresses and possible paths in a line of a terminal or of code (215).
 (function (root) {
   const MAX_HL = 200 * 1024; // characters: above this the preview is plain text (the DOM would choke on the tokens)
   const CLASSES = ['', 'c', 's', 'k', 'n', 't', 'a', 'p'];
@@ -216,7 +217,16 @@
   // with a '.' / '..' segment, never a folder), else null. url: a markdown link target (percent-decoded like a URL).
   // The server (src/linked-files.js) collects the allowed paths with the same parser (linkedPaths), so a link shown
   // here is exactly a path the server accepts for this session.
-  const BARE_PATH = /^~?\/(?:[\w@%+=,.~-]+\/)*[\w@%+=,~-][\w@%+=,.~-]*\.[A-Za-z0-9]{1,8}$/;
+  // 215: letters of any language (also decomposed, as macOS writes names), names without an extension (Makefile, a folder)
+  const PC = '\\p{L}\\p{N}\\p{M}_@%+=,.~\\-'; // characters of a path's segments
+  const PATH_SRC = `~?\\/(?:[${PC}]+\\/)*[${PC.replace('.', '')}](?:[${PC}]*[\\p{L}\\p{N}\\p{M}_])?`;
+  const LINE_SRC = '(?::\\d+(?::\\d+)?)?'; // file.js:12 · file.js:12:5
+  const HAS_EXT = /\.[A-Za-z0-9]{1,8}$/;
+  const BARE_PATH = new RegExp(`^${PATH_SRC}$`, 'u');
+  // a whole code span may hold a path with spaces (and brackets) – with an extension, never two paths
+  const SPACED_PATH = /^~?\/(?:[^\s"<>|;*?$\\]| (?![\s-]|~?\/))+\.[A-Za-z0-9]{1,8}$/;
+  /** "/clear" or "/api" alone is a command or a word, not a path: an extension, two segments or ~/ is needed. */
+  const pathish = (p) => HAS_EXT.test(p) || /^~\/./.test(p) || /^\/[^/]+\/[^/]/.test(p);
   function filePathOf(raw, { url = false } = {}) {
     let s = String(raw ?? '').trim();
     if (s.length > 4096 || s.includes('\0')) return null;
@@ -230,12 +240,127 @@
         return null;
       }
     }
-    if (!isUrl && !url && !BARE_PATH.test(s)) return null; // bare text: only something that looks like a file path
+    if (isUrl || url) s = s.replace(/(\.[A-Za-z0-9]{1,8})(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?)$/, '$1'); // a line number is not a part of the name
+    else if (!((BARE_PATH.test(s) && pathish(s)) || SPACED_PATH.test(s))) return null; // bare text: only something that looks like a path
     if (!/^~?\//.test(s) || s.includes('\0') || /^~?\/+$/.test(s) || s.endsWith('/')) return null;
     s = s.replace(/\/{2,}/g, '/');
     if (s.split('/').some((seg) => seg === '.' || seg === '..')) return null;
     return s;
   }
+  /** The path of a file:// address as terminals print it (with the computer's name: file://my-mac.local/Users/…), or null. */
+  const fileUrlPath = (u) => filePathOf(String(u ?? '').replace(/^file:\/\/[^/]*/i, 'file://'), { url: true });
+
+  // ---------- 215: addresses and paths in plain text (the terminal, code) ----------
+  const count = (t, c) => t.split(c).length - 1;
+  /** Cuts what belongs to the sentence, not to the address / path: punctuation, a bracket that was not opened in it. */
+  function trimTail(t) {
+    for (;;) {
+      const n = t.replace(/[.,;:!?*…”’»]+$/, '');
+      const c = n[n.length - 1];
+      const o = { ')': '(', ']': '[', '}': '{' }[c];
+      const r = o && count(n, c) > count(n, o) ? n.slice(0, -1) : n;
+      if (r === t) return t;
+      t = r;
+    }
+  }
+  /** http(s) addresses in a text → [{ start, end, url }]. */
+  function urlSpans(text) {
+    const out = [];
+    for (const m of String(text ?? '').matchAll(/https?:\/\/[^\s<>"'`─-╿\0]+/gi)) {
+      const url = trimTail(m[0]);
+      if (SAFE_URL.test(url) && /^https?:\/\/[^/?#]/i.test(url)) out.push({ start: m.index, end: m.index + url.length, url });
+    }
+    return out;
+  }
+  // in a terminal / code a segment may also hold brackets and the like: app/(group)/[id]/page.tsx, My\ File.pdf
+  const TC = `(?:[${PC}()\\[\\]{}&#!$]|\\\\ )`;
+  const TERM_PATH = new RegExp(
+    [
+      String.raw`(file:\/\/[^\s<>"'\x60\0]+)`,
+      String.raw`(["'\x60])((?:~?\/|\.\/|[\p{L}\p{N}_@.])[^"'\x60\0]*?)(:\d+(?::\d+)?)?\2`,
+      `(?<![\\p{L}\\p{N}\\p{M}_/~.%:<\\-])(~?\\/${TC}(?:${TC}|\\/)*|(?:\\.\\/)?[\\p{L}\\p{N}\\p{M}_@.\\-]+\\/(?:${TC}|\\/)*)(:\\d+(?::\\d+)?)?`,
+    ].join('|'),
+    'gu',
+  );
+  const unescape_ = (p) => p.replace(/\\ /g, ' ');
+  const REL_PATH = /^(?:\.\/)?[^/~][^\0]*\/[^/\0]*\.(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{1,8}$/; // relative: always with an extension
+  const noDots = (p) => !p.replace(/^\.\//, '').split('/').some((x) => x === '.' || x === '..' || x === '');
+  /** text → a path to look for ('/…', '~/…' or 'src/…', no trailing slash), or null. */
+  function asPath(raw) {
+    const p = unescape_(raw).replace(/(?<=[^/~])\/$/, '');
+    if (p.length > 1024 || !noDots(p.replace(/^~?\//, ''))) return null;
+    if (/^~?\//.test(p)) return pathish(p) ? p : null;
+    return REL_PATH.test(p) ? p.replace(/^\.\//, '') : null;
+  }
+  /**
+   * What may be a link in a line of a terminal or of code, left to right: { start, end, url } or
+   * { start, end, path, alts: [{ end, path }] } – alts: the same path read on over spaces ("/Users/me/My File.pdf"). A path
+   * here is only a candidate: it becomes a link once the file is there (the caller asks).
+   */
+  function textLinks(text) {
+    let t = String(text ?? '');
+    const out = urlSpans(t);
+    for (const u of out) t = t.slice(0, u.start) + '\0'.repeat(u.end - u.start) + t.slice(u.end);
+    TERM_PATH.lastIndex = 0;
+    for (let m = TERM_PATH.exec(t); m; m = TERM_PATH.exec(t)) {
+      const at = m.index;
+      if (m[1]) {
+        const raw = trimTail(m[1]);
+        const path = fileUrlPath(raw);
+        if (path) out.push({ start: at, end: at + raw.length, path, alts: [] });
+        continue;
+      }
+      if (m[2]) {
+        const path = /^\s|\s$|\s~?\//.test(m[3]) || (/\s/.test(m[3]) && !/^~?\//.test(m[3])) ? null : asPath(m[3]);
+        if (path) out.push({ start: at + 1, end: at + m[0].length - 1, path, alts: [] });
+        else TERM_PATH.lastIndex = at + 1; // quotes around something else ('see /a/b.js'): looked into again
+        continue;
+      }
+      const raw = m[6] ? m[5] : trimTail(m[5]);
+      const path = asPath(raw);
+      const alts = [];
+      if (!m[6] && raw === m[5] && /^~?\//.test(raw)) {
+        let end = at + raw.length;
+        for (let k = 0; k < 6 && alts.length < 3; k++) {
+          const w = WORD_ON.exec(t.slice(end, end + 200));
+          if (!w || /^ ~?\//.test(w[0])) break;
+          const cut = trimTail(w[0]);
+          const whole = t.slice(at, end + cut.length);
+          const p = /\.\d+$/.test(whole) || !HAS_EXT.test(whole) ? null : asPath(whole);
+          if (p) alts.push({ end: end + cut.length + (cut === w[0] ? LINE_ON.exec(t.slice(end + cut.length))[0].length : 0), path: p });
+          if (cut !== w[0]) break;
+          end += w[0].length;
+        }
+      }
+      if (path || alts.length) out.push({ start: at, end: at + raw.length + (m[6] || '').length, path, alts });
+    }
+    return out.sort((a, b) => a.start - b.start);
+  }
+  const WORD_ON = new RegExp(`^ (?:${TC}|\\/)+`, 'u');
+  const LINE_ON = new RegExp(`^${LINE_SRC}`);
+  /** Absolute paths in the code blocks of a message (its links there) – no relative ones, no reading on over spaces. */
+  const blockPaths = (text) =>
+    mdBlocks(text)
+      .filter((b) => b.t === 'code')
+      .flatMap((b) => codeLinks(b.text).filter((l) => l.path).map((l) => l.path));
+  const MAX_BLOCK_LINKS = 60;
+  /** The addresses and absolute paths of a code block: { start, end, url } | { start, end, path }, at most MAX_BLOCK_LINKS. */
+  function codeLinks(text) {
+    const src = String(text ?? '');
+    if (src.length > MAX_HL) return [];
+    const out = [];
+    let at = 0;
+    for (const line of src.split('\n')) {
+      if (line.length < 4000) for (const l of textLinks(line)) if (l.url || /^~?\//.test(l.path || '')) out.push({ start: at + l.start, end: at + l.end, ...(l.url ? { url: l.url } : { path: l.path }) });
+      if (out.length >= MAX_BLOCK_LINKS) return out.slice(0, MAX_BLOCK_LINKS);
+      at += line.length + 1;
+    }
+    return out;
+  }
+
+  // the inline rules, in order; BARE_AT stands for a bare path with its line number (PATH_SRC)
+  const INLINE_SRC = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(!?\[([^\]\n]+)\]\((<[^>\n]+>|[^\s)]+)\))|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])|((?<![\w*])\*[^*\s](?:[^*\n]*[^*\s])?\*(?![\w*]))|(~~[^~\s](?:[^~\n]*[^~\s])?~~)|(<[bB][rR]\s*\/?>)|((?<![\p{L}\p{N}\p{M}_/~.:%-])(?:file:\/\/[^\s<>()"'`\]]*[^\s<>()"'`\].,;:!?]|(?<!<)BARE_AT(?![\p{L}\p{N}\p{M}_/])))/gu;
+  const INLINE_RE = new RegExp(INLINE_SRC.source.replace('BARE_AT', () => `${PATH_SRC}\\/?${LINE_SRC}`), 'gu');
   /**
    * Inline parts: strings and { t: 'code' | 'b' | 'i' | 's' | 'a', text, href?, parts? } and { t: 'br' } – href only
    * http(s). b / i / s carry `parts` (code and links inside bold, 078); `text` stays the plain inner text.
@@ -246,7 +371,7 @@
   function mdInline(s, depth = 0) {
     const out = [];
     // *italic*: no space right inside the stars ("*.js and *.ts" stays as it is)
-    const re = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(!?\[([^\]\n]+)\]\((<[^>\n]+>|[^\s)]+)\))|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])|((?<![\w*])\*[^*\s](?:[^*\n]*[^*\s])?\*(?![\w*]))|(~~[^~\s](?:[^~\n]*[^~\s])?~~)|(<[bB][rR]\s*\/?>)|((?<![\w/~.:%-])(?:file:\/\/[^\s<>()"'`\]]*[^\s<>()"'`\].,;:!?]|~?\/(?:[\w@%+=,.~-]+\/)*[\w@%+=,~-][\w@%+=,.~-]*\.[A-Za-z0-9]{1,8}(?![\w/])))/g;
+    const re = new RegExp(INLINE_RE);
     let last = 0;
     let m;
     s = String(s ?? '');
@@ -255,7 +380,7 @@
       if (m.index > last) out.push(s.slice(last, m.index));
       if (m[1]) {
         const code = m[1].slice(1, -1);
-        const p = filePathOf(code.replace(/:\d+(?::\d+)?$/, ''));
+        const p = filePathOf(unescape_(code.trim()).replace(/:\d+(?::\d+)?$/, '').replace(/(?<=[^/~])\/$/, ''));
         out.push(p ? { t: 'code', text: code, path: p } : { t: 'code', text: code });
       } else if (m[2]) out.push(wrap('b', m[2].slice(2, -2)));
       else if (m[3]) {
@@ -267,8 +392,13 @@
       else if (m[8]) out.push(wrap('s', m[8].slice(2, -2)));
       else if (m[9]) out.push({ t: 'br' });
       else {
-        const p = filePathOf(m[10], { url: /^file:/i.test(m[10]) });
-        out.push(p ? { t: 'file', text: m[10], path: p } : m[10]);
+        const url = /^file:/i.test(m[10]);
+        const p = filePathOf(url ? m[10] : m[10].replace(/:\d+(?::\d+)?$/, '').replace(/(?<=[^/~])\/$/, ''), { url });
+        if (!p) {
+          if (last < m.index) out.pop(); // not a path: stays a part of the text around it
+          continue;
+        }
+        out.push({ t: 'file', text: m[10], path: p, ...(p === m[10] || url ? {} : { bare: true }) });
       }
       last = re.lastIndex;
     }
@@ -397,7 +527,7 @@
     return blocks;
   }
 
-  const v = { langOf, tokens, highlight, parseDiff, foldLines, wordDiff, mdInline, mdBlocks, filePathOf, linkedPaths, MAX_HL, CLASSES };
+  const v = { langOf, tokens, highlight, parseDiff, foldLines, wordDiff, mdInline, mdBlocks, filePathOf, fileUrlPath, linkedPaths, urlSpans, textLinks, codeLinks, blockPaths, MAX_HL, CLASSES };
   if (typeof module === 'object' && module.exports) module.exports = v;
   root.zbView = v;
 })(typeof window !== 'undefined' ? window : globalThis);

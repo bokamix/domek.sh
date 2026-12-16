@@ -52,10 +52,10 @@ process.env.CCS_NO_PTY = '1';
 process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude');
 process.env.HERMES_HOME = path.join(tmp, 'hermes');
 
-const J = await import('../src/journal.js');
-const { saveConfig } = await import('../src/config.js');
-const { saveRun, dataDir } = await import('../src/store.js');
-const { projectTimeline } = await import('../src/history-search.js');
+const J = await import('../src/sessions/journal.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { saveRun, dataDir } = await import('../src/core/store.js');
+const { projectTimeline } = await import('../src/sessions/history-search.js');
 
 const keep = setInterval(() => {}, 1000); // the fakes are detached (unref) – hold the event loop
 after(() => {
@@ -240,9 +240,9 @@ test('Hermes as the writer: its input is cut shorter (no cost flag of its own)',
 
 test('API: journalBackfill over serve – start (the lock owner runs it), progress in journalTimeline, stop', async () => {
   J._resetJournalThrottle();
-  const { registerProject } = await import('../src/registry.js');
-  const { Hub } = await import('../src/hub.js');
-  const { startServer } = await import('../src/serve.js');
+  const { registerProject } = await import('../src/core/registry.js');
+  const { Hub } = await import('../src/core/hub.js');
+  const { startServer } = await import('../src/server/serve.js');
   const dir = project();
   for (const d of [1, 2]) session(dir, noon(d), `api day ${d}`);
   fs.writeFileSync(path.join(dataDir(dir), 'journal-state.json'), JSON.stringify({ lastAttemptAt: new Date().toISOString() })); // no regular entry meanwhile

@@ -1,24 +1,24 @@
 // Terminal UI (Ink). No JSX – h = React.createElement.
 import React, { useState, useEffect, useMemo } from 'react';
 import { render, Box, Text, useInput, useApp, useStdout } from 'ink';
-import TextInput from './input.js';
+import TextInput from './core/input.js';
 import { adapterOf } from './agents/index.js';
 import os from 'node:os';
-import { parseSchedule, describeSchedule, formatWhen, formatDateTime, nextRun } from './schedule.js';
+import { parseSchedule, describeSchedule, formatWhen, formatDateTime, nextRun } from './core/schedule.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { cloneSchedule } from './clone.js';
-import { upsertSchedule, removeSchedule, setEnabled, PERMISSION_MODES, CONFIG_NAME, MODEL_ALIASES, TASK_AGENTS, AGENT_LABELS, configPath, saveConfig, emptyConfig, updateConfig, configLocation } from './config.js';
-import { registerProject, unregisterProject, approveProject, defaultCommand, commandExists, canon, fileConfig, isTrivialConfig, projectApproval, agentItems } from './registry.js';
-import { approvalView, approvalLines, plain } from './approval-view.js';
-import { projectStats, sortByActivity, outcome } from './hub.js';
-import { listRuns, readStream, deleteRun, markStopRequested } from './store.js';
-import { uploadedFiles, removeTaskFiles } from './taskfiles.js';
-import { stopRun, resumeCommand, copyToClipboard, openInNewWindow, openInTerminal, commandParts } from './runner.js';
-import { installSkill, addWithClaudePrompt, improveWithClaudePrompt, ADD_WITH_CLAUDE_ARGS } from './skill.js';
-import { daemonPid } from './daemon.js';
-import { checkForUpdate, dismissUpdate } from './update.js';
-import { transcriptLines, wrap } from './transcript.js';
+import { cloneSchedule } from './core/clone.js';
+import { upsertSchedule, removeSchedule, setEnabled, PERMISSION_MODES, CONFIG_NAME, MODEL_ALIASES, TASK_AGENTS, AGENT_LABELS, configPath, saveConfig, emptyConfig, updateConfig, configLocation } from './core/config.js';
+import { registerProject, unregisterProject, approveProject, defaultCommand, commandExists, canon, fileConfig, isTrivialConfig, projectApproval, agentItems } from './core/registry.js';
+import { approvalView, approvalLines, plain } from './guards/approval-view.js';
+import { projectStats, sortByActivity, outcome } from './core/hub.js';
+import { listRuns, readStream, deleteRun, markStopRequested } from './core/store.js';
+import { uploadedFiles, removeTaskFiles } from './files/taskfiles.js';
+import { stopRun, resumeCommand, copyToClipboard, openInNewWindow, openInTerminal, commandParts } from './sessions/runner.js';
+import { installSkill, addWithClaudePrompt, improveWithClaudePrompt, ADD_WITH_CLAUDE_ARGS } from './guards/skill.js';
+import { daemonPid } from './server/daemon.js';
+import { checkForUpdate, dismissUpdate } from './server/update.js';
+import { transcriptLines, wrap } from './sessions/transcript.js';
 
 const h = React.createElement;
 const SPIN = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];

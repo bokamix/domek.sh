@@ -8,8 +8,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { projectConfigPath as cfgPathOf } from '../src/migrate.js'; // the config may be in ~/.domek/projects/
-import { projectDataPath as dataPathOf } from '../src/migrate.js'; // the data folder may be in ~/.domek/projects/
+import { projectConfigPath as cfgPathOf } from '../src/core/migrate.js'; // the config may be in ~/.domek/projects/
+import { projectDataPath as dataPathOf } from '../src/core/migrate.js'; // the data folder may be in ~/.domek/projects/
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ccs-clone-')));
@@ -25,13 +25,13 @@ process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude-config');
 process.env.HERMES_HOME = path.join(tmp, 'hermes-home');
 process.env.CCS_SKILLS_DIR = path.join(tmp, 'skills');
 
-const { saveConfig, loadConfig, normalize } = await import('../src/config.js');
-const { registerProject, projectApproval, fileCommandSignature } = await import('../src/registry.js');
-const { cloneSchedule, copyName } = await import('../src/clone.js');
-const { ensureHook, getHook } = await import('../src/hooks.js');
-const { Hub } = await import('../src/hub.js');
+const { saveConfig, loadConfig, normalize } = await import('../src/core/config.js');
+const { registerProject, projectApproval, fileCommandSignature } = await import('../src/core/registry.js');
+const { cloneSchedule, copyName } = await import('../src/core/clone.js');
+const { ensureHook, getHook } = await import('../src/server/hooks.js');
+const { Hub } = await import('../src/core/hub.js');
 const data = await import('../src/appdata.js');
-const { startServer } = await import('../src/serve.js');
+const { startServer } = await import('../src/server/serve.js');
 
 const SRC_TASK = {
   id: 'nightly',

@@ -15,8 +15,8 @@ process.env.CCS_HOME = path.join(tmp, 'home');
 process.env.CCS_NO_DISCOVERY = '1';
 process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude'); // never the real ~/.claude
 
-const { fromClaudeTranscript } = await import('../src/session.js');
-const { chatEntries } = await import('../src/chat.js');
+const { fromClaudeTranscript } = await import('../src/sessions/session.js');
+const { chatEntries } = await import('../src/sessions/chat.js');
 
 const ctx = { window: {} };
 vm.runInNewContext(fs.readFileSync(path.join(root, 'desktop/renderer/term-kit.js'), 'utf8'), ctx);

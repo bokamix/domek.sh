@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { projectDataPath as dataPathOf, projectOutboxPath } from '../src/migrate.js'; // the data folder may be in ~/.domek/projects/
+import { projectDataPath as dataPathOf, projectOutboxPath } from '../src/core/migrate.js'; // the data folder may be in ~/.domek/projects/
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zb-hio-')));
 const argvLog = path.join(tmp, 'argv.log');
@@ -81,11 +81,11 @@ process.env.CLAUDE_CONFIG_DIR ||= path.join(tmp, 'claude-config');
 process.env.CCS_NO_PTY = '1';
 process.env.CCS_SKILLS_DIR = path.join(tmp, 'skills');
 
-const { saveConfig } = await import('../src/config.js');
-const io = await import('../src/io.js');
-const { Engine } = await import('../src/engine.js');
-const { listRuns, readStream } = await import('../src/store.js');
-const ioApi = await import('../src/io-api.js');
+const { saveConfig } = await import('../src/core/config.js');
+const io = await import('../src/mcp/io.js');
+const { Engine } = await import('../src/core/engine.js');
+const { listRuns, readStream } = await import('../src/core/store.js');
+const ioApi = await import('../src/mcp/io-api.js');
 
 const keep = setInterval(() => {}, 1000); // the agent process is unref'd – hold the event loop
 after(() => {

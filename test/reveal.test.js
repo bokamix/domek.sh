@@ -21,11 +21,11 @@ const fake = path.join(tmp, 'fake-open.sh');
 fs.writeFileSync(fake, `#!/bin/sh\nprintf '%s|%s\\n' "$1" "$2" >> '${log}'\n`, { mode: 0o755 });
 process.env.ZENOBLUE_REVEAL_CMD = fake;
 
-const { saveConfig } = await import('../src/config.js');
-const { registerProject } = await import('../src/registry.js');
-const { Hub } = await import('../src/hub.js');
-const { startServer } = await import('../src/serve.js');
-const { isLocalAddress, isLocalRequest } = await import('../src/reveal.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { registerProject } = await import('../src/core/registry.js');
+const { Hub } = await import('../src/core/hub.js');
+const { startServer } = await import('../src/server/serve.js');
+const { isLocalAddress, isLocalRequest } = await import('../src/files/reveal.js');
 
 const proj = path.join(tmp, 'proj');
 fs.mkdirSync(path.join(proj, 'sub'), { recursive: true });

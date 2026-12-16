@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { projectOutboxPath } from '../src/migrate.js';
+import { projectOutboxPath } from '../src/core/migrate.js';
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zb-codex-')));
 const argvLog = path.join(tmp, 'argv.log');
@@ -75,17 +75,17 @@ delete process.env.CODEX_API_KEY;
 process.env.CCS_NO_PTY = '1';
 process.env.CCS_SKILLS_DIR = path.join(tmp, 'skills');
 
-const { Engine } = await import('../src/engine.js');
-const { saveConfig, normalize, TASK_AGENTS, AGENTS, CHAT_AGENTS, reviewAgentFor, mainAgentOf } = await import('../src/config.js');
-const { listRuns, readStream, applyResult, codexTokens, CODEX_LOGIN_HINT, runFile, dataDir } = await import('../src/store.js');
-const { resumeCommand, noSessionReason, codexArgs } = await import('../src/runner.js');
-const { transcriptLines } = await import('../src/transcript.js');
-const { codexBilling } = await import('../src/billing.js');
-const { runUsage, billingClass } = await import('../src/usage.js');
+const { Engine } = await import('../src/core/engine.js');
+const { saveConfig, normalize, TASK_AGENTS, AGENTS, CHAT_AGENTS, reviewAgentFor, mainAgentOf } = await import('../src/core/config.js');
+const { listRuns, readStream, applyResult, codexTokens, CODEX_LOGIN_HINT, runFile, dataDir } = await import('../src/core/store.js');
+const { resumeCommand, noSessionReason, codexArgs } = await import('../src/sessions/runner.js');
+const { transcriptLines } = await import('../src/sessions/transcript.js');
+const { codexBilling } = await import('../src/core/billing.js');
+const { runUsage, billingClass } = await import('../src/core/usage.js');
 const { adapterOf, sessionAgentOk, agentList } = await import('../src/agents/index.js');
-const { sessionPlan } = await import('../src/session.js');
-const io = await import('../src/io.js');
-const ioApi = await import('../src/io-api.js');
+const { sessionPlan } = await import('../src/sessions/session.js');
+const io = await import('../src/mcp/io.js');
+const ioApi = await import('../src/mcp/io-api.js');
 const { FORM_OPTIONS, sessionSpec, missingRunHint } = await import('../src/appdata.js');
 
 const keep = setInterval(() => {}, 1000); // the agent process is unref'd – hold the event loop
@@ -207,7 +207,7 @@ test('not signed in: turn.failed with a 401 → error with a sign-in hint; the t
 });
 
 test('codexHome: $CODEX_HOME, else ~/.codex', async () => {
-  const { codexHome } = await import('../src/billing.js');
+  const { codexHome } = await import('../src/core/billing.js');
   assert.equal(codexHome({}), path.join(os.homedir(), '.codex'));
   assert.equal(codexHome({ CODEX_HOME: '/x/y' }), '/x/y');
 });

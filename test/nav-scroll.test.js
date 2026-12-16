@@ -9,9 +9,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readRendererApp } from './_renderer-src.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const app = fs.readFileSync(path.join(root, 'desktop/renderer/app.js'), 'utf8');
+const app = readRendererApp(root);
 const fnBody = (name) => {
   const i = app.indexOf(`function ${name}(`);
   assert.ok(i >= 0, `${name} exists`);
@@ -66,7 +67,7 @@ test('the tab bar is patched; a tab whose label held the rename field is never k
 test('the status dot and the warning lines in the column foot stay the same nodes', () => {
   const s = fnBody('renderStatus');
   assert.match(s, /dot\.dataset\.keep = 'stat-dot'/);
-  assert.match(s, /patchKids\(\$\('sideStatus'\), \[dot, pop\]\)/);
+  assert.match(s, /patchKids\(\$\('sideStatus'\), \[dot\]\)/);
   assert.match(s, /patchKids\(\$\('sideWarn'\)/);
-  assert.match(s, /querySelector\('\.stat-dot'\) \|\| dot\)\.getBoundingClientRect/, 'the popover is placed by the dot on the page');
+  assert.match(fnBody('placeStatusPop'), /liveDot\(\)\?\.getBoundingClientRect/, 'the popover is placed by the dot on the page');
 });

@@ -17,8 +17,8 @@ process.env.CCS_NO_AUTO_DAEMON = '1';
 process.env.CCS_CLAUDE_BIN = path.join(tmp, 'no-claude');
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
-const ntfy = await import('../src/ntfy.js');
-const { itemEvent } = await import('../src/inbox-events.js');
+const ntfy = await import('../src/notify/ntfy.js');
+const { itemEvent } = await import('../src/notify/inbox-events.js');
 
 /** A fake ntfy server: records every published JSON message. */
 async function fakeNtfy(status = 200) {
@@ -214,10 +214,10 @@ test('channel: disabled → nothing sent; enabled → JSON to the server root wi
 
 test('zenobot serve: a terminal approval → push to the fake ntfy → Approve without a cookie → decided; replay, Deny, GET refused', async () => {
   const fake = await fakeNtfy();
-  const { Hub } = await import('../src/hub.js');
-  const { registerProject } = await import('../src/registry.js');
-  const { startServer } = await import('../src/serve.js');
-  const ap = await import('../src/approve.js');
+  const { Hub } = await import('../src/core/hub.js');
+  const { registerProject } = await import('../src/core/registry.js');
+  const { startServer } = await import('../src/server/serve.js');
+  const ap = await import('../src/guards/approve.js');
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(tmp, 'proj-')));
   registerProject(dir, { approve: true });
   const hub = new Hub({ mode: 'serve' }).start();

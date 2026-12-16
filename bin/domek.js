@@ -4,30 +4,30 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { Engine } from '../src/engine.js';
-import { findProjectDir, loadConfig, saveConfig, emptyConfig, configPath, upsertSchedule, CONFIG_NAME, isKnownModel, MODEL_ALIASES, moveConfig, configLocation } from '../src/config.js';
-import { listRuns, dataDir, dataPath, listGlobalRuns } from '../src/store.js';
-import { resumeSession, resumeCommand, commandParts, noSessionReason } from '../src/runner.js';
-import { installSkill, uninstallSkill, skillStatus, skillPath, addWithClaudePrompt, ADD_WITH_CLAUDE_ARGS } from '../src/skill.js';
-import { Hub, projectStats, sortByActivity } from '../src/hub.js';
-import { assistantDir } from '../src/assistant-env.js';
-import { registerProject, listProjects, defaultCommand, commandExists, homeDir, canon, approveProject, projectApproval, fileConfig } from '../src/registry.js';
-import { approvalView, approvalLines } from '../src/approval-view.js';
-import { PERMISSION_MODES, EFFORTS, TASK_AGENTS, AGENT_LABELS } from '../src/config.js';
-import { adoptAgentPaths } from '../src/agents.js';
+import { Engine } from '../src/core/engine.js';
+import { findProjectDir, loadConfig, saveConfig, emptyConfig, configPath, upsertSchedule, CONFIG_NAME, isKnownModel, MODEL_ALIASES, moveConfig, configLocation } from '../src/core/config.js';
+import { listRuns, dataDir, dataPath, listGlobalRuns } from '../src/core/store.js';
+import { resumeSession, resumeCommand, commandParts, noSessionReason } from '../src/sessions/runner.js';
+import { installSkill, uninstallSkill, skillStatus, skillPath, addWithClaudePrompt, ADD_WITH_CLAUDE_ARGS } from '../src/guards/skill.js';
+import { Hub, projectStats, sortByActivity } from '../src/core/hub.js';
+import { assistantDir } from '../src/sessions/assistant-env.js';
+import { registerProject, listProjects, defaultCommand, commandExists, homeDir, canon, approveProject, projectApproval, fileConfig } from '../src/core/registry.js';
+import { approvalView, approvalLines } from '../src/guards/approval-view.js';
+import { PERMISSION_MODES, EFFORTS, TASK_AGENTS, AGENT_LABELS } from '../src/core/config.js';
+import { adoptAgentPaths } from '../src/agents/agents.js';
 import { adapterOf } from '../src/agents/index.js';
-import { discoverProjects } from '../src/discover.js';
-import { ensureDaemon, daemonPid, claimDaemon, releaseDaemon, stopDaemon, ensureServe, stopAutoServe, autoServePidFile } from '../src/daemon.js';
-import { watchCode, recordProcess, runningProcesses, supervised, respawnSelf, startStamp, diskStamp, codeStale } from '../src/codestamp.js';
-import { startAutoUpdates } from '../src/auto-update.js';
-import { servePort, turnOffAutoEndOnce } from '../src/config.js';
-import { findServer } from '../src/session-host.js';
-import { describeSchedule, formatWhen, nextRun, parseSchedule } from '../src/schedule.js';
-import { cloneSchedule } from '../src/clone.js';
-import { envVar, envPair, APP_NAME, CMD, LAUNCHD_LABEL, LEGACY_LAUNCHD_LABELS, PROJECT_DIRS } from '../src/brand.js';
-import { migrationNotes } from '../src/migrate.js';
-import { cleanAgentEnv } from '../src/agent-env.js';
-import { initDiag } from '../src/diag.js';
+import { discoverProjects } from '../src/core/discover.js';
+import { ensureDaemon, daemonPid, claimDaemon, releaseDaemon, stopDaemon, ensureServe, stopAutoServe, autoServePidFile } from '../src/server/daemon.js';
+import { watchCode, recordProcess, runningProcesses, supervised, respawnSelf, startStamp, diskStamp, codeStale } from '../src/server/codestamp.js';
+import { startAutoUpdates } from '../src/server/auto-update.js';
+import { servePort, turnOffAutoEndOnce } from '../src/core/config.js';
+import { findServer } from '../src/sessions/session-host.js';
+import { describeSchedule, formatWhen, nextRun, parseSchedule } from '../src/core/schedule.js';
+import { cloneSchedule } from '../src/core/clone.js';
+import { envVar, envPair, APP_NAME, CMD, LAUNCHD_LABEL, LEGACY_LAUNCHD_LABELS, PROJECT_DIRS } from '../src/core/brand.js';
+import { migrationNotes } from '../src/core/migrate.js';
+import { cleanAgentEnv } from '../src/agents/agent-env.js';
+import { initDiag } from '../src/server/diag.js';
 
 // Flags that take a value always consume the next argument (so --prompt "--verbose please" stays text);
 // --key=value splits on the FIRST "=" only (values may contain "=").
@@ -220,7 +220,7 @@ async function tui() {
       // Ink is gone: git/npm print straight to this terminal, then domek ends (the new code needs a fresh start).
       hub.stop();
       process.stdout.write('\x1b[2J\x1b[H▶ Updating domek.sh …\n\n');
-      const { runUpdate } = await import('../src/update.js');
+      const { runUpdate } = await import('../src/server/update.js');
       const r = await runUpdate({ dir: appDir() });
       console.log(`\n${r.message}`);
       // every daemon / serve still on the old code is stopped; the next domek / the app starts fresh ones
@@ -340,8 +340,8 @@ function printProcessVersions(pids = []) {
 /** domek serve – the app UI in a browser + the schedules of all projects (like the daemon, same locks). */
 async function serve() {
   adoptAgentPaths(); // 051
-  const { startServer, serveToken, isLoopback, tailscaleAddresses, DEFAULT_PORT, listSessions, revokeSession, rotateServeToken } = await import('../src/serve.js');
-  const { createPairCode } = await import('../src/serve-auth.js');
+  const { startServer, serveToken, isLoopback, tailscaleAddresses, DEFAULT_PORT, listSessions, revokeSession, rotateServeToken } = await import('../src/server/serve.js');
+  const { createPairCode } = await import('../src/server/serve-auth.js');
   const sub = pos[1];
   if (sub === 'rotate-token' || flags['rotate-token']) {
     const r = rotateServeToken();
@@ -366,7 +366,7 @@ async function serve() {
   }
   // 128 (P2-8): a one-time pairing link for a phone / another computer – the master token never goes into a remote URL
   if (sub === 'pair' || flags.pair) {
-    const { pairingInfo } = await import('../src/tailscale.js');
+    const { pairingInfo } = await import('../src/server/tailscale.js');
     const pHost = typeof flags.host === 'string' ? flags.host : '127.0.0.1';
     const pPort = flags.port === undefined ? servePort() ?? DEFAULT_PORT : Number(flags.port);
     let tok;
@@ -592,7 +592,7 @@ async function runCmd() {
 
 /** domek hook url|rotate|test <id> – the webhook address of a task (token in ~/.domek/hooks.json). */
 async function hookCmd() {
-  const { ensureHook, rotateHook, hookUrl, hooksAddress, urlHost } = await import('../src/hooks.js');
+  const { ensureHook, rotateHook, hookUrl, hooksAddress, urlHost } = await import('../src/server/hooks.js');
   const [sub, id, file] = [pos[1], pos[2], pos[3]];
   if (!['url', 'rotate', 'test'].includes(sub) || !id) return fail('usage: domek hook url <task-id>          print the webhook address (creates the token)\n       domek hook rotate <task-id>       new token – the old address stops working\n       domek hook test <task-id> [file]  send a test request (file = body, default {"test":true}) to the running daemon');
   const { schedules, config, error } = loadConfig(projectDir);
@@ -661,7 +661,7 @@ async function renameCmd() {
   const ref = pos[1];
   const name = pos[2];
   if (!ref || name === undefined || pos.length > 3) return fail(usage);
-  const { renameSession } = await import('../src/rename.js');
+  const { renameSession } = await import('../src/files/rename.js');
   let r;
   try {
     r = renameSession(projectDir, ref, name);
@@ -678,9 +678,9 @@ async function inboxCmd() {
   Lists what automations wait for: questions (request_input) and required outputs a run did not deliver.
   Answer a question with: domek answer <runId> <requestId|name> "<text>" | --choice <option> | --file <path>
   Chat approvals (mode ask) are answered in the app.`);
-  const { inboxItems } = await import('../src/io.js');
+  const { inboxItems } = await import('../src/mcp/io.js');
   const items = inboxItems({ projects: listProjects() }).filter((i) => i.type !== 'output'); // only what needs you
-  items.unshift(...(await import('../src/billing.js')).billingItems(listProjects())); // runs stopped for paid API
+  items.unshift(...(await import('../src/core/billing.js')).billingItems(listProjects())); // runs stopped for paid API
   if (flags.json) return console.log(JSON.stringify(items, null, 2));
   if (!items.length) return console.log('✔ Nothing waits for you.');
   const label = { input: '? needs your answer', missing_output: '✗ missing output', output: '● new output', paid_api: '$ paid API stopped' };
@@ -702,8 +702,8 @@ async function catchupCmd() {
   Every active session (as in Active of the app): state and since when, your last message, the agent's last answer,
   the last tool, what it waits for; a shell: the last lines of its screen. --ai: a short summary by a small model
   (Claude haiku) per session (shells are never sent to a model).`);
-  const c = await import('../src/catchup.js');
-  const { createRemoteTerms } = await import('../src/remote-terms.js');
+  const c = await import('../src/sessions/catchup.js');
+  const { createRemoteTerms } = await import('../src/sessions/remote-terms.js');
   const remote = createRemoteTerms();
   const hub = new Hub({ mode: 'list' });
   hub.sync(); // configs only – nothing starts
@@ -744,7 +744,7 @@ async function overviewCmd() {
   if (flags.help || flags.h) return console.log(`usage: domek overview [n] [--days N] [--filter all|scheduled|sessions] [--json]
   All projects at a glance: next runs (today${'/'}tomorrow, --days 1–14), per-project stats (24 h / 7 days, cost),
   what is active and waits in the Inbox, and the last n entries of the shared history (default 10; --json: 50).`);
-  const { overviewView } = await import('../src/overview.js');
+  const { overviewView } = await import('../src/core/overview.js');
   const hub = new Hub({ mode: 'list' });
   hub.sync(); // engines read the configs only – nothing starts, no lock
   const ov = overviewView(hub, { days: flags.days, filter: flags.filter, historyLimit: flags.n ?? pos[1] ?? (flags.json ? 50 : 10) });
@@ -790,7 +790,7 @@ async function answerCmd() {
   if (flags.help || flags.h) return console.log(usage);
   const [, runId, ref, text] = pos;
   if (!runId || !ref || pos.length > 4 || (text === undefined && typeof flags.choice !== 'string' && typeof flags.file !== 'string')) return fail(usage);
-  const io = await import('../src/io.js');
+  const io = await import('../src/mcp/io.js');
   if (!io.validRun(runId) || !io.readMeta(runId)) return fail(`✖ no such run "${runId}" (see domek inbox)`);
   const open = io.listRequests(runId).filter((r) => r.state === 'open' && !io.readAnswer(runId, r.id));
   const req = open.find((r) => r.id === ref) || open.find((r) => r.name === ref);
@@ -810,7 +810,7 @@ async function answerCmd() {
   const r = io.saveAnswer(runId, req.id, answer);
   if (!r.ok) return fail(`✖ ${r.error}`);
   const meta = io.readMeta(runId);
-  const run = (await import('../src/store.js')).readJson(path.join((await import('../src/migrate.js')).projectDataPath(meta.project), 'runs', `${runId}.json`));
+  const run = (await import('../src/core/store.js')).readJson(path.join((await import('../src/core/migrate.js')).projectDataPath(meta.project), 'runs', `${runId}.json`));
   console.log(`✔ answered${run?.status === 'waiting_input' ? ' – the scheduler continues the run (daemon or open app)' : run?.status === 'running' ? ' – the run goes on' : ''}`);
 }
 
@@ -824,7 +824,7 @@ async function filesCmd() {
   if (flags.help || flags.h) return console.log(usage);
   const [, id, sub, arg] = pos;
   if (!id || (sub && !['add', 'rm'].includes(sub)) || (sub && !arg) || pos.length > 4) return fail(usage);
-  const tf = await import('../src/taskfiles.js');
+  const tf = await import('../src/files/taskfiles.js');
   if (!tf.findTask(projectDir, id)) return fail(`✖ no task "${id}" in ${configPath(projectDir)}`);
   if (!sub) {
     const r = tf.taskFiles(projectDir, id);
@@ -833,7 +833,7 @@ async function filesCmd() {
     for (const f of r.uploaded) console.log(`  ${f.path}   (copied, ${f.size} B)`);
     return;
   }
-  const { setPinnedFiles, loadConfig: load } = await import('../src/config.js');
+  const { setPinnedFiles, loadConfig: load } = await import('../src/core/config.js');
   const pinned = load(projectDir).schedules.find((s) => s.id === id).files;
   if (sub === 'add') {
     const abs = path.resolve(arg);
@@ -1085,7 +1085,7 @@ async function projects() {
 /** domek skill install|uninstall|status [--agent claude|hermes|antigravity|all] – no --agent: Claude Code (status: all). */
 async function skill() {
   const sub = pos[1] || 'status';
-  const ag = await import('../src/agents.js');
+  const ag = await import('../src/agents/agents.js');
   const pick = ag.agentsFromFlag(flags.agent);
   if (pick?.error) return fail(`✖ ${pick.error}`);
   const HOW = { claude: 'In Claude Code: /domek, or just ask "run this every weekday at 9".', hermes: 'In Hermes: /domek, or just ask to schedule something.', antigravity: 'In Antigravity (agy): just ask to schedule something – agy loads the skill when it fits.' };
@@ -1127,7 +1127,7 @@ function version() {
 async function askUpdateModeOnce() {
   try {
     if (!process.stdin.isTTY || !process.stdout.isTTY) return;
-    const au = await import('../src/auto-update.js');
+    const au = await import('../src/server/auto-update.js');
     if (!au.shouldAsk(appDir())) return;
     const rl = (await import('node:readline/promises')).createInterface({ input: process.stdin, output: process.stdout });
     const ans = (await rl.question('Install domek.sh updates automatically (when nothing runs)? [Y/n] – change later: domek update --mode ')).trim().toLowerCase();
@@ -1140,8 +1140,8 @@ async function askUpdateModeOnce() {
 
 /** domek update – update the app; domek update --check – only say whether a newer version is out (no cache). */
 async function update() {
-  const { runUpdate, checkForUpdate, updateUrl } = await import('../src/update.js');
-  const au = await import('../src/auto-update.js');
+  const { runUpdate, checkForUpdate, updateUrl } = await import('../src/server/update.js');
+  const au = await import('../src/server/auto-update.js');
   // domek update --mode [auto|manual] – show / set how updates come (asked once at install or the first start)
   if (flags.mode) {
     const want = typeof flags.mode === 'string' ? flags.mode : pos[1];
@@ -1173,7 +1173,7 @@ async function update() {
  * (older code, child processes) is asked about in a terminal ([y/N]); without one it is left with a note.
  */
 async function stopOldCli({ filter = null, indent = '  ' } = {}) {
-  const { stopOldProcesses, stopLines, describeProcess } = await import('../src/oldprocs.js');
+  const { stopOldProcesses, stopLines, describeProcess } = await import('../src/server/oldprocs.js');
   const res = await stopOldProcesses({ filter });
   for (const l of stopLines({ ...res, risky: [] })) console.log(indent + l);
   if (res.stopped.some((p) => p.kind === 'daemon')) console.log(`${indent}(the background daemon starts again with domek / the app)`);
@@ -1199,7 +1199,7 @@ async function stopOldCli({ filter = null, indent = '  ' } = {}) {
 
 /** domek app – start the desktop app (Electron) detached from the terminal; --foreground keeps it attached. */
 async function appCmd() {
-  const { desktopDir, hasDisplay, electronBin, npmEnv, electronEnv, macBundle } = await import('../src/app.js');
+  const { desktopDir, hasDisplay, electronBin, npmEnv, electronEnv, macBundle } = await import('../src/server/app.js');
   const dir = desktopDir(appDir());
   if (!fs.existsSync(path.join(dir, 'package.json'))) return fail(`✖ no desktop app in ${dir} – update with: domek update`);
   if (!hasDisplay()) return fail('✖ no display (DISPLAY / WAYLAND_DISPLAY not set) – on a server use `domek serve` (the same UI in a browser)');
@@ -1252,7 +1252,7 @@ async function appCmd() {
 async function hermesCmd() {
   const usage = 'usage: domek hermes subagents       print the subagent limit of Hermes one-shot runs (tasks, chats)\n       domek hermes subagents <N>   set it (0–50, 0 = no limit; global for Hermes: hermes config set delegation.oneshot_max_children)';
   if (pos[1] !== 'subagents' || pos.length > 3) return fail(usage);
-  const { getSubagentLimit, setSubagentLimit, SUBAGENT_KEY } = await import('../src/hermes-config.js');
+  const { getSubagentLimit, setSubagentLimit, SUBAGENT_KEY } = await import('../src/agents/hermes-config.js');
   if (pos[2] == null) {
     const r = await getSubagentLimit();
     if (!r.ok) return fail(`✖ ${r.error}`);
@@ -1272,7 +1272,7 @@ async function hermesCmd() {
  * domek agents login <agent> – its interactive sign-in in this terminal.
  */
 async function agentsCmd() {
-  const ag = await import('../src/agents.js');
+  const ag = await import('../src/agents/agents.js');
   const ids = ag.AGENT_IDS();
   const usage = `usage: domek agents                     installed / signed in / version of each agent\n       domek agents install <agent> [--yes]   run the official installer (${ids.join(', ')})\n       domek agents login <agent>       sign in (interactive, in this terminal)`;
   const sub = pos[1] || 'status';
@@ -1332,7 +1332,7 @@ async function agentsCmd() {
 /** domek mcp [install] – the MCP server that lets agents run automations (src/control-mcp.js). */
 async function mcpCmd() {
   if (flags.project === true) return fail('✖ --project needs a path');
-  const { mcpCommand } = await import('../src/control-mcp.js');
+  const { mcpCommand } = await import('../src/mcp/control-mcp.js');
   const dir = flags.project ? path.resolve(flags.project) : projectDir;
   process.exitCode = await mcpCommand({ sub: pos[1], flags, projectDir: dir, binPath: fileURLToPath(import.meta.url) });
   if (!pos[1] && !flags.help && !flags.h) setTimeout(() => process.exit(process.exitCode ?? 0), 400).unref(); // the client exited
@@ -1357,7 +1357,7 @@ domek context undo [--global] [--dir <project>]
   puts back the last change made by apply (only while nobody changed those files since)`);
   }
   if (sub === 'apply' || sub === 'undo') {
-    const ca = await import('../src/context-apply.js');
+    const ca = await import('../src/guards/context-apply.js');
     const where = flags.global ? null : projectDir; // null = the global layer
     if (sub === 'undo') {
       const r = ca.contextUndo(where);
@@ -1390,9 +1390,9 @@ domek context undo [--global] [--dir <project>]
     return console.log(`✓ applied – a copy is in ${r.backup} (domek context undo${flags.global ? ' --global' : ''} puts it back)`);
   }
   if (sub !== 'status') return fail(`✖ unknown: domek context ${sub} (see domek context --help)`);
-  const { scanContext, formatContext } = await import('../src/context.js');
+  const { scanContext, formatContext } = await import('../src/guards/context.js');
   const r = scanContext({ projectDir, global: !!flags.global });
-  const { APPLY_CODES, GLOBAL_APPLY_CODES } = await import('../src/context-apply.js');
+  const { APPLY_CODES, GLOBAL_APPLY_CODES } = await import('../src/guards/context-apply.js');
   console.log(flags.json ? JSON.stringify(r, null, 2) : formatContext(r, flags.global ? GLOBAL_APPLY_CODES : APPLY_CODES));
 }
 
@@ -1403,7 +1403,7 @@ domek context undo [--global] [--dir <project>]
  * recent errors out; --title / --what / --repro.
  */
 async function bugCmd() {
-  const br = await import('../src/bugreport.js');
+  const br = await import('../src/server/bugreport.js');
   if (flags.help || flags.h) {
     const send = br.sendReady(); // 199: --send is not promised until bugs.domek.sh is deployed
     return console.log(`domek bug [--title "…"] [--what "…"] [--repro "…"] [--no-errors] [--print${send ? ' | --send' : ''}]
@@ -1457,7 +1457,7 @@ async function featureCmd() {
   Nothing is sent by ${APP_NAME}: you read and submit the issue yourself.
   --print   print the text and the link only (no browser)`);
   }
-  const br = await import('../src/bugreport.js');
+  const br = await import('../src/server/bugreport.js');
   const str = (v) => (typeof v === 'string' ? v : '');
   const idea = str(flags.idea) || pos.slice(1).join(' ');
   if (!idea.trim()) return fail(`✖ describe the idea: ${CMD} feature --idea "…" [--title "…"]`);
@@ -1479,18 +1479,38 @@ async function featureCmd() {
   }
 }
 
+/** domek logs --messages – what was sent to agents from the app and did not arrive (src/sessions/message-log.js). */
+async function messagesCmd() {
+  const { messageLog, messageLogRemove } = await import('../src/sessions/message-track.js');
+  if (pos[1]) {
+    const r = pos[1] === 'rm' && pos[2] ? messageLogRemove(pos[2]) : { error: 'domek logs --messages rm <message id> (ids: --json)' };
+    return r.ok ? console.log('✓ removed') : fail(`✖ ${r.error}`);
+  }
+  const { parseSince } = await import('../src/server/diag.js');
+  const since = flags.since ? parseSince(flags.since === true ? '' : flags.since) : null;
+  if (flags.since && !since) return fail(`✖ --since: cannot read "${flags.since}" (e.g. 30m, 2h, 3d, 2026-12-05)`);
+  const r = await messageLog({ states: flags.all ? null : ['failed', 'unconfirmed', 'pending'], since: since ? since.getTime() : 0, limit: Number(flags.n) > 0 ? Number(flags.n) : 50 });
+  if (flags.json) return r.messages.forEach((m) => console.log(JSON.stringify(m)));
+  if (!r.messages.length) return console.log(flags.all ? '○ no messages logged' : '○ every message sent to an agent arrived');
+  const { formatMessage } = await import('../src/sessions/message-log.js');
+  for (const m of r.messages) console.log(formatMessage(m));
+}
+
 /** domek logs – local diagnostic logs (055): recent errors, --slow, --follow, --since, --json; export; path. */
 async function logsCmd() {
-  const diag = await import('../src/diag.js');
+  const diag = await import('../src/server/diag.js');
   const dir = diag.logsDir();
   const sub = pos[1];
   if (flags.help || flags.h) {
     return console.log(`domek logs [--all|--slow] [--since 2h|3d|<date>] [-n 50|--n 50] [--json] [--follow]
   recent errors (and warnings) from ${dir}; --slow: slow calls and the slowest methods (p50/p95);
   --all: every level; --since: from when (default 24 h; with --follow: now)
-domek logs export [--out file.tar.gz]   pack the logs folder (to read or send it)
+domek logs --messages [--all] [--since 3d] [-n 50] [--json]   messages sent to agents that did not arrive (--all: every one)
+domek logs --messages rm <id>           delete one, with its text
+domek logs export [--out file.tar.gz]   pack the logs folder (to read or send it; never the messages)
 domek logs path                         print the folder`);
   }
+  if (flags.messages) return messagesCmd();
   if (sub === 'path') return console.log(dir);
   if (sub === 'export') {
     const r = diag.exportLogs({ dir, out: typeof flags.out === 'string' ? flags.out : null });
@@ -1596,6 +1616,7 @@ function help() {
                                they differ – read only
   domek context apply <code> [--item X] [--yes]   preview (and with --yes apply) a proposed fix; context undo
   domek logs [--slow|--all] [--since 2h] [--json] [--follow]   local diagnostic logs: errors, slow calls
+  domek logs --messages [--all]   messages sent to agents that did not arrive (--all: every one)
   domek logs export [--out file.tar.gz] | path   pack the logs folder (~/.domek/logs) / print where it is
   domek bug [--print] [--no-errors]   report a bug: a masked report (version, system, recent errors) opened
                                as a new GitHub issue in the browser – you review and submit it (alias: domek report)
@@ -1624,7 +1645,7 @@ process.on('exit', () => {
 });
 
 // the first start after an update by the domek.sh-era updater adds the domek command (once; src/update.js)
-if (!fs.existsSync(path.join(homeDir(), '.commands-142'))) (await import('../src/update.js')).ensureCommandLinksOnce();
+if (!fs.existsSync(path.join(homeDir(), '.commands-142'))) (await import('../src/server/update.js')).ensureCommandLinksOnce();
 
 const commands = { tui, projects, skill, update, version, '--version': version, '-v': version, daemon, list, ls: list, history, runs: history, run: runCmd, resume: resumeCmd, rename: renameCmd, inbox: inboxCmd, overview: overviewCmd, catchup: catchupCmd, answer: answerCmd, files: filesCmd, hook: hookCmd, hooks: hookCmd, hermes: hermesCmd, agents: agentsCmd, add, clone: cloneCmd, init, location: locationCmd, launchd, serve, app: appCmd, mcp: mcpCmd, context: contextCmd, logs: logsCmd, bug: bugCmd, report: bugCmd, feature: featureCmd, help, '-h': help, '--help': help };
 // `domek claude [claude args]`, `domek hermes [args]`, `domek shell`, `domek attach [id]` (036): the arguments go to the agent
@@ -1633,7 +1654,7 @@ const rawArgs = process.argv.slice(2);
 // (108: CLI subcommand names – `domek hermes subagents` is a command of its own)
 const sessionCmd = ['claude', 'hermes', 'shell', 'attach'].includes(rawArgs[0]) && !(rawArgs[0] === 'hermes' && rawArgs[1] === 'subagents') ? rawArgs[0] : null;
 if (sessionCmd) {
-  const { sessionCommand } = await import('../src/attach-cli.js');
+  const { sessionCommand } = await import('../src/sessions/attach-cli.js');
   process.exitCode = await sessionCommand(sessionCmd, rawArgs.slice(1));
   process.exit(process.exitCode); // stdin was put in flowing mode – it would keep the process alive
 } else if ((flags.help || flags.h) && ['rename', 'inbox', 'overview', 'answer', 'files', 'mcp', 'context', 'logs', 'bug', 'report', 'feature'].includes(cmd)) await commands[cmd](); // its own usage

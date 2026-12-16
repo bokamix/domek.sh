@@ -53,11 +53,11 @@ process.env.CCS_SKILLS_DIR = path.join(tmp, 'skills');
 process.env.SHELL = '/bin/sh'; // never the user's ~/.zshrc
 delete process.env.CCS_NO_PTY;
 
-const { loadPty } = await import('../src/terminal.js');
-const { saveConfig } = await import('../src/config.js');
-const { listRuns } = await import('../src/store.js');
-const { addWithClaudePrompt } = await import('../src/skill.js');
-const { helperKind } = await import('../src/external.js');
+const { loadPty } = await import('../src/sessions/terminal.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { listRuns } = await import('../src/core/store.js');
+const { addWithClaudePrompt } = await import('../src/guards/skill.js');
+const { helperKind } = await import('../src/sessions/external.js');
 
 const keep = setInterval(() => {}, 1000);
 after(() => {
@@ -78,8 +78,8 @@ test('the add prompt asks for 2–4 proposals first and is still recognised as a
 });
 
 test('sessionSpec add / improve: the spec of a live session with a history entry', async () => {
-  const { Hub } = await import('../src/hub.js');
-  const { registerProject } = await import('../src/registry.js');
+  const { Hub } = await import('../src/core/hub.js');
+  const { registerProject } = await import('../src/core/registry.js');
   const { sessionSpec, helperSessionPlan } = await import('../src/appdata.js');
   const dir = fs.mkdtempSync(path.join(tmp, 'spec-'));
   saveConfig(dir, { schedules: [{ id: 'a', name: 'Task A', schedule: 'daily 9:00', prompt: 'p' }] });
@@ -112,10 +112,10 @@ test('sessionSpec add / improve: the spec of a live session with a history entry
 });
 
 test('zenobot serve: "With Claude" is a shared live session – the phone attaches and writes, no "outside" entry', { skip: loadPty() ? false : 'node-pty not available' }, async () => {
-  const { Hub } = await import('../src/hub.js');
-  const { registerProject } = await import('../src/registry.js');
-  const { startServer } = await import('../src/serve.js');
-  const { listExternal, knownSessionIds } = await import('../src/external.js');
+  const { Hub } = await import('../src/core/hub.js');
+  const { registerProject } = await import('../src/core/registry.js');
+  const { startServer } = await import('../src/server/serve.js');
+  const { listExternal, knownSessionIds } = await import('../src/sessions/external.js');
   const dir = fs.mkdtempSync(path.join(tmp, 'p-'));
   saveConfig(dir, { schedules: [] });
   registerProject(dir, { approve: true });

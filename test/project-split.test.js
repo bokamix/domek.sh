@@ -8,7 +8,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
-import { projectDataPath as dataPathOf } from '../src/migrate.js'; // the data folder may be in ~/.domek/projects/
+import { readRendererApp } from './_renderer-src.js';
+import { projectDataPath as dataPathOf } from '../src/core/migrate.js'; // the data folder may be in ~/.domek/projects/
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ccs-projsplit-')));
 process.env.CCS_HOME = path.join(tmp, 'home');
@@ -164,7 +165,7 @@ test('188 order: projects with sessions under them first (alphabetical), then th
 });
 
 test('119 TUI / `zenoblue projects`: sortByActivity – newest first, a tie / none → folder name', async () => {
-  const { sortByActivity } = await import('../src/hub.js');
+  const { sortByActivity } = await import('../src/core/hub.js');
   const st = [
     { dir: '/a/zeta' },
     { dir: '/a/old', lastActivity: ago(100) },
@@ -203,28 +204,30 @@ test('164: sessions under a project keep a fixed order (start time) – state an
   assert.equal(g.expanded, true);
   assert.equal(g.staleItems, undefined);
   assert.equal(g.freshItems, undefined);
-  const app = fs.readFileSync(new URL('../desktop/renderer/app.js', import.meta.url), 'utf8');
+  const app = readRendererApp();
   assert.equal(/older idle'|tree-idle-fold|sideTreeIdleOpen|freshItems|staleItems/.test(app), false, 'the sidebar has no older-idle fold');
 });
 
 test('wiring: script before app.js, served by serve and cached by the PWA; the sidebar uses it and remembers Show more', () => {
   const html = fs.readFileSync(new URL('../desktop/renderer/index.html', import.meta.url), 'utf8');
-  assert.ok(html.indexOf('project-split.js') > 0 && html.indexOf('project-split.js') < html.indexOf('src="app.js"'));
-  assert.match(fs.readFileSync(new URL('../src/serve.js', import.meta.url), 'utf8'), /'\/project-split\.js'/);
+  assert.match(html, /<script\s+type="module"\s+src="app\.js"><\/script>/);
+  assert.match(fs.readFileSync(new URL('../src/server/serve.js', import.meta.url), 'utf8'), /'\/project-split\.js'/);
   assert.match(fs.readFileSync(new URL('../desktop/renderer/pwa/sw.js', import.meta.url), 'utf8'), /'project-split\.js'/);
-  const app = fs.readFileSync(new URL('../desktop/renderer/app.js', import.meta.url), 'utf8');
+  const app = readRendererApp();
+  assert.ok(app.includes("import './project-split.js';"));
   assert.match(app, /zbProjSplit\.split\(/);
   assert.match(app, /zbProjSplit\.order\(ps, \{ withSessions \}\)/, '172 + 188: the sidebar is sorted – with sessions first, then alphabetically');
-  assert.match(app, /const withSessions = new Set\(\(act\?\.active \|\| \[\]\)\.filter\(\(a\) => !a\.home/, '188: the same sessions the tree draws');
+  assert.match(app, /const withSessions = new Set\(liveRows\(act\)\.filter\(\(a\) => !a\.home/, '188: the same sessions the tree draws');
+  assert.match(app, /groupByProject\(liveRows\(act\)\.filter\(\(a\) => !a\.home/, '219: … Active and the ones open in other terminals');
   assert.match(app, /setPref\?\.\('projShowAll'/, 'the expanded state is a pref (localStorage)');
   assert.match(app, /Show more \(\$\{cut\.more\}\)/);
 });
 
 test('data: lastActivity (runs and sessions, not missed runs), addedAt in the snapshot, inboxDirs in Active', async () => {
-  const { saveConfig } = await import('../src/config.js');
-  const { registerProject } = await import('../src/registry.js');
-  const { saveRun } = await import('../src/store.js');
-  const { projectStats, Hub } = await import('../src/hub.js');
+  const { saveConfig } = await import('../src/core/config.js');
+  const { registerProject } = await import('../src/core/registry.js');
+  const { saveRun } = await import('../src/core/store.js');
+  const { projectStats, Hub } = await import('../src/core/hub.js');
   const { snapshot, activeView } = await import('../src/appdata.js');
   const dir = fs.mkdtempSync(path.join(tmp, 'p-'));
   saveConfig(dir, { schedules: [{ id: 's', name: 'S', schedule: 'daily 9:00', prompt: 'x' }] });

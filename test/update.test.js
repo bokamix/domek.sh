@@ -19,7 +19,7 @@ process.env.CCS_HOME = home;
 process.env.CCS_NO_DISCOVERY = '1';
 delete process.env.CCS_NO_UPDATE_CHECK;
 delete process.env.CCS_REPO;
-const { compareVersions, checkForUpdate, dismissUpdate, updateUrl, updateCheckEnabled, currentVersion } = await import('../src/update.js');
+const { compareVersions, checkForUpdate, dismissUpdate, updateUrl, updateCheckEnabled, currentVersion } = await import('../src/server/update.js');
 
 const remote = path.join(tmp, 'remote.json');
 const setRemote = (version) => fs.writeFileSync(remote, JSON.stringify({ name: 'cc-scheduler', version }));
@@ -152,7 +152,7 @@ test('updateUrl: public repo by default, the repo/ref from .zenobot-install.json
 });
 
 test('runUpdate never exits: no git and no .zenobot-install.json → notInstalled; a bad archive → ok:false', async () => {
-  const { runUpdate } = await import('../src/update.js');
+  const { runUpdate } = await import('../src/server/update.js');
   const logs = [];
   const plain = path.join(tmp, 'plain', 'app');
   fs.mkdirSync(plain, { recursive: true });

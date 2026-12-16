@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { readRendererApp } from './_renderer-src.js';
 
 const ctx = { window: {} };
 vm.runInNewContext(fs.readFileSync(new URL('../desktop/renderer/project-split.js', import.meta.url), 'utf8'), ctx);
@@ -113,9 +114,11 @@ test('needsYou: only urgent sessions, waiting before detached', () => {
 
 test('wiring: ships inside project-split.js (no serve restart needed), "By project" is the default, Classic in Settings', () => {
   const html = fs.readFileSync(new URL('../desktop/renderer/index.html', import.meta.url), 'utf8');
-  assert.ok(html.indexOf('project-split.js') > 0 && html.indexOf('project-split.js') < html.indexOf('src="app.js"'));
+  assert.match(html, /<script\s+type="module"\s+src="app\.js"><\/script>/);
   assert.equal(html.includes('sidebar-tree.js'), false, 'no extra script route that could 404 on a running serve');
-  const app = fs.readFileSync(new URL('../desktop/renderer/app.js', import.meta.url), 'utf8');
+  const app = readRendererApp();
+  assert.ok(app.includes("import './project-split.js';"), 'app.js imports project-split.js');
+  assert.equal(app.includes('sidebar-tree.js'), false, 'no extra script route that could 404 on a running serve');
   assert.match(app, /Sessions layout/);
   assert.match(app, /\[true, 'By project'\]/);
   assert.match(app, /\[false, 'Classic'\]/);

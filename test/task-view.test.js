@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { readRendererApp } from './_renderer-src.js';
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ccs-taskview-')));
 const fake = path.join(tmp, 'fake-claude.mjs');
@@ -19,12 +20,12 @@ process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude-config');
 process.env.HERMES_HOME = path.join(tmp, 'hermes-home');
 process.env.CCS_SKILLS_DIR = path.join(tmp, 'skills');
 
-const { Engine } = await import('../src/engine.js');
-const { Hub } = await import('../src/hub.js');
-const { saveConfig } = await import('../src/config.js');
-const { saveRun, listRuns, runFile, loadAcceptedNotes, finalizeVerify } = await import('../src/store.js');
-const { registerProject } = await import('../src/registry.js');
-const { buildVerifyInput } = await import('../src/verify.js');
+const { Engine } = await import('../src/core/engine.js');
+const { Hub } = await import('../src/core/hub.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { saveRun, listRuns, runFile, loadAcceptedNotes, finalizeVerify } = await import('../src/core/store.js');
+const { registerProject } = await import('../src/core/registry.js');
+const { buildVerifyInput } = await import('../src/sessions/verify.js');
 const { projectView, acceptNote, sessionSpec, runView } = await import('../src/appdata.js');
 
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -126,11 +127,11 @@ test('Fix with Claude from one run: that run (its error, once) goes first in the
 });
 
 test('app: the automation is a window (tab "task:…"), restored after a reload; Not a problem / Fix with the run id are wired', () => {
-  const app = fs.readFileSync(new URL('../desktop/renderer/app.js', import.meta.url), 'utf8');
+  const app = readRendererApp();
   assert.match(app, /if \(t\.type === 'task'\) return `task:\$\{t\.dir\}:\$\{t\.id\}`;/);
   assert.match(app, /\['chat', 'ext', 'term', 'run', 'task', 'inbox', 'file', 'diff'(, 'context')?\]\.includes\(t\.type\)/);
   assert.match(app, /function renderTaskView\(/);
   assert.match(app, /window\.ccs\.acceptNote\(/);
   assert.match(app, /openTerm\('improve', runId \? `\$\{s\.id\}\\n\$\{runId\}` : s\.id\)/);
-  for (const f of ['../desktop/preload.cjs', '../desktop/renderer/web-api.js', '../src/serve.js', '../desktop/main.js']) assert.match(fs.readFileSync(new URL(f, import.meta.url), 'utf8'), /acceptNote/, f);
+  for (const f of ['../desktop/preload.cjs', '../desktop/renderer/web-api.js', '../src/server/serve.js', '../desktop/main.js']) assert.match(fs.readFileSync(new URL(f, import.meta.url), 'utf8'), /acceptNote/, f);
 });

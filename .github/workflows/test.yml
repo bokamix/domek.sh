@@ -33,6 +33,10 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: architectural checks
         run: npm run check:arch
+      - name: typecheck
+        run: npm run typecheck
+      - name: lint
+        run: npm run lint
       - name: npm test
         run: npm test
         env:
@@ -58,3 +62,20 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           node scripts/pack-check.mjs --ref HEAD
+
+  electron-smoke:
+    name: Electron smoke (Ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+      - name: npm ci
+        run: npm ci --no-audit --no-fund
+      - name: desktop npm ci
+        run: npm --prefix desktop ci --no-audit --no-fund
+      - name: Electron smoke test
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1280x800x24" npm run test:electron

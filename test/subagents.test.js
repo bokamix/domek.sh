@@ -17,13 +17,13 @@ process.env.CCS_NO_PTY = '1';
 process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude');
 process.env.HERMES_HOME = path.join(tmp, 'hermes');
 
-const { fromClaudeTranscript } = await import('../src/session.js');
-const chat = await import('../src/chat.js');
-const ext = await import('../src/external.js');
-const sub = await import('../src/subagents.js');
+const { fromClaudeTranscript } = await import('../src/sessions/session.js');
+const chat = await import('../src/sessions/chat.js');
+const ext = await import('../src/sessions/external.js');
+const sub = await import('../src/agents/subagents.js');
 const data = await import('../src/appdata.js');
-const { saveConfig } = await import('../src/config.js');
-const { runFile, readJson } = await import('../src/store.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { runFile, readJson } = await import('../src/core/store.js');
 
 after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
 

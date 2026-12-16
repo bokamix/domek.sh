@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { projectDataPath as dataPathOf } from '../src/migrate.js'; // the data folder may be in ~/.domek/projects/
+import { projectDataPath as dataPathOf } from '../src/core/migrate.js'; // the data folder may be in ~/.domek/projects/
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zb-adapters-')));
 const fake = path.join(tmp, 'fake-claude.mjs');
@@ -43,14 +43,14 @@ Object.assign(process.env, {
 });
 
 const { ADAPTERS, ADAPTER_IDS, ADAPTER_CONTRACT, adapterOf, agentOf, chatAgentIds } = await import('../src/agents/index.js');
-const { CHAT_AGENTS, reviewAgentFor } = await import('../src/config.js');
-const { AGENT_SETUP, AGENT_IDS } = await import('../src/agents.js');
-const { AGENTS, TASK_AGENTS } = await import('../src/config.js');
-const { saveConfig } = await import('../src/config.js');
-const { saveRun, dataDir } = await import('../src/store.js');
-const ext = await import('../src/external.js');
+const { CHAT_AGENTS, reviewAgentFor } = await import('../src/core/config.js');
+const { AGENT_SETUP, AGENT_IDS } = await import('../src/agents/agents.js');
+const { AGENTS, TASK_AGENTS } = await import('../src/core/config.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { saveRun, dataDir } = await import('../src/core/store.js');
+const ext = await import('../src/sessions/external.js');
 const data = await import('../src/appdata.js');
-const { journalTick, _resetJournalThrottle } = await import('../src/journal.js');
+const { journalTick, _resetJournalThrottle } = await import('../src/sessions/journal.js');
 
 let sqlite = null;
 try {

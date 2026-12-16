@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
-import { projectDataPath as dataPathOf, projectOutboxPath } from '../src/migrate.js'; // the data folder may be in ~/.domek/projects/
+import { projectDataPath as dataPathOf, projectOutboxPath } from '../src/core/migrate.js'; // the data folder may be in ~/.domek/projects/
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zb-io-')));
 const argvLog = path.join(tmp, 'argv.log');
@@ -74,12 +74,12 @@ process.env.CCS_NO_PTY = '1';
 process.env.CCS_SKILLS_DIR = path.join(tmp, 'skills');
 process.env.ZENOBLUE_INPUT_WAIT_MS = '1500';
 
-const { normalize, saveConfig, loadConfig } = await import('../src/config.js');
-const io = await import('../src/io.js');
-const { serveIO } = await import('../src/io-mcp.js');
-const { Engine } = await import('../src/engine.js');
-const { listRuns, readStream } = await import('../src/store.js');
-const ioApi = await import('../src/io-api.js');
+const { normalize, saveConfig, loadConfig } = await import('../src/core/config.js');
+const io = await import('../src/mcp/io.js');
+const { serveIO } = await import('../src/mcp/io-mcp.js');
+const { Engine } = await import('../src/core/engine.js');
+const { listRuns, readStream } = await import('../src/core/store.js');
+const ioApi = await import('../src/mcp/io-api.js');
 
 const keep = setInterval(() => {}, 1000); // fake claude is unref'd – hold the event loop
 after(() => {
@@ -388,9 +388,9 @@ test('inboxItems: outputs until seen, missing outputs; markOutputSeen validation
 
 test('full cycle through the domek serve API: request_input waits → answer → the same process goes on; 401/403/bad id', async () => {
   process.env.ZENOBLUE_INPUT_WAIT_MS = '20000';
-  const { Hub } = await import('../src/hub.js');
-  const { registerProject } = await import('../src/registry.js');
-  const { startServer } = await import('../src/serve.js');
+  const { Hub } = await import('../src/core/hub.js');
+  const { registerProject } = await import('../src/core/registry.js');
+  const { startServer } = await import('../src/server/serve.js');
   const dir = project([task({ verify: false, outputs: ['report'], prompt: 'CMD: ask topic Topic?\nCMD: write out.md done\nCMD: submit report out.md' })]);
   registerProject(dir, { approve: true });
   const hub = new Hub({ mode: 'serve' }).start();
@@ -430,7 +430,7 @@ test('full cycle through the domek serve API: request_input waits → answer →
 });
 
 test('deleting a run removes its io state, outbox and answer files; Hermes needs-input.json becomes a request', async () => {
-  const { deleteRun, saveRun } = await import('../src/store.js');
+  const { deleteRun, saveRun } = await import('../src/core/store.js');
   const dir = project([]);
   const runId = '20261201-000001-t-bbbb';
   const prep = fakeRun(dir, task({ agent: 'hermes', inputs: [{ name: 'q' }] }), runId);

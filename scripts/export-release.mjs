@@ -37,6 +37,7 @@ export const ALLOW = [
   'package.json',
   'package-lock.json',
   'jsconfig.json',
+  'biome.json',
   '.editorconfig',
   'README.md',
   'LICENSE',

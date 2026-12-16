@@ -19,7 +19,7 @@ process.env.HOME = HOME;
 process.env.CCS_HOME = CCS_HOME;
 process.env.CCS_NO_DISCOVERY = '1';
 process.env.CCS_CLAUDE_BIN = path.join(tmp, 'no-claude');
-const registry = await import('../src/registry.js');
+const registry = await import('../src/core/registry.js');
 
 const RUN_MS = Number(process.env.ZB_REGLOCK_MS) || 3000;
 const mk = (name) => {

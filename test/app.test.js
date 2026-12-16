@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { hasDisplay, electronBin, desktopDir, npmEnv, electronEnv, macBundle, MAC_BUNDLE_ID } from '../src/app.js';
+import { hasDisplay, electronBin, desktopDir, npmEnv, electronEnv, macBundle, MAC_BUNDLE_ID } from '../src/server/app.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const bin = path.join(root, 'bin', 'domek.js');

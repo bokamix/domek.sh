@@ -55,14 +55,14 @@ process.env.CCS_SKILLS_DIR = path.join(tmp, 'skills');
 process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude');
 process.env.HERMES_HOME = path.join(tmp, 'hermes');
 
-const names = await import('../src/names.js');
-const { renameSession } = await import('../src/rename.js');
-const chat = await import('../src/chat.js');
-const ext = await import('../src/external.js');
-const session = await import('../src/session.js');
+const names = await import('../src/core/names.js');
+const { renameSession } = await import('../src/files/rename.js');
+const chat = await import('../src/sessions/chat.js');
+const ext = await import('../src/sessions/external.js');
+const session = await import('../src/sessions/session.js');
 const data = await import('../src/appdata.js');
-const { listRuns, saveRun, readJson, runFile } = await import('../src/store.js');
-const { saveConfig } = await import('../src/config.js');
+const { listRuns, saveRun, readJson, runFile } = await import('../src/core/store.js');
+const { saveConfig } = await import('../src/core/config.js');
 
 const keep = setInterval(() => {}, 1000); // fake claude is unref'd – hold the event loop
 after(() => {
@@ -282,9 +282,9 @@ test('Hermes chat of zenobot: rename runs `hermes sessions rename <id> <name>`; 
 });
 
 test('serve API renameSession: token (401), Origin (403), unknown project refused, rename works', async () => {
-  const { Hub } = await import('../src/hub.js');
-  const { startServer } = await import('../src/serve.js');
-  const { registerProject } = await import('../src/registry.js');
+  const { Hub } = await import('../src/core/hub.js');
+  const { startServer } = await import('../src/server/serve.js');
+  const { registerProject } = await import('../src/core/registry.js');
   const dir = project();
   registerProject(dir, { approve: true });
   const { chatId } = chat.chatStart(dir, {});

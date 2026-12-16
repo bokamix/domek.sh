@@ -73,11 +73,11 @@ process.env.CCS_HERMES_BIN = fakeHermes;
 process.env.CCS_HOME = path.join(tmp, 'home');
 process.env.CCS_NO_DISCOVERY = '1';
 
-const { Engine } = await import('../src/engine.js');
-const { saveConfig, loadConfig, normalize, upsertSchedule } = await import('../src/config.js');
-const { listRuns, readStream, runFile } = await import('../src/store.js');
-const { resumeCommand, noSessionReason, hermesArgs } = await import('../src/runner.js');
-const { transcriptLines } = await import('../src/transcript.js');
+const { Engine } = await import('../src/core/engine.js');
+const { saveConfig, loadConfig, normalize, upsertSchedule } = await import('../src/core/config.js');
+const { listRuns, readStream, runFile } = await import('../src/core/store.js');
+const { resumeCommand, noSessionReason, hermesArgs } = await import('../src/sessions/runner.js');
+const { transcriptLines } = await import('../src/sessions/transcript.js');
 
 function project(config) {
   const dir = fs.mkdtempSync(path.join(tmp, 'p-'));

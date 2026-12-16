@@ -1,5 +1,6 @@
 // domek.sh – thin line icons (24 × 24 grid, 1.5 px stroke, currentColor) and the light / dark theme (021 e3).
 // Loaded in <head> (before the page paints): applies the saved theme at once, so there is no flash of the wrong one.
+// Also the screen shown when app.js cannot load (213, 224 – at the end), see there why it lives in this file.
 // The icons are built with the DOM (createElementNS) – never innerHTML, never from data.
 'use strict';
 
@@ -165,4 +166,165 @@
   apply(get());
   // the metas are in <head> after this script in domek serve – sync them once the document is parsed
   document.addEventListener('DOMContentLoaded', () => syncMeta(get()));
+})();
+
+// 213 / 224: never a blank page. app.js is an ES module: when one of its imports is missing or throws while loading, the
+// browser runs none of it and the page stays empty. This plain script notices that – the module <script> fires "error",
+// or the page finished loading and app.js never started (window.zbBooted, set first thing in app.js) – and shows a screen:
+//   the server runs older code than these files (an update swapped them under a running 0.3.0: it answers 404 for
+//     app/*.js) → "Restart" through its own restartApp API; the page comes back by itself once the new server answers
+//   anything else (a new server, the desktop app's file://, offline) → "Reload"
+// It lives in icons.js, not in a file of its own: domek serve 0.3.0 has a fixed list of page files, and of the plain
+// scripts in index.html only icons.js is on it (test/old-server-update.test.js keeps it that way).
+(function () {
+  // a file every server since 213 serves and 0.3.0 does not (its list is fixed at start)
+  const PROBE = 'app/ctx.js';
+  const POLL_MS = 2000;
+  // the old server notices the new code after two checks a minute apart; until then it refuses to restart
+  const NOTICE_MS = 150000;
+  const OLD_TEXT = 'The server still runs the previous version. Restart it to open the new one – live sessions sleep and wake up after it.';
+  let shown = false;
+  let why = '';
+  let ui = null;
+
+  const el = (tag, css, text) => {
+    const e = document.createElement(tag);
+    e.style.cssText = css;
+    if (text) e.textContent = text;
+    return e;
+  };
+  function draw() {
+    const dark = window.zbTheme.effective() === 'dark';
+    const c = dark ? { bg: '#0b0c0e', box: '#17181c', text: '#ececef', dim: '#9b9da6', code: '#1f2025' } : { bg: '#f4f5f7', box: '#ffffff', text: '#17181c', dim: '#5b5f69', code: '#eceef1' };
+    const wrap = el('div', `position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;background:${c.bg};color:${c.text};font:15px/1.5 -apple-system,BlinkMacSystemFont,'Inter','Segoe UI',system-ui,sans-serif;padding:env(safe-area-inset-top) 16px env(safe-area-inset-bottom);box-sizing:border-box`);
+    wrap.id = 'boot-fail';
+    wrap.setAttribute('role', 'alertdialog');
+    wrap.setAttribute('aria-labelledby', 'boot-fail-title');
+    const box = el('div', `width:min(420px,100%);background:${c.box};border-radius:14px;padding:28px 24px 24px;box-sizing:border-box;box-shadow:0 12px 40px rgb(0 0 0 / .12)`);
+    const h = el('h1', 'font-size:20px;font-weight:650;margin:0 0 8px');
+    h.id = 'boot-fail-title';
+    const p = el('p', `margin:0;color:${c.dim}`);
+    p.setAttribute('role', 'status');
+    const cmd = el('code', `display:none;margin:12px 0 0;padding:8px 10px;border-radius:8px;background:${c.code};color:${c.text};font:13px ui-monospace,'SF Mono',Menlo,monospace;word-break:break-word;user-select:all;-webkit-user-select:all`);
+    const btn = el('button', 'min-height:44px;width:100%;margin:20px 0 0;background:#2563eb;color:#fff;border:0;border-radius:10px;padding:8px 18px;font-size:16px;font-weight:600;cursor:pointer');
+    btn.type = 'button';
+    box.append(h, p, cmd, btn);
+    wrap.append(box);
+    (document.body || document.documentElement).append(wrap);
+    ui = { box, h, p, cmd, btn, dim: c.dim };
+  }
+  /** What the screen says now: text, a command to copy (or none), a button (or none). */
+  function say(text, { command = '', button = '', busy = false, onclick = null } = {}) {
+    ui.p.textContent = text;
+    ui.cmd.textContent = command;
+    ui.cmd.style.display = command ? 'block' : 'none';
+    ui.btn.style.display = button ? '' : 'none';
+    ui.btn.textContent = button;
+    ui.btn.disabled = busy;
+    ui.btn.style.opacity = busy ? '.6' : '';
+    ui.btn.onclick = onclick;
+  }
+
+  // ---------- the page could not load, the server is fine (213) ----------
+  function showReload() {
+    // 153: offline, a part of the page this device has not saved yet – not an update; Reload once back online
+    const offline = navigator.onLine === false;
+    ui.h.textContent = offline ? 'You are offline' : `${document.title || 'domek.sh'} was updated`;
+    say(offline ? 'Part of the page is not saved on this device yet. Reload when you are back online.' : 'Part of the page could not load – this usually happens right after an update. Reload to get the new version.', { button: 'Reload', onclick: reload });
+    if (why) ui.box.append(el('p', `margin:14px 0 0;color:${ui.dim};font:12px ui-monospace,'SF Mono',Menlo,monospace;word-break:break-word`, why));
+    ui.btn.focus();
+  }
+  // the service worker (domek serve) is asked for its newest script first, so a new cache is not missed; never
+  // waits long for it – the page is reloaded within ~1.5 s either way
+  async function reload() {
+    try {
+      const reg = await Promise.race([navigator.serviceWorker?.getRegistration?.(), new Promise((ok) => setTimeout(ok, 800))]);
+      if (reg) await Promise.race([reg.update(), new Promise((ok) => setTimeout(ok, 700))]);
+    } catch {}
+    location.reload();
+  }
+
+  // ---------- an old server under the new files (224) ----------
+  /** fetch that gives up after `ms` (a server that never answers). */
+  async function get(url, opts, ms) {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), ms);
+    try {
+      const r = await fetch(url, { cache: 'no-store', credentials: 'same-origin', signal: ctl.signal, ...opts });
+      return { status: r.status, body: opts ? await r.json().catch(() => null) : null };
+    } catch {
+      return { status: 0, body: null }; // no server
+    } finally {
+      clearTimeout(t);
+    }
+  }
+  // the query keeps the service worker out: it answers only for addresses without one
+  const probe = async (ms = 4000) => {
+    const { status } = await get(`${PROBE}?boot=${Date.now()}`, null, ms);
+    return status === 404 ? 'old' : status === 200 ? 'new' : status === 401 ? 'token' : 'down';
+  };
+  const call = async (name) => {
+    const r = await get(`api/${name}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '[]' }, 10000);
+    return { status: r.status, result: r.body?.result ?? null };
+  };
+  const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  const onComputer = () => say('Restart it on the computer that runs domek.sh: open domek.sh there and choose Restart, or stop the server and start it again. This page then opens by itself.', { command: 'domek serve' });
+
+  function showOldServer() {
+    ui.h.textContent = `${document.title || 'domek.sh'} was updated`;
+    say(OLD_TEXT, { button: 'Restart', onclick: restart });
+    ui.btn.focus();
+    comeBack();
+  }
+  /** Until the new server answers – also one that restarted without the button (an auto-started serve does). */
+  async function comeBack() {
+    for (;;) {
+      await wait(POLL_MS);
+      const s = await probe();
+      if (s === 'new' || s === 'token') return location.reload();
+    }
+  }
+  async function restart() {
+    say('Restarting…', { button: 'Restart', busy: true });
+    for (let first = true, end = Date.now() + NOTICE_MS; ; first = false) {
+      const { status, result: r } = await call('restartApp');
+      if (status === 0) return say('Restarting… This page opens by itself.'); // it went down while answering
+      if (r?.ok && r.kind === 'exit') return say('The server has stopped. Start it again on the computer that runs domek.sh – this page then opens by itself.', { command: 'domek serve' });
+      if (r?.ok) return say('Restarting… This page opens by itself.');
+      if (r?.command) return say('Restart the server on the computer that runs domek.sh – this page then opens by itself.', { command: r.command });
+      // refused: either the server has not noticed the new code yet (ask again), or only the computer may do it
+      const kind = r?.local ? (await call('snapshot')).result?.codeUpdate?.restart?.kind : null;
+      if (Date.now() > end || (kind && kind !== 'respawn')) return onComputer();
+      // the update was made by this very server: it waits for a restart from the computer, not for the new code
+      if (first && r?.local && !kind && (await call('updateStatus')).result?.result) return onComputer();
+      say('Restarting… The server first has to notice the new version – this can take up to 2 minutes.', { button: 'Restart', busy: true });
+      await wait(POLL_MS);
+    }
+  }
+
+  async function show() {
+    if (shown || window.zbBooted) return;
+    shown = true;
+    const old = /^https?:$/.test(location.protocol) && navigator.onLine !== false && (await probe(2500)) === 'old';
+    if (window.zbBooted) return;
+    draw();
+    if (old) showOldServer();
+    else showReload();
+  }
+  window.addEventListener(
+    'error',
+    (e) => {
+      if (window.zbBooted) return;
+      const t = e.target;
+      // a module that could not be fetched: the module <script> itself gets "error" (seen here in the capture phase)
+      if (t && t.tagName === 'SCRIPT' && t.type === 'module') {
+        why = 'A script of the page could not be loaded.';
+        return show();
+      }
+      // a module that threw while loading: wait for "load" – app.js then has not started
+      if (e.message) why = String(e.message).slice(0, 200);
+    },
+    true,
+  );
+  window.addEventListener('load', () => setTimeout(show, 0));
 })();

@@ -20,12 +20,12 @@ process.env.CCS_NO_PTY = '1';
 process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude');
 process.env.HERMES_HOME = path.join(tmp, 'hermes');
 
-const live = await import('../src/antigravity-live.js');
-const { chatEntries } = await import('../src/chat.js');
+const live = await import('../src/agents/antigravity-live.js');
+const { chatEntries } = await import('../src/sessions/chat.js');
 const { bgTasks } = await import('../src/bg/index.js');
 const bgAgy = await import('../src/bg/antigravity.js');
 const { ADAPTERS } = await import('../src/agents/index.js');
-const ext = await import('../src/external.js');
+const ext = await import('../src/sessions/external.js');
 
 after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
 

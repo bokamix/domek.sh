@@ -1,14 +1,14 @@
 // the Hermes Agent adapter (registry: ./index.js, contract: test/agent-adapters.test.js). Hermes picks its own
 // session id – found after the session ends (session.js findHermesSession) or while it runs (hermes-live.js).
-import { defaultHermesCommand } from '../config.js';
-import { findHermesSession, fromHermesSession } from '../session.js';
-import { dataDir } from '../store.js';
-import { listHermesExternal, hermesExternalView, hermesImportEvents, HERMES_ID_RE, hermesBgOf, externalSubagent } from '../external.js';
+import { defaultHermesCommand, HERMES_CHAT_MODES, HERMES_DEFAULT_MODE, HERMES_ID_RE } from './meta.js';
+import { findHermesSession, fromHermesSession } from '../sessions/transcript-utils.js';
+import { dataDir } from '../core/store-io.js';
+import { listHermesExternal, hermesExternalView, hermesImportEvents, hermesBgOf, externalHermesSubagent } from '../sessions/external-readers.js';
 import { BG_ADAPTERS } from '../bg/index.js';
-import { hermesRunArgs } from '../runner.js';
-import { hermesReviewArgs } from '../review.js';
-import { HERMES_CHAT_MODES, HERMES_DEFAULT_MODE, chatEntries } from '../chat.js';
-import { hermesSessionMessages, hermesSubagentThread } from '../hermes-live.js';
+import { hermesRunArgs, hermesReviewArgs } from '../sessions/run-args.js';
+import { chatEntries } from '../sessions/chat-entries.js';
+import { hermesSessionMessages, hermesSubagentThread } from './hermes-live.js';
+import { hermesAssistant } from './assistant-launch.js';
 
 export default {
   id: 'hermes',
@@ -73,6 +73,7 @@ export default {
     subagents: false,
     checkCommandAtStart: true, // how to install it, at once
   },
+  assistant: hermesAssistant, // 223
   live: {
     messagesSource: 'hermes',
     needsSessionId: false,
@@ -91,7 +92,7 @@ export default {
   bg: {
     session: (entries, opts = {}) => (opts.data !== undefined ? BG_ADAPTERS.hermes.session(entries, opts) : hermesBgOf(entries, opts.sessionId, opts)),
     tasks: (entries, opts = {}) => BG_ADAPTERS.hermes.tasks(entries, opts),
-    chatView: (dir, sessionId, agentId) => externalSubagent(dir, sessionId, agentId),
+    chatView: (dir, sessionId, agentId) => externalHermesSubagent(dir, String(sessionId || ''), String(agentId ?? '')),
     // 135 e3b (D15): a history entry that has ended – its stream's entries and its session's rows in state.db; never live
     history: (run, events = []) => (run?.sessionId ? hermesBgOf(chatEntries(events || []), run.sessionId, { live: false }).bg : []),
   },

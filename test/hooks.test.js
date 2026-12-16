@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { projectDataPath as dataPathOf } from '../src/migrate.js'; // the data folder may be in ~/.domek/projects/
+import { projectDataPath as dataPathOf } from '../src/core/migrate.js'; // the data folder may be in ~/.domek/projects/
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ccs-hooks-')));
 const hold = path.join(tmp, 'hold'); // while this file exists, the fake claude does not finish
@@ -47,11 +47,11 @@ process.env.CCS_NO_DISCOVERY = '1';
 process.env.CCS_NO_AUTO_DAEMON = '1';
 
 const BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'domek.js');
-const { Hub } = await import('../src/hub.js');
-const { saveConfig, normalize } = await import('../src/config.js');
-const { registerProject, updateGlobalConfig } = await import('../src/registry.js');
-const { listRuns } = await import('../src/store.js');
-const { HookServer, ensureHook, rotateHook, getHook, readHooks, pickHeaders } = await import('../src/hooks.js');
+const { Hub } = await import('../src/core/hub.js');
+const { saveConfig, normalize } = await import('../src/core/config.js');
+const { registerProject, updateGlobalConfig } = await import('../src/core/registry.js');
+const { listRuns } = await import('../src/core/store.js');
+const { HookServer, ensureHook, rotateHook, getHook, readHooks, pickHeaders } = await import('../src/server/hooks.js');
 
 const proj = path.join(tmp, 'proj');
 fs.mkdirSync(proj);

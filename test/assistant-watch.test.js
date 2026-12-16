@@ -12,10 +12,10 @@ Object.assign(process.env, { CCS_HOME: path.join(tmp, 'home'), CCS_NO_DISCOVERY:
 for (const k of ['DOMEK_ASSISTANT', 'CCS_ASSISTANT', 'ZENOBLUE_ASSISTANT', 'ZENOBOT_ASSISTANT']) delete process.env[k];
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
-const { watchDrafts, armDraftWatchers, draftsPath } = await import('../src/assistant-watch.js');
-const { createDraft, listDrafts } = await import('../src/assistant.js');
-const { assistantDir } = await import('../src/assistant-env.js');
-const { dataDir } = await import('../src/store.js');
+const { watchDrafts, armDraftWatchers, draftsPath } = await import('../src/sessions/assistant-watch.js');
+const { createDraft, listDrafts } = await import('../src/sessions/assistant.js');
+const { assistantDir } = await import('../src/sessions/assistant-env.js');
+const { dataDir } = await import('../src/core/store.js');
 
 const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
 // a generous limit: under a full `npm test` fs events (and the watcher's own checks after arm, 171) can be late

@@ -1,7 +1,7 @@
 import './_agy-home.js'; // a temporary Antigravity folder, never the real ~/.gemini
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseSchedule, nextRun, describeSchedule, runsBetween, formatWhen } from '../src/schedule.js';
+import { parseSchedule, nextRun, describeSchedule, runsBetween, formatWhen } from '../src/core/schedule.js';
 
 const D = (s) => new Date(s); // local time: "2026-11-28T08:59:00"
 const fmt = (d) => d && `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;

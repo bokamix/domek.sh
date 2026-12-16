@@ -35,12 +35,12 @@ process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude');
 process.env.HERMES_HOME = path.join(tmp, 'hermes');
 process.env.DOMEK_ASSISTANT = '1'; // as if this process were the Assistant's own server – must never reach a run
 
-const { saveConfig, loadConfig } = await import('../src/config.js');
-const { listRuns } = await import('../src/store.js');
-const { registerProject, registerHistoryProjects, listProjects } = await import('../src/registry.js');
-const { assistantRaw } = await import('../src/assistant-env.js');
+const { saveConfig, loadConfig } = await import('../src/core/config.js');
+const { listRuns } = await import('../src/core/store.js');
+const { registerProject, registerHistoryProjects, listProjects } = await import('../src/core/registry.js');
+const { assistantRaw } = await import('../src/sessions/assistant-env.js');
 const data = await import('../src/appdata.js');
-const { Hub } = await import('../src/hub.js');
+const { Hub } = await import('../src/core/hub.js');
 
 const keep = setInterval(() => {}, 1000);
 after(() => clearInterval(keep));
@@ -149,7 +149,7 @@ test('a domek.json of the Assistant written outside domek.sh waits for approval;
 });
 
 test('All projects → Next runs: the Inbox automations, labelled, marked home', async () => {
-  const { overviewView, clearOverviewCache } = await import('../src/overview.js');
+  const { overviewView, clearOverviewCache } = await import('../src/core/overview.js');
   clearOverviewCache(hub);
   const v = overviewView(hub, { days: 2 });
   const it = v.upcoming.items.find((x) => x.name === 'Morning summary');
@@ -180,8 +180,8 @@ test('the schedule of the Assistant folder fires a run (trigger schedule) with t
 });
 
 test('a draft from an Inbox automation run: start_session saves a draft for the user', async () => {
-  const { createControl } = await import('../src/control-mcp.js');
-  const { listDrafts, rejectDraft } = await import('../src/assistant.js');
+  const { createControl } = await import('../src/mcp/control-mcp.js');
+  const { listDrafts, rejectDraft } = await import('../src/sessions/assistant.js');
   const run = listRuns(assistantRaw()).find((r) => r.scheduleId && r.kind !== 'session');
   // its domek-control without the env marker, found by its parent run in the Assistant folder
   const c = createControl({ all: true, pollMs: 50, parent: { dir: assistantRaw(), run }, assistant: false });

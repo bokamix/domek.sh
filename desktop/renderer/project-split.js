@@ -115,9 +115,8 @@
   }
 
   /**
-   * An idle / open / sleeping session untouched for at least staleMs is considered stale idle:
-   * the auto tabs (wantsTab) use it; the left column's
-   * project tree does not (164: every open session stays visible there).
+   * An idle / open / sleeping session untouched for at least staleMs is considered stale idle
+   * (used by sortItems / stateRank; neither the left column's project tree nor wantsTab folds by age).
    */
   function isStaleIdle(a, now = Date.now(), staleMs = STALE_IDLE_MS) {
     if (!a || isUrgent(a) || isWorking(a)) return false;
@@ -202,6 +201,67 @@
     return out;
   }
 
+  /** The sessions under one project in the left column: newest started on top (164), a branch under its parent (185). */
+  const sessionsInOrder = (items) => nestBranches(sortByStart(items));
+
+  // ---------- 221: the phone's ‹ 2/5 › in a session's head (app/session-hop.js) ----------
+  /** What the left column lists under the Inbox, in its order: the Inbox's automation runs, then the Assistant's chats. */
+  function homeRows(act) {
+    return { runs: (act?.active || []).filter((a) => a.home), chats: act?.assistant?.chats || [] };
+  }
+  /**
+   * The rows the left column shows next to a window of `dir`, in the same order: under its project, or under the Inbox
+   * for the Assistant's folder (o.home). o.flat: the Classic layout – the flat Active list, only this project's rows.
+   */
+  function hopRows(act, dir, o = {}) {
+    if (!act || !dir) return [];
+    if (o.home && dir === o.home) {
+      const { runs, chats } = homeRows(act);
+      return [...runs, ...chats];
+    }
+    const items = (act.active || []).filter((a) => a && !a.home && a.dir === dir);
+    return o.flat ? items : sessionsInOrder(items);
+  }
+  /** The row of the window on screen: by its tab key, else the same session under another row (its run id); -1 = none. */
+  function hopIndex(rows, t, keyOf) {
+    if (!t) return -1;
+    const i = rows.findIndex((a) => keyOf(a) === t.key);
+    const run = t.runId || (t.type === 'chat' ? t.id : null);
+    return i >= 0 || !run ? i : rows.findIndex((a) => a.runId === run && a.dir === t.dir);
+  }
+  /** The row `delta` steps away, round the ends; null when there is nowhere to go. */
+  function hopStep(rows, i, delta) {
+    const n = rows.length;
+    return i < 0 || n < 2 ? null : rows[(((i + delta) % n) + n) % n];
+  }
+  /**
+   * Where ‹ Back goes after a hop: the place before the sessions, not each session hopped over. From `from` back along
+   * mobFrom past every session of the list (keys) → a tab key, 'projects' or null (the tab's start). A place that was
+   * itself reached from `target` would make Back go round – then the target's own way out.
+   */
+  function hopOrigin(tabOf, from, target, keys) {
+    const out = (t) => {
+      const seen = new Set();
+      for (let c = t; c; ) {
+        if (c !== t && !keys.has(c.key)) return c.key;
+        if (seen.has(c.key)) return null;
+        seen.add(c.key);
+        if (!c.mobFrom || c.mobFrom === 'projects') return c.mobFrom || null;
+        c = tabOf(c.mobFrom);
+      }
+      return null;
+    };
+    const o = out(from);
+    const seen = new Set();
+    for (let c = tabOf(o); c && !seen.has(c.key); c = tabOf(c.mobFrom)) {
+      if (c.key === target) return out(c);
+      seen.add(c.key);
+    }
+    return o;
+  }
+  /** Waits for the user: a question or an approval (not a lost host – that one is no question). */
+  const asksYou = (a) => stateRank(a) === 0;
+
   /** Count open, non-sleeping AI agent sessions in a list of same-project items (age does not matter, 164). */
   function countActiveAgents(items) {
     let n = 0;
@@ -234,7 +294,7 @@
     const orphans = [];
 
     for (const [dir, items] of raw.entries()) {
-      const sorted = nestBranches(sortByStart(items)); // 185: a branch under its parent
+      const sorted = sessionsInOrder(items);
       let urgent = 0;
       let working = 0;
 
@@ -294,12 +354,9 @@
     return isUrgent(a) ? 'waiting' : isWorking(a) ? 'working' : 'calm';
   }
 
-  /** A session that deserves a tab: works, needs you, or was used in the last staleMs (2 h, the 139 line). */
-  function wantsTab(a, now = Date.now(), staleMs = STALE_IDLE_MS) {
-    if (!tabKeyOf(a)) return false;
-    if (isUrgent(a) || isWorking(a)) return true;
-    const at = activityAt(a);
-    return !!at && now - at < staleMs;
+  /** Every live session in Active (term, chat, detached/elsewhere session) gets a tab — 1:1 with the left column. */
+  function wantsTab(a) {
+    return !!tabKeyOf(a);
   }
 
   // 186: output this close to the × is not new activity – showing / closing a terminal makes it print (attach, resize
@@ -366,8 +423,8 @@
    * state, or it waits for you (a question, a turn ended after the close). 186: one session under another key (a new
    * pty, a "session" row) is the same entry; one missing from a refresh keeps it (DISMISS_KEEP_MS); a tab open again
    * drops it.
-   * o.auto: keys of the open tabs added automatically and never looked at – `drop` lists those whose session ended or
-   * went 2 h+ idle (the tab leaves the bar the way it came; one the user opened stays).
+   * o.auto: keys of the open tabs added automatically and never looked at – `drop` lists those whose session left Active
+   * (the tab leaves the bar with its session).
    */
   function autoTabs(active, o = {}) {
     const now = o.now ?? Date.now();
@@ -384,13 +441,13 @@
       const key = tabKeyOf(a);
       if (!key || seen.has(key)) continue;
       seen.add(key);
-      if (wantsTab(a, now, staleMs)) keep.add(key);
+      if (wantsTab(a)) keep.add(key);
       const ks = dismissKeys(a);
       const hit = ks.find(has);
       for (const k of ks) used.add(k);
       if (open.has(key)) continue; // open again – its entry leaves
       if (hit === undefined) {
-        if (wantsTab(a, now, staleMs)) add.push(a);
+        if (wantsTab(a)) add.push(a);
         continue;
       }
       const p = entryOf(prev[hit]);
@@ -485,6 +542,12 @@
     isStaleIdle,
     sortByStart,
     nestBranches,
+    homeRows,
+    hopRows,
+    hopIndex,
+    hopStep,
+    hopOrigin,
+    asksYou,
     groupByProject,
     needsYou,
     summaryPill,
@@ -589,6 +652,13 @@
     for (const r of Array.isArray(o.runs) ? o.runs : []) {
       if (!mine(r) || !r.id) continue;
       const k = `${r.dir}\n${r.id}`;
+      // 219: open in a terminal outside domek.sh – a live row too, though Active does not hold it
+      if (r.kind === 'external' && r.active && r.open && !seen.has(k)) {
+        seen.add(k);
+        const item = { type: 'ext', dir: r.dir, project: r.project, runId: r.id, sessionId: r.sessionId, agent: r.agent, title: r.name, state: r.working ? 'working' : 'idle', startedAt: r.startedAt, lastAt: r.lastAt };
+        (r.working ? working : done).push({ key: liveKey(item), kind: 'live', item, at: ms(r.lastAt) });
+        continue;
+      }
       // live ones are in Active (their state is there); a run still going without an Active row: not done yet
       // (checking: its result is still being verified; waiting: it waits for an answer – both not done)
       if (liveRuns.has(k) || seen.has(k) || ['running', 'checking', 'waiting'].includes(r.outcome) || r.status === 'running' || r.active) continue;

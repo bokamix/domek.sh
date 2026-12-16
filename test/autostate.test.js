@@ -30,16 +30,16 @@ process.env.CCS_NO_DISCOVERY = '1';
 process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude-config');
 process.env.HERMES_HOME = path.join(tmp, 'hermes-home');
 
-const { Engine } = await import('../src/engine.js');
-const { Hub, outcome, projectStats } = await import('../src/hub.js');
-const { saveConfig, loadConfig } = await import('../src/config.js');
-const { listRuns, saveRun, loadState, saveState } = await import('../src/store.js');
-const { registerProject } = await import('../src/registry.js');
-const { startVerify } = await import('../src/verify.js');
+const { Engine } = await import('../src/core/engine.js');
+const { Hub, outcome, projectStats } = await import('../src/core/hub.js');
+const { saveConfig, loadConfig } = await import('../src/core/config.js');
+const { listRuns, saveRun, loadState, saveState } = await import('../src/core/store.js');
+const { registerProject } = await import('../src/core/registry.js');
+const { startVerify } = await import('../src/sessions/verify.js');
 const { projectView, runSummary, stopRunning, runView } = await import('../src/appdata.js');
-const { overviewView } = await import('../src/overview.js');
-const A = await import('../src/autostate.js');
-const { WakeTracker, awakeTimer, parseSystemState, systemWakeState } = await import('../src/wake.js');
+const { overviewView } = await import('../src/core/overview.js');
+const A = await import('../src/core/autostate.js');
+const { WakeTracker, awakeTimer, parseSystemState, systemWakeState } = await import('../src/server/wake.js');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const keepAlive = setInterval(() => {}, 1000); // claude processes and awakeTimer are unref'd
@@ -308,7 +308,7 @@ test('catch-up: waits through DarkWake, fires once on full wake, one entry with 
   const pv = projectView(hub, dir, new Date(2026, 11, 3, 7, 22));
   assert.equal(pv.schedules[0].state.status, 'catch-up-pending');
   // the check before the run (warmed up while the catch-up waits) has its answer by the time the lid opens
-  await (await import('../src/preflight.js')).preflight(dir, e.schedules[0]);
+  await (await import('../src/guards/preflight.js')).preflight(dir, e.schedules[0]);
   // the user opens the lid
   probe = 'full';
   e.tick(new Date(2026, 11, 3, 8, 58, 0));

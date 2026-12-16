@@ -19,9 +19,9 @@ delete process.env.CCS_SQLITE3_BIN;
 delete process.env.ZENOBOT_SQLITE3_BIN;
 delete process.env.ZENOBLUE_SQLITE3_BIN;
 
-const { delegateGoals, delegateAgent, hermesSubagentStates, subagentQueries } = await import('../src/hermes-subagents.js');
-const { breadcrumbName, hermesSessionMessages, hermesSubagentThread, hermesEntries } = await import('../src/hermes-live.js');
-const { chatEntries } = await import('../src/chat.js');
+const { delegateGoals, delegateAgent, hermesSubagentStates, subagentQueries } = await import('../src/agents/hermes-subagents.js');
+const { breadcrumbName, hermesSessionMessages, hermesSubagentThread, hermesEntries } = await import('../src/agents/hermes-live.js');
+const { chatEntries } = await import('../src/sessions/chat.js');
 
 let hasSqlite = false;
 try {
@@ -242,7 +242,7 @@ try {
   sqliteMod = (await import('node:module')).createRequire(import.meta.url)('node:sqlite');
 } catch {}
 test('a Hermes session from history (external, node:sqlite): the same cards and the view of a sub-agent', { skip: noSqlite || (!sqliteMod && 'node:sqlite not available') }, async () => {
-  const { externalSession, externalSubagent } = await import('../src/external.js');
+  const { externalSession, externalSubagent } = await import('../src/sessions/external.js');
   const kids = backgroundBatch();
   const r = externalSession(tmp, 'hermes', PARENT, 0);
   assert.equal(r.ok, true, r.error);

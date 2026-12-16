@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { projectConfigPath as cfgPathOf } from '../src/migrate.js'; // the config may be in ~/.domek/projects/
+import { projectConfigPath as cfgPathOf } from '../src/core/migrate.js'; // the config may be in ~/.domek/projects/
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const bin = path.join(root, 'bin', 'domek.js');
@@ -84,7 +84,7 @@ test('errors exit with code 1', () => {
 });
 
 test('projects approve: a discovered (pending) project becomes approved', async () => {
-  const { registerProject, projectApproval, fileCommandSignature } = await import('../src/registry.js');
+  const { registerProject, projectApproval, fileCommandSignature } = await import('../src/core/registry.js');
   const dir = newDir();
   fs.writeFileSync(path.join(dir, 'domek.json'), JSON.stringify({ command: 'my-cli', schedules: [{ id: 'a', name: 'A', schedule: 'daily 9:00', prompt: 'x' }] }));
   registerProject(dir, { explicit: false });
@@ -122,7 +122,7 @@ test('launchd install/uninstall (isolated: no launchctl, temp LaunchAgents) – 
 });
 
 test('daemon pid file pointing at an unrelated process is ignored', async () => {
-  const { daemonPid, stopDaemon } = await import('../src/daemon.js');
+  const { daemonPid, stopDaemon } = await import('../src/server/daemon.js');
   const other = spawn('sleep', ['30'], { detached: true, stdio: 'ignore' });
   other.unref();
   fs.writeFileSync(path.join(env.CCS_HOME, 'daemon.pid'), String(other.pid));
@@ -168,7 +168,7 @@ test('install.sh --uninstall in isolation: removes app, command, skill, plist; s
 });
 
 test('history: a success run without a result field (and a run without a name) does not crash', async () => {
-  const { saveRun } = await import('../src/store.js');
+  const { saveRun } = await import('../src/core/store.js');
   const dir = newDir();
   const t = new Date().toISOString();
   saveRun(dir, { id: 'h1', scheduleId: 'a', name: 'NoResult', status: 'success', cwd: dir, startedAt: t, finishedAt: t });
@@ -181,8 +181,8 @@ test('history: a success run without a result field (and a run without a name) d
 });
 
 test('the verifier gets no shell (no Bash) and receives git facts in its input', async () => {
-  const { startVerify } = await import('../src/verify.js');
-  const { saveRun, listRuns } = await import('../src/store.js');
+  const { startVerify } = await import('../src/sessions/verify.js');
+  const { saveRun, listRuns } = await import('../src/core/store.js');
   const dir = newDir();
   spawnSync('git', ['init', '-q'], { cwd: dir });
   fs.writeFileSync(path.join(dir, 'report.md'), 'x');

@@ -25,13 +25,13 @@ delete process.env.CCS_NO_PTY;
 delete process.env.CCS_TERMINAL_IDLE_MS;
 delete process.env.CCS_SESSION_EXPIRE_MS;
 
-const { loadPty } = await import('../src/terminal.js');
-const { saveConfig } = await import('../src/config.js');
-const { registerProject } = await import('../src/registry.js');
-const { Hub } = await import('../src/hub.js');
-const { startServer } = await import('../src/serve.js');
-const { createRemoteTerms } = await import('../src/remote-terms.js');
-const c = await import('../src/catchup.js');
+const { loadPty } = await import('../src/sessions/terminal.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { registerProject } = await import('../src/core/registry.js');
+const { Hub } = await import('../src/core/hub.js');
+const { startServer } = await import('../src/server/serve.js');
+const { createRemoteTerms } = await import('../src/sessions/remote-terms.js');
+const c = await import('../src/sessions/catchup.js');
 
 const keep = setInterval(() => {}, 1000);
 const servers = [];

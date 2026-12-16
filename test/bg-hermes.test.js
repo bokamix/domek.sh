@@ -19,10 +19,10 @@ after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retry
 
 const hb = await import('../src/bg/hermes.js');
 const { bgTasks, BG_ADAPTERS } = await import('../src/bg/index.js');
-const { externalSession } = await import('../src/external.js');
-const { hermesEntries } = await import('../src/hermes-live.js');
-const { fromHermesSession } = await import('../src/session.js');
-const { chatEntries } = await import('../src/chat.js');
+const { externalSession } = await import('../src/sessions/external.js');
+const { hermesEntries } = await import('../src/agents/hermes-live.js');
+const { fromHermesSession } = await import('../src/sessions/session.js');
+const { chatEntries } = await import('../src/sessions/chat.js');
 const { ADAPTERS } = await import('../src/agents/index.js');
 let sqlite = null;
 try {
@@ -251,7 +251,7 @@ try {
 } catch {}
 test('live terminal (sqlite3 CLI): the same process cards and states as the external view', { skip: noSqlite || (hasSqliteCli ? false : 'sqlite3 CLI not installed') }, async () => {
   fixture({ quietMin: 40 });
-  const { hermesSessionMessages, breadcrumbName } = await import('../src/hermes-live.js');
+  const { hermesSessionMessages, breadcrumbName } = await import('../src/agents/hermes-live.js');
   fs.mkdirSync(path.join(home, 'terminal-sessions'), { recursive: true });
   const tty = '/dev/ttysbg135';
   fs.writeFileSync(path.join(home, 'terminal-sessions', breadcrumbName(tty)), JSON.stringify({ session_id: SID, cwd: tmp, ts: Date.now() / 1000 }));

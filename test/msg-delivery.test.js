@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { WebSocket as WsClient } from 'ws';
+import { readRendererApp } from './_renderer-src.js';
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zb-146-')));
 Object.assign(process.env, {
@@ -50,7 +51,7 @@ test('msg-out: confirmed piece by piece; not confirmed → failed, kept, Retry g
     wait: async () => {},
     alive: () => true,
   };
-  const out = mo.create('hello', ['hello', '\r'], [0, 120], 3, 7);
+  const out = mo.create('hello', ['hello', '\r'], [0, 120]);
   assert.equal(out.state, 'sending');
   await mo.deliver(out, io);
   assert.equal(out.state, 'failed');
@@ -63,32 +64,66 @@ test('msg-out: confirmed piece by piece; not confirmed → failed, kept, Retry g
   assert.match(mo.label(out, 'Claude'), /Delivered – waiting for Claude/);
 
   // a session that ended meanwhile: failed, not "sent"
-  const o2 = mo.create('x', ['x', '\r'], [0, 80], 0, 0);
+  const o2 = mo.create('x', ['x', '\r'], [0, 80]);
   await mo.deliver(o2, { ...io, alive: () => false });
   assert.equal(o2.state, 'failed');
   // a write that throws counts as not confirmed
-  const o3 = mo.create('y', ['y'], [0], 0, 0);
+  const o3 = mo.create('y', ['y'], [0]);
   await mo.deliver(o3, { ...io, write: async () => { throw new Error('boom'); } });
   assert.equal(o3.state, 'failed');
 });
 
-test('msg-out: a bubble leaves only when the conversation shows it; a failed one stays', () => {
+test('msg-out: a bubble leaves only when the conversation has its text – not any new entry, not after a while', () => {
   const now = Date.now();
-  const a = { ...mo.create('a', ['a'], [0], 2, 5, now), state: 'sent', sentAt: now };
-  const b = { ...mo.create('b', ['b'], [0], 2, 5, now), state: 'sending' };
-  const f = { ...mo.create('f', ['f'], [0], 2, 5, now), state: 'failed' };
-  // the first poll (nothing seen before) never takes one
-  assert.deepEqual(Array.from(mo.settle([a, b], null, 9, 20, false, now), (o) => o.text), ['a', 'b']);
-  // nothing new in the conversation: all stay (also a delivered one while the agent works)
-  assert.deepEqual(Array.from(mo.settle([a, b, f], 2, 2, 5, true, now + 60_000), (o) => o.text), ['a', 'b', 'f']);
-  // one new user entry: the oldest not failed goes
-  assert.deepEqual(Array.from(mo.settle([f, a, b], 2, 3, 6, true, now), (o) => o.text), ['f', 'b']);
-  // two: both go, the failed one stays until Retry / Edit
-  assert.deepEqual(Array.from(mo.settle([f, a, b], 2, 4, 8, false, now), (o) => o.text), ['f']);
-  // an agent whose conversation shows no user entry: a delivered one goes once it answered and is idle a while
-  assert.deepEqual(Array.from(mo.settle([a], 2, 2, 6, false, now + mo.SETTLE_MS - 1), (o) => o.text), ['a']);
-  assert.deepEqual(Array.from(mo.settle([a], 2, 2, 6, false, now + mo.SETTLE_MS + 1), (o) => o.text), []);
-  assert.deepEqual(Array.from(mo.settle([b], 2, 2, 6, false, now + 10 * mo.SETTLE_MS), (o) => o.text), ['b']); // not confirmed yet: stays
+  const user = (...t) => t.map((text) => ({ role: 'user', text }));
+  const make = (text, state, entries = []) => Object.assign(mo.create(text, [text, '\r'], [0, 80], entries, [], now), { state, sentAt: state === 'sent' ? now : 0 });
+  const left = (outs, entries, o) => Array.from(mo.settle(outs, entries, { now, ...o }), (x) => x.text);
+  const a = make('run the tests', 'sent');
+  const b = make('and the linter', 'sending');
+  const f = make('not sent one', 'failed');
+  assert.deepEqual(left([a, b, f], []), ['run the tests', 'and the linter', 'not sent one']);
+  // a message of another device is not ours
+  assert.deepEqual(left([a, b, f], user('something from the phone')), ['run the tests', 'and the linter', 'not sent one']);
+  // agent idle, answered, long ago: still not in the conversation – it stays
+  assert.deepEqual(left([a], [...user('x'), { role: 'assistant', text: 'y' }], { now: now + 10 * mo.SETTLE_MS }), ['run the tests']);
+  assert.deepEqual(left([a, b, f], user('something from the phone', 'run  the tests')), ['and the linter', 'not sent one']);
+  // several messages of the agent's queue joined into one entry
+  assert.deepEqual(left([a, b], user('run the tests\nand the linter')), []);
+  // twice the same text: one entry takes one bubble, also over two polls
+  const ok1 = make('ok', 'sent', user('ok'));
+  const ok2 = make('ok', 'sent', user('ok'));
+  let rest = mo.settle([ok1, ok2], user('ok', 'ok'), { now });
+  assert.equal(rest.length, 1);
+  rest = mo.settle(rest, user('ok', 'ok'), { now });
+  assert.equal(rest.length, 1, 'the same entry must not take the second one');
+  assert.equal(mo.settle(rest, user('ok', 'ok', 'ok'), { now }).length, 0);
+  // images: the field says "[Image 1]", the paste is its path, the conversation "[Image #3]"
+  const img = Object.assign(mo.create('look at [Image 1]', ['look at ', '\x1b[200~/p/a.png\x1b[201~', '\r'], [0, 80, 500], [], ['/p/a.png'], now), { state: 'sent', sentAt: now });
+  assert.deepEqual(left([img], user('look at [Image #3]')), []);
+  // the server's log: failed → "Not sent" with the reason and the whole message again on Retry; unconfirmed → says so
+  const l = make('gone', 'sent');
+  l.next = 2;
+  assert.deepEqual(left([l], null, { states: { [l.id]: { state: 'failed', reason: 'the session did not wake up' } } }), ['gone']);
+  assert.deepEqual([l.state, l.next, mo.label(l)], ['failed', 0, 'Not sent – the session did not wake up']);
+  assert.deepEqual(left([l], null, { states: { [l.id]: { state: 'arrived' } } }), []);
+  // a slash command is never shown as typed: its bubble goes by time
+  const c = make('/compact', 'sent');
+  assert.deepEqual(left([c], []), ['/compact']);
+  assert.deepEqual(left([c], [], { now: now + mo.SETTLE_MS + 1 }), []);
+});
+
+test('msg-out: the session restarted in the middle – the whole message goes out again, once; a text comes back to its field in front of what was typed', async () => {
+  const got = [];
+  let first = true;
+  const io = { wait: async () => {}, alive: () => true, write: async (d, _k, msg) => (got.push([d, msg.i, msg.text]), d === '\r' && first ? ((first = false), { ok: false, again: true }) : { ok: true }) };
+  const out = mo.create('hi', ['hi', '\r'], [0, 80]);
+  await mo.deliver(out, io);
+  assert.equal(out.state, 'sent');
+  assert.deepEqual(got, [['hi', 0, 'hi'], ['\r', 1, undefined], ['hi', 0, 'hi'], ['\r', 1, undefined]]);
+  await mo.deliver(Object.assign(mo.create('x', ['x', '\r'], [0, 80]), {}), { ...io, write: async () => ({ ok: false, again: true, error: 'restarted' }) }); // no endless loop
+  assert.equal(mo.textBack('lost', ''), 'lost');
+  assert.equal(mo.textBack('lost', 'typed meanwhile'), 'lost\ntyped meanwhile');
+  assert.equal(mo.textBack('lost', 'lost\nx'), 'lost\nx');
 });
 
 /** web-api.js in a sandbox: fake WebSocket, fake clock, document / window events. */
@@ -243,9 +278,9 @@ test('146 e2 msg-out: every write has a key, the same on Retry – the server ca
     wait: async () => {},
     alive: () => true,
   };
-  const out = mo.create('hi', ['hi', '\r'], [0, 80], 0, 0);
+  const out = mo.create('hi', ['hi', '\r'], [0, 80]);
   assert.match(out.id, /^m[0-9a-z]+$/);
-  assert.notEqual(mo.create('x', ['x'], [0], 0, 0).id, out.id);
+  assert.notEqual(mo.create('x', ['x'], [0]).id, out.id);
   await mo.deliver(out, io);
   assert.equal(out.state, 'failed');
   await mo.deliver(out, io); // Retry
@@ -257,9 +292,9 @@ test('146 e2 msg-out: not delivered messages survive a reload (store per session
   const mem = new Map();
   const storage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
   const st = mo.store(storage, 'zb.outbox.v1');
-  const failed = Object.assign(mo.create('failed one', ['failed one', '\r'], [0, 80], 1, 2), { state: 'failed', error: 'No connection to the server', next: 1 });
-  const sending = mo.create('on its way', ['on its way', '\r'], [0, 80], 1, 2);
-  const sent = Object.assign(mo.create('delivered', ['delivered', '\r'], [0, 80], 1, 2), { state: 'sent', next: 2 });
+  const failed = Object.assign(mo.create('failed one', ['failed one', '\r'], [0, 80]), { state: 'failed', error: 'No connection to the server', next: 1 });
+  const sending = mo.create('on its way', ['on its way', '\r'], [0, 80]);
+  const sent = Object.assign(mo.create('delivered', ['delivered', '\r'], [0, 80]), { state: 'sent', next: 2, sentAt: Date.now() });
   st.set('term:t1', mo.toSaved([failed, sending, sent]));
   // "reload": a new store over the same storage
   const st2 = mo.store(storage, 'zb.outbox.v1');
@@ -268,13 +303,14 @@ test('146 e2 msg-out: not delivered messages survive a reload (store per session
   assert.deepEqual(JSON.parse(JSON.stringify(back.map((o) => [o.text, o.state, o.next, o.id]))), [
     ['failed one', 'failed', 1, failed.id],
     ['on its way', 'failed', 0, sending.id],
+    ['delivered', 'sent', 2, sent.id], // a delivered one too: the conversation has not shown it yet
   ]);
   assert.match(back[1].error, /reloaded/);
   assert.equal(back[0].error, 'No connection to the server');
   // shown already (same id) – not twice
-  assert.equal(mo.fromSaved(st2.get('term:t1'), [back[0]]).length, 1);
+  assert.equal(mo.fromSaved(st2.get('term:t1'), [back[0]]).length, 2);
   // kept after a settle of the conversation (a failed one waits for Retry / Edit)
-  assert.equal(mo.settle(back, 3, 9, 20, false).length, 2);
+  assert.equal(mo.settle(back, [{ role: 'user', text: 'failed one' }, { role: 'user', text: 'delivered' }]).length, 2);
   // delivered / discarded → removed
   st2.set('term:t1', []);
   assert.deepEqual(Array.from(mo.store(storage, 'zb.outbox.v1').scopes()), []);
@@ -353,7 +389,7 @@ test('web-api: an older serve (not restarted after an update) – no ping, plain
   assert.equal(wr.req, undefined); // the old way: no reply expected
   await w.advance(30_000);
   assert.equal(w.sockets.length, 1); // nothing kicked
-  const o = mo.create('hi', ['hi'], [0], 0, 0);
+  const o = mo.create('hi', ['hi'], [0]);
   await mo.deliver(o, { write: async () => r, wait: async () => {}, alive: () => true });
   assert.match(mo.label(o), /not confirmed/); // never "Delivered" for a write nobody confirmed
 });
@@ -379,7 +415,7 @@ test('web-api: a later shell announcement (page files changed) keeps the confirm
   w.api.ptyWriteAck('t1', 'x');
   await flush();
   assert.ok(w.sockets[0].sent.find((m) => m.t === 'pty:write').req, 'still confirmed');
-  const src = fs.readFileSync(new URL('../src/serve.js', import.meta.url), 'utf8');
+  const src = fs.readFileSync(new URL('../src/server/serve.js', import.meta.url), 'utf8');
   assert.equal((src.match(/t: 'shell', args: \[[a-zA-Z]+\], caps: \['ack'(, '[a-z]+')*\]/g) || []).length, 2, 'both shell messages of serve carry caps');
   // 151: and both say the server pushes every change ('sync')
   assert.equal((src.match(/t: 'shell', args: \[[a-zA-Z]+\], caps: \['ack', 'sync'\]/g) || []).length, 2, 'both shell messages say sync');
@@ -407,18 +443,18 @@ test('web-api: one listener that throws does not stop the others (reconnect → 
   }
   assert.deepEqual(seen, [true, false, true]);
   // app.js: the status line returns early without a snapshot, the reconnect handler cannot be cut short by it
-  const app = src('app.js');
-  assert.match(app, /function renderStatus\(\) \{\n  const s = state\.snap;\n(?:  \/\/.*\n)*  if \(!s\) return;/);
-  assert.match(app, /function statusItems\(\) \{\n  const s = state\.snap;\n  if \(!s\) return \[\];/);
+  const app = readRendererApp();
+  assert.match(app, /function renderStatus\(\) \{\n  const s = (?:ctx\.)?state\.snap;\n(?:  \/\/.*\n)*  if \(!s\) return;/);
+  assert.match(app, /function statusItems\(\) \{\n  const s = (?:ctx\.)?state\.snap;\n  if \(!s\) return \[\];/);
   assert.match(app, /try \{\n      renderStatus\(\);\n    \} catch \(e\) \{/);
 });
 
 test('serve: ping answers; a confirmed pty:write of a window not attached hears it went nowhere; attached → ok', async () => {
-  const { saveConfig } = await import('../src/config.js');
-  const { registerProject } = await import('../src/registry.js');
-  const { Hub } = await import('../src/hub.js');
-  const { startServer } = await import('../src/serve.js');
-  const { loadPty } = await import('../src/terminal.js');
+  const { saveConfig } = await import('../src/core/config.js');
+  const { registerProject } = await import('../src/core/registry.js');
+  const { Hub } = await import('../src/core/hub.js');
+  const { startServer } = await import('../src/server/serve.js');
+  const { loadPty } = await import('../src/sessions/terminal.js');
   const dir = fs.mkdtempSync(path.join(tmp, 'p-'));
   saveConfig(dir, { schedules: [] });
   registerProject(dir, { approve: true });

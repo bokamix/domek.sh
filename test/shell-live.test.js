@@ -20,9 +20,9 @@ process.env.CCS_NO_PTY = '1';
 process.env.CCS_NO_UPDATE_CHECK = '1';
 process.env.CCS_SKILLS_DIR = path.join(tmp, 'skills');
 
-const { Hub } = await import('../src/hub.js');
-const { startServer } = await import('../src/serve.js');
-const { watchShell } = await import('../src/shell-watch.js');
+const { Hub } = await import('../src/core/hub.js');
+const { startServer } = await import('../src/server/serve.js');
+const { watchShell } = await import('../src/sessions/shell-watch.js');
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const renderer = path.join(tmp, 'renderer');
@@ -116,6 +116,40 @@ test('an edited page file → open pages hear the new version; index.html and sw
   const late = await openWs();
   assert.equal(await late.next(), v3);
   late.ws.close();
+});
+
+test('213: a module / style added to app/ and styles/ after start is served at once (200, MIME); unsafe paths are not', async () => {
+  const raw = (p) => fetch(`${base}${p}`, auth);
+  fs.writeFileSync(path.join(renderer, 'app', 'new-213.js'), 'export const x = 213;\n');
+  fs.writeFileSync(path.join(renderer, 'styles', '99-new-213.css'), '.x { color: red; }\n');
+  const js = await raw('/app/new-213.js');
+  assert.equal(js.status, 200);
+  assert.match(js.headers.get('content-type'), /^text\/javascript/);
+  assert.match(await js.text(), /213/);
+  const css = await raw('/styles/99-new-213.css');
+  assert.equal(css.status, 200);
+  assert.match(css.headers.get('content-type'), /^text\/css/);
+  // wrong extension for the folder, sub-folders, dot names, traversal, symlinks, no token
+  fs.writeFileSync(path.join(renderer, 'app', 'notes-213.txt'), 'x');
+  fs.mkdirSync(path.join(renderer, 'app', 'sub'), { recursive: true });
+  fs.writeFileSync(path.join(renderer, 'app', 'sub', 'deep.js'), 'x');
+  fs.writeFileSync(path.join(tmp, 'secret-213.js'), 'secret');
+  fs.symlinkSync(path.join(tmp, 'secret-213.js'), path.join(renderer, 'app', 'link-213.js'));
+  fs.writeFileSync(path.join(renderer, 'app', '.hidden.js'), 'x');
+  for (const p of ['/app/notes-213.txt', '/styles/new-213.js', '/app/99-new-213.css', '/app/sub/deep.js', '/app/link-213.js', '/app/.hidden.js', '/app/..%2f..%2fsecret-213.js', '/app/%2e%2e/secret-213.js', '/app/missing-213.js']) {
+    const r = await raw(p);
+    assert.equal(r.status, 404, p);
+    assert.doesNotMatch(await r.text(), /secret/, p);
+  }
+  assert.equal((await fetch(`${base}/app/new-213.js`)).status, 401);
+  // the watcher puts the new file into the shell version too (pages hear "shell" and reload into a working page)
+  const { ws, next } = await openWs();
+  const v1 = await next();
+  const v2 = await changeAndHear(next, (i) => fs.writeFileSync(path.join(renderer, 'app', `added-213-${i}.js`), `export default ${i};\n`));
+  assert.notEqual(v2, v1);
+  ws.close();
+  for (const f of ['new-213.js', 'notes-213.txt', 'link-213.js', '.hidden.js']) fs.rmSync(path.join(renderer, 'app', f));
+  fs.rmSync(path.join(renderer, 'styles', '99-new-213.css'));
 });
 
 test('watchShell: one call per burst of changes, nothing after close', async () => {

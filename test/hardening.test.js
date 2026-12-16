@@ -32,13 +32,13 @@ process.env.CLAUDE_CONFIG_DIR ||= path.join(tmp, 'claude-config'); // never the 
 process.env.HERMES_HOME = path.join(tmp, 'hermes-home'); // never the real ~/.hermes
 const keepAlive = setInterval(() => {}, 1000); // claude processes are unref'd
 
-const { Engine } = await import('../src/engine.js');
-const { Hub, projectStats } = await import('../src/hub.js');
-const { saveConfig, loadConfig, configPath } = await import('../src/config.js');
-const { listRuns, saveRun, acquireLock, lockPath, readLock, sameProcess, dataPath } = await import('../src/store.js');
-const { registerProject, approveProject, projectApproval, listProjects, fileCommandSignature } = await import('../src/registry.js');
-const { discoverProjects } = await import('../src/discover.js');
-const { parseSchedule } = await import('../src/schedule.js');
+const { Engine } = await import('../src/core/engine.js');
+const { Hub, projectStats } = await import('../src/core/hub.js');
+const { saveConfig, loadConfig, configPath } = await import('../src/core/config.js');
+const { listRuns, saveRun, acquireLock, lockPath, readLock, sameProcess, dataPath } = await import('../src/core/store.js');
+const { registerProject, approveProject, projectApproval, listProjects, fileCommandSignature } = await import('../src/core/registry.js');
+const { discoverProjects } = await import('../src/core/discover.js');
+const { parseSchedule } = await import('../src/core/schedule.js');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function project(schedules, extra = {}) {
@@ -266,7 +266,7 @@ test('a project folder deleted mid-run does not reject the run promise (would ki
 });
 
 test('a ps that fails (e.g. BusyBox without lstart) does not make live processes look dead', async () => {
-  const { processStart, processCommand } = await import('../src/store.js');
+  const { processStart, processCommand } = await import('../src/core/store.js');
   const stubDir = fs.mkdtempSync(path.join(tmp, 'ps-'));
   fs.writeFileSync(path.join(stubDir, 'ps'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   const oldPath = process.env.PATH;
@@ -281,7 +281,7 @@ test('a ps that fails (e.g. BusyBox without lstart) does not make live processes
 });
 
 test('run ids come from file names; ids with path parts are ignored', async () => {
-  const { deleteRun, readStream } = await import('../src/store.js');
+  const { deleteRun, readStream } = await import('../src/core/store.js');
   const dir = project([{ id: 'a', name: 'A', schedule: 'daily 9:00', prompt: 'x' }]);
   saveRun(dir, { id: 'good-1', scheduleId: 'a', name: 'A', status: 'success', startedAt: new Date().toISOString() });
   // content claims another id → the file name wins
@@ -297,7 +297,7 @@ test('run ids come from file names; ids with path parts are ignored', async () =
 });
 
 test('pendingProjects lists discovered folders; they are in listProjects (hub.dirs) too', async () => {
-  const { pendingProjects } = await import('../src/registry.js');
+  const { pendingProjects } = await import('../src/core/registry.js');
   const dir = project([{ id: 'a', name: 'A', schedule: 'daily 9:00', prompt: 'x' }]);
   registerProject(dir, { explicit: false });
   assert.ok(pendingProjects().some((p) => p.path === dir));

@@ -37,13 +37,13 @@ process.env.CCS_CLAUDE_BIN = fake;
 process.env.CCS_HOME = path.join(tmp, 'home');
 process.env.CCS_NO_DISCOVERY = '1';
 
-const L = await import('../src/limits.js');
-const { Engine } = await import('../src/engine.js');
-const { saveConfig } = await import('../src/config.js');
-const { listRuns, loadState } = await import('../src/store.js');
-const { runVerdict, failureStreak, NOT_COUNTED, taskState } = await import('../src/autostate.js');
-const { outcome } = await import('../src/hub.js');
-const { WakeTracker } = await import('../src/wake.js');
+const L = await import('../src/core/limits.js');
+const { Engine } = await import('../src/core/engine.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { listRuns, loadState } = await import('../src/core/store.js');
+const { runVerdict, failureStreak, NOT_COUNTED, taskState } = await import('../src/core/autostate.js');
+const { outcome } = await import('../src/core/hub.js');
+const { WakeTracker } = await import('../src/server/wake.js');
 
 function project(schedules) {
   const dir = fs.mkdtempSync(path.join(tmp, 'p-'));

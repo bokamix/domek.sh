@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { projectDataPath as dataPathOf } from '../src/migrate.js'; // the data folder may be in ~/.domek/projects/
+import { projectDataPath as dataPathOf } from '../src/core/migrate.js'; // the data folder may be in ~/.domek/projects/
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ccs-journal-')));
 const fake = path.join(tmp, 'fake-claude.mjs');
@@ -36,11 +36,11 @@ process.env.CCS_NO_DISCOVERY = '1';
 process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude'); // no real ~/.claude sessions
 process.env.HERMES_HOME = path.join(tmp, 'hermes');
 
-const { journalTick, readJournal, readJournalState, requestJournal, journalView, _resetJournalThrottle, lastJournalEntry } = await import('../src/journal.js');
-const { saveConfig } = await import('../src/config.js');
-const { saveRun, runFile, dataDir } = await import('../src/store.js');
-const { Engine } = await import('../src/engine.js');
-const { approveProject } = await import('../src/registry.js');
+const { journalTick, readJournal, readJournalState, requestJournal, journalView, _resetJournalThrottle, lastJournalEntry } = await import('../src/sessions/journal.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { saveRun, runFile, dataDir } = await import('../src/core/store.js');
+const { Engine } = await import('../src/core/engine.js');
+const { approveProject } = await import('../src/core/registry.js');
 
 const keep = setInterval(() => {}, 1000); // the fake claude is detached (unref) – hold the event loop
 after(() => clearInterval(keep));
@@ -254,7 +254,7 @@ test('Engine: only the lock owner writes the journal; "journal": false turns it 
 
 // the project view groups an entry's sources – automation ×N, readable session titles (no "Custom session:")
 test('sourceGroups: runs grouped by automation, session titles cleaned', async () => {
-  const { sourceGroups, sourceTitle } = await import('../src/journal.js');
+  const { sourceGroups, sourceTitle } = await import('../src/sessions/journal.js');
   const runs = Array.from({ length: 12 }, (_, i) => ({ ref: `a${i}`, name: 'npm audit', status: i === 3 ? 'error' : 'success' }));
   const g = sourceGroups(
     {

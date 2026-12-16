@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { createInboxEvents, itemEvent, itemTarget, targetHref } from '../src/inbox-events.js';
+import { createInboxEvents, itemEvent, itemTarget, pingIdOf, targetHref } from '../src/notify/inbox-events.js';
 
 const root = path.join(path.dirname(new URL(import.meta.url).pathname), '..');
 const approval = { type: 'approval', key: 'approval:t1:a1', dir: '/p/shop', project: 'shop', source: { kind: 'terminal', pty: 'pty-1', runId: 'r1', title: 'Fix login', agent: 'claude' }, what: 'Bash: rm -rf dist', since: '2026-12-06T10:00:00Z' };
@@ -14,6 +14,20 @@ const chatQ = { type: 'approval', key: 'approval:c7:a2', dir: '/p/shop', project
 const waiting = { type: 'waiting', key: 'waiting:pty-2:2026', dir: '/p/shop', project: 'shop', source: { kind: 'terminal', pty: 'pty-2', agent: 'antigravity', title: 'Refactor' }, what: 'waits for your answer', text: 'Should I also update the tests?' };
 const missing = { type: 'missing_output', key: 'missing_output:run9:x', dir: '/p/blog', project: 'blog', source: { kind: 'run', runId: 'run9' }, runId: 'run9' };
 const output = { type: 'output', key: 'output:run9:x', dir: '/p/blog', project: 'blog', source: { kind: 'run', runId: 'run9' }, runId: 'run9' };
+
+test('210 e3: an item with an Assistant ping carries its id and a #open/ link with it; signed out / paid API do not', () => {
+  const e = itemEvent(approval);
+  assert.match(e.pingId, /^p-[0-9a-f]{16}$/);
+  assert.equal(e.pingId, pingIdOf(approval.key));
+  assert.ok(e.pingHref.startsWith('#open/'));
+  assert.deepEqual(JSON.parse(decodeURIComponent(e.pingHref.slice(6))), { ...e.target, ping: e.pingId });
+  assert.equal(e.href, targetHref(e.target)); // the messengers' link (096) is unchanged
+  assert.ok(itemEvent(waiting).pingId && itemEvent(input).pingId);
+  const agent = itemEvent({ type: 'agent', key: 'agent:claude', source: { agent: 'claude' } });
+  assert.equal(agent.pingId, null);
+  assert.equal(agent.pingHref, null);
+  assert.equal(itemEvent({ ...approval, type: 'paid_api', key: 'paid:1' }).pingId, null);
+});
 
 test('itemEvent: title "<agent> in <project> is waiting for you", body, target and link per source', () => {
   const e = itemEvent(approval);

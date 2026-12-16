@@ -10,6 +10,10 @@ import type {
   ChatMessage,
   DiagEntry,
   InboxItem,
+  LoggedMessage,
+  MessageLogQuery,
+  MessagePiece,
+  PrReviews,
   ProjectEntry,
   RunRecord,
   SessionSummary,
@@ -57,11 +61,15 @@ export interface SnapshotPayload {
 export interface ActivePayload {
   now: string;
   active: SessionSummary[];
+  /** Sessions open in a terminal outside domek.sh (219) – an older server does not send it. */
+  external?: SessionSummary[];
   recent: SessionSummary[];
   recentMore: number;
   unreadMarks: Array<Record<string, unknown>>;
   inbox: number;
   inboxDirs: string[];
+  /** ids of the messages to agents that did not arrive (an older server: missing) */
+  undelivered?: string[];
   newOutputs: number;
   assistantDrafts: number;
   assistant: {
@@ -80,10 +88,39 @@ export interface InboxPayload {
   newOutputs: number;
   assistantDrafts: number;
   homeSig: string | null;
+  undelivered?: string[];
   cached?: boolean;
 }
 
 /** Chat / live terminal messages response shape. */
+/** 210: one ping of the Assistant's panel (src/notify/pings.js). */
+export interface AssistantPing {
+  id: string;
+  kind: 'approval' | 'question' | 'waiting' | 'input';
+  project: string | null;
+  dir: string | null;
+  agent: string;
+  agentName: string;
+  session: string | null;
+  runId: string | null;
+  target: Record<string, unknown>;
+  what: string;
+  since: string;
+  createdAt: string;
+  state: 'open' | 'answered' | 'dismissed';
+  closedBy?: 'panel' | 'elsewhere' | 'user';
+  closedAt?: string;
+  answer?: string;
+  summary: { text: string; by: 'model' | 'fallback'; state: 'pending' | 'done'; at: string };
+  replies: { id: string; label: string; suggested?: boolean }[];
+  freeText: boolean;
+}
+
+export interface AssistantPingsPayload extends ActionResult {
+  open: number;
+  pings: AssistantPing[];
+}
+
 export interface MessagesPayload {
   ok: boolean;
   entries?: ChatMessage[];
@@ -187,6 +224,8 @@ export interface WindowCcsApi {
   deleteTask(dir: string, id: string, opts?: Record<string, unknown>): Promise<ActionResult>;
   cloneForm(dir: string, id: string): Promise<Record<string, unknown>>;
   cloneSchedule(dir: string, id: string, opts?: Record<string, unknown>): Promise<ActionResult>;
+  /** 220: pull requests that wait for the user's review (the local gh); refresh: ask GitHub again now. */
+  prReviews(dir: string, opts?: { refresh?: boolean }): Promise<PrReviews>;
   journalUpdate(dir: string): Promise<ActionResult>;
   journalTimeline(dir: string, opts?: Record<string, unknown>): Promise<Record<string, unknown>>;
   journalTimelineAll(opts?: Record<string, unknown>): Promise<Record<string, unknown>>;
@@ -219,7 +258,7 @@ export interface WindowCcsApi {
   // --- Chat Sessions ---
   chatOptions(): Promise<Record<string, unknown>>;
   chatStart(dir: string, opts?: Record<string, unknown>): Promise<ActionResult>;
-  chatSend(dir: string, chatId: string, text: string): Promise<ActionResult>;
+  chatSend(dir: string, chatId: string, text: string | { text: string; attachments?: string[]; mid?: string; via?: string }): Promise<ActionResult>;
   chatEvents(dir: string, chatId: string, since?: number): Promise<MessagesPayload>;
   chatDecide(dir: string, chatId: string, requestId: string, decision: unknown): Promise<ActionResult>;
   chatStop(dir: string, chatId: string): Promise<ActionResult>;
@@ -227,12 +266,17 @@ export interface WindowCcsApi {
   chatEnd(dir: string, chatId: string): Promise<ActionResult>;
 
   // --- Assistant ---
-  assistantOpen(opts?: Record<string, unknown>): Promise<ActionResult>;
+  /** 223: pty – its live terminal session; without it the conversation is a chat. */
+  assistantOpen(opts?: Record<string, unknown>): Promise<ActionResult & { dir?: string; chatId?: string; pty?: string; agent?: string }>;
   assistantDrafts(opts?: Record<string, unknown>): Promise<Record<string, unknown>>;
   assistantChats(opts?: Record<string, unknown>): Promise<Record<string, unknown>>;
   assistantDraftApprove(id: string, edits?: Record<string, unknown>): Promise<ActionResult>;
   assistantDraftEdit(id: string, edits?: Record<string, unknown>): Promise<ActionResult>;
   assistantDraftReject(id: string): Promise<ActionResult>;
+  // 210: the Assistant's panel – pings of Inbox events, quick replies (a click = consent, no draft)
+  assistantPings(opts?: { limit?: number; openOnly?: boolean }): Promise<AssistantPingsPayload>;
+  assistantPingReply(opts: { pingId: string; choice?: string | number; text?: string }): Promise<ActionResult & { ping?: AssistantPing; gone?: boolean }>;
+  assistantPingDismiss(pingId: string): Promise<ActionResult>;
 
   // --- External Sessions & Sub-agents ---
   externalSession(dir: string, agent: AgentId, id: string, since?: number): Promise<MessagesPayload>;
@@ -246,18 +290,23 @@ export interface WindowCcsApi {
   ptyKill(id: string): void;
   ptyAttach(id: string, size?: PtySize | null, from?: number | null): Promise<ActionResult & { buffer?: string; total?: number; reset?: boolean; gone?: boolean; cached?: boolean }>;
   ptyDetach(id: string): void;
-  ptyMessages(id: string, since?: number): Promise<MessagesPayload>;
+  ptyMessages(id: string, since?: number, sent?: string[]): Promise<MessagesPayload>;
   ptySubagent(id: string, agentId: string): Promise<Record<string, unknown>>;
   ptyWatch(id: string): void;
-  ptyReply(id: string, text: string): Promise<ActionResult>;
+  ptyReply(id: string, text: string, opts?: { mid?: string; via?: string }): Promise<ActionResult>;
   ptyAnswer(id: string, qid: string, answers: unknown): Promise<ActionResult>;
   onPtyData(fn: (id: string, data: string) => void): Unsubscribe;
   onPtyExit(fn: (id: string, info: { exitCode?: number | null; signal?: number | string | null; returned?: boolean; lost?: boolean }) => void): Unsubscribe;
   onPtyReturned(fn: (id: string, ...args: unknown[]) => void): Unsubscribe;
   onPtyReset(fn: (id: string) => void): Unsubscribe;
 
-  /** Web / serve only */
-  ptyWriteAck?(id: string, d: string, key?: string | null): Promise<ActionResult & { offline?: boolean; timeout?: boolean; unconfirmed?: boolean; duplicate?: boolean }>;
+  /** A message typed into a session, confirmed; `again`: the session restarted, send all of it; `done`: it has it already. */
+  ptyWriteAck(id: string, d: string, key?: string | null, msg?: MessagePiece | null): Promise<ActionResult & { offline?: boolean; timeout?: boolean; unconfirmed?: boolean; duplicate?: boolean; again?: boolean; done?: boolean }>;
+
+  // --- Log of messages sent to agents ---
+  messageLog(opts?: MessageLogQuery): Promise<{ ok: boolean; messages: LoggedMessage[]; undelivered: number; removed?: string[]; error?: string }>;
+  messageLogRemove(id: string): Promise<ActionResult>;
+  messageReport(items: Partial<LoggedMessage>[]): Promise<{ ok: boolean; states: Record<string, string> }>;
 
   // --- Files, Git Changes, Linked Files & Task Files ---
   listDir(dir: string, rel?: string): Promise<Record<string, unknown>>;
@@ -279,6 +328,8 @@ export interface WindowCcsApi {
   fileData?(dir: string, rel: string): Promise<Record<string, unknown>>;
   /** Electron only */
   linkedData?(src: unknown, p: string): Promise<Record<string, unknown>>;
+  /** Electron only */
+  linkedOpen?(src: unknown, p: string): Promise<ActionResult>;
   /** Electron only */
   linkedReveal?(src: unknown, p: string): Promise<ActionResult>;
   /** Electron only */

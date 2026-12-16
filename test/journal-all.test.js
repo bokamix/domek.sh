@@ -20,14 +20,14 @@ process.env.CCS_NO_PTY = '1';
 process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude');
 process.env.HERMES_HOME = path.join(tmp, 'hermes');
 
-const J = await import('../src/journal.js');
-const { saveConfig } = await import('../src/config.js');
-const { saveRun, dataDir, dataPath, readLock } = await import('../src/store.js');
-const { registerProject } = await import('../src/registry.js');
-const { assistantRaw, assistantDir } = await import('../src/assistant-env.js');
+const J = await import('../src/sessions/journal.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { saveRun, dataDir, dataPath, readLock } = await import('../src/core/store.js');
+const { registerProject } = await import('../src/core/registry.js');
+const { assistantRaw, assistantDir } = await import('../src/sessions/assistant-env.js');
 const data = await import('../src/appdata.js');
-const { Hub } = await import('../src/hub.js');
-const { startServer } = await import('../src/serve.js');
+const { Hub } = await import('../src/core/hub.js');
+const { startServer } = await import('../src/server/serve.js');
 
 const keep = setInterval(() => {}, 1000);
 after(() => clearInterval(keep));

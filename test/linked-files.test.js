@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
-import { extractLinkedPaths, resolveLinked, linkedInfo, linkedRaw, isSensitive, sessionLinks, sessionRef, expandPath, SVG_CSP } from '../src/linked-files.js';
+import { extractLinkedPaths, resolveLinked, linkedInfo, linkedRaw, isSensitive, sessionLinks, sessionRef, expandPath, SVG_CSP } from '../src/files/linked-files.js';
 
 const ctx = { window: {} };
 vm.runInNewContext(fs.readFileSync(new URL('../desktop/renderer/viewer.js', import.meta.url), 'utf8'), ctx);
@@ -156,8 +156,8 @@ test('sessionLinks: a path missing from the cached set is read again (a message 
 });
 
 test('Antigravity: a PLANNER_RESPONSE with file:// links → assistant entries → allowed paths', async () => {
-  const live = await import('../src/antigravity-live.js');
-  const { chatEntries } = await import('../src/chat.js');
+  const live = await import('../src/agents/antigravity-live.js');
+  const { chatEntries } = await import('../src/sessions/chat.js');
   const t = live.fromAntigravitySteps([
     { type: 'USER_INPUT', source: 'USER_EXPLICIT', content: 'make a logo' },
     { type: 'PLANNER_RESPONSE', source: 'MODEL', content: `Done: [preview.png](file://${png}) and [logo.svg](file://${brain}/logo.svg)` },

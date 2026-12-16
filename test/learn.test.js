@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { readRendererApp, readRendererCss } from './_renderer-src.js';
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zb-learn-')));
 process.env.ZENOBLUE_HOME = path.join(tmp, 'home');
@@ -16,11 +17,11 @@ process.env.CCS_NO_PTY = '1';
 process.env.CLAUDE_CONFIG_DIR ||= path.join(tmp, 'claude-config');
 process.env.HERMES_HOME = path.join(tmp, 'hermes-home');
 
-const learn = await import('../src/learn.js');
-const { Hub } = await import('../src/hub.js');
-const { saveConfig } = await import('../src/config.js');
-const { registerProject } = await import('../src/registry.js');
-const { startServer } = await import('../src/serve.js');
+const learn = await import('../src/core/learn.js');
+const { Hub } = await import('../src/core/hub.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { registerProject } = await import('../src/core/registry.js');
+const { startServer } = await import('../src/server/serve.js');
 
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 const read = (f) => fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
@@ -114,7 +115,7 @@ test('collectFacts from a real Hub: a project with an automation and a webhook a
   registerProject(proj, { approve: true });
   const hub = new Hub({ mode: 'serve', only: proj }).start();
   try {
-    const { createSession } = await import('../src/serve-auth.js');
+    const { createSession } = await import('../src/server/serve-auth.js');
     createSession({ ua: 'iPhone', remote: true });
     const f = await learn.collectFacts(hub);
     assert.equal(f.projects, 1);
@@ -154,8 +155,8 @@ test('collectFacts from a real Hub: a project with an automation and a webhook a
 });
 
 test('learnState / learnMark in all four places, allowed from the phone (not LOCAL_ONLY)', () => {
-  const serve = read('src/serve.js');
-  assert.match(serve, /learnState: async \(\) => \(await import\('\.\/learn\.js'\)\)\.learnState\(hub\)/);
+  const serve = read('src/server/serve.js');
+  assert.match(serve, /learnState: async \(\) => \(await import\('\.\.\/core\/learn\.js'\)\)\.learnState\(hub\)/);
   assert.match(serve, /learnMark: async \(id, action\) => /);
   const localOnly = serve.match(/const LOCAL_ONLY = new Set\(\[([^\]]*)\]\)/)[1];
   assert.doesNotMatch(localOnly, /learn/);
@@ -201,13 +202,13 @@ test('e2: learnStamp follows learn.json; learnMark tells the Hub (every page ref
 });
 
 test('e2: the page – hint on Overview too, fast reload on learnAt, Review / ⌘K signals, Voice only when there, theme colours', () => {
-  const app = read('desktop/renderer/app.js');
-  assert.match(app, /patchKids\(main, \[head, banner, learnHint\(\), tasks/, 'Next to learn on the Overview');
-  assert.match(app, /learnLoad\(learnAt !== learnV\.mt\)/, 'a new learnAt forces the reload');
-  assert.match(app, /action === 'apply' \|\| action === 'dismiss'\)\) learnAuto\('review'\)/);
-  assert.match(app, /function commandPaletteDlg\(\) \{\n  learnAuto\('palette'\)/);
+  const app = readRendererApp();
+  assert.match(app, /patchKids\(main, \[head, banner, (?:ctx\.)?learnHint\(\), prs, runA/, 'Next to learn on the Overview');
+  assert.match(app, /(?:ctx\.)?learnLoad\(learnAt !== (?:ctx\.)?learnV\.mt\)/, 'a new learnAt forces the reload');
+  assert.match(app, /action === 'apply' \|\| action === 'dismiss'\)\) (?:ctx\.)?learnAuto\('review'\)/);
+  assert.match(app, /function commandPaletteDlg\(\) \{[\s\S]{0,80}(?:ctx\.)?learnAuto\('palette'\)/);
   assert.match(app, /tab === 'voice' && !window\.zbDictation/);
-  const css = read('desktop/renderer/style.css');
+  const css = readRendererCss();
   const spot = css.match(/\.learn-spot \{[^}]*\}/)[0];
   assert.doesNotMatch(spot, /rgb\(238 168 124/, 'no fixed dark-theme colour in the ring');
   assert.match(spot, /var\(--accent\)/);

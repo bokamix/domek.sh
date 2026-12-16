@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { projectDataPath as dataPathOf, projectOutboxPath } from '../src/migrate.js'; // the data folder may be in ~/.domek/projects/
+import { projectDataPath as dataPathOf, projectOutboxPath } from '../src/core/migrate.js'; // the data folder may be in ~/.domek/projects/
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zb-agy-')));
 const argvLog = path.join(tmp, 'argv.log');
@@ -76,14 +76,14 @@ process.env.CLAUDE_CONFIG_DIR ||= path.join(tmp, 'claude-config');
 process.env.CCS_NO_PTY = '1';
 process.env.CCS_SKILLS_DIR = path.join(tmp, 'skills');
 
-const { Engine } = await import('../src/engine.js');
-const { saveConfig, normalize, setMainAgent, TASK_AGENTS, AGENTS, CHAT_AGENTS, reviewAgentFor } = await import('../src/config.js');
-const { listRuns, readStream, runFile, saveRun, AGY_LOGIN_HINT } = await import('../src/store.js');
-const { resumeCommand, noSessionReason, antigravityArgs } = await import('../src/runner.js');
-const { transcriptLines } = await import('../src/transcript.js');
-const { sessionPlan } = await import('../src/session.js');
-const io = await import('../src/io.js');
-const ioApi = await import('../src/io-api.js');
+const { Engine } = await import('../src/core/engine.js');
+const { saveConfig, normalize, setMainAgent, TASK_AGENTS, AGENTS, CHAT_AGENTS, reviewAgentFor } = await import('../src/core/config.js');
+const { listRuns, readStream, runFile, saveRun, AGY_LOGIN_HINT } = await import('../src/core/store.js');
+const { resumeCommand, noSessionReason, antigravityArgs } = await import('../src/sessions/runner.js');
+const { transcriptLines } = await import('../src/sessions/transcript.js');
+const { sessionPlan } = await import('../src/sessions/session.js');
+const io = await import('../src/mcp/io.js');
+const ioApi = await import('../src/mcp/io-api.js');
 const { FORM_OPTIONS, sessionSpec } = await import('../src/appdata.js');
 
 const keep = setInterval(() => {}, 1000); // the agent process is unref'd – hold the event loop

@@ -82,9 +82,21 @@
     const s = Math.round((Date.now() - new Date(iso).getTime()) / 1000);
     return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)}m ago` : s < 86400 ? `${Math.round(s / 3600)}h ago` : `${Math.round(s / 86400)}d ago`;
   };
+  let C = null; // ctx from app.js: h, I, mark, isPhone, openModal, dialogBox
+  function init(ctx) {
+    C = ctx;
+  }
+  const getCtx = () => ({
+    h: C?.h || window.h || globalThis.h,
+    I: C?.I || globalThis.I,
+    mark: C?.mark || globalThis.mark,
+    isPhone: C?.isPhone || globalThis.isPhone,
+    openModal: C?.openModal || globalThis.openModal,
+    dialogBox: C?.dialogBox || globalThis.dialogBox,
+  });
   /** The Diagnostics block of the Settings dialog (uses app.js's h / I / mark helpers). */
   function section() {
-    const h = window.h || globalThis.h;
+    const { h, I, mark } = getCtx();
     const desktop = location.protocol === 'file:';
     const box = h('div', { class: 'diag-box' }, h('div', { class: 'hint' }, 'Reading the logs…'));
     const status = h('div', { class: 'hint diag-status' });
@@ -227,7 +239,7 @@
     return !t ? 'Bug report' : t.length > 80 ? `${t.slice(0, 79)}…` : t;
   };
   function bugReportDlg() {
-    const h = window.h || globalThis.h;
+    const { h, I, mark, isPhone, openModal, dialogBox } = getCtx();
     const phone = typeof isPhone === 'function' && isPhone();
     const desktop = location.protocol === 'file:';
     const v = { id: Math.random().toString(36).slice(2, 12).padEnd(8, '0'), parts: null, edited: false, url: null, shortened: false, savedTo: null, seq: 0, timer: null };
@@ -386,7 +398,7 @@
     return !t ? 'Feature request' : t.length > 80 ? `${t.slice(0, 79)}…` : t;
   };
   function featureRequestDlg() {
-    const h = window.h || globalThis.h;
+    const { h, I, mark, isPhone, openModal, dialogBox } = getCtx();
     const phone = typeof isPhone === 'function' && isPhone();
     const v = { id: Math.random().toString(36).slice(2, 12).padEnd(8, '0'), edited: false, url: null, shortened: false, seq: 0, timer: null };
     const title = h('input', { type: 'text', class: 'br-title fr-title', placeholder: 'Short summary, e.g. "Pause all automations for a day"', maxlength: '120', oninput: () => refresh() });
@@ -456,5 +468,5 @@
     setTimeout(() => title.focus(), 30);
   }
 
-  window.zbDiag = { section, flush, bugReportDlg, featureRequestDlg, composeBody, composeFeatureBody, stats: () => ({ queued: queue.length, longtasks }) };
+  window.zbDiag = { init, section, flush, bugReportDlg, featureRequestDlg, composeBody, composeFeatureBody, stats: () => ({ queued: queue.length, longtasks }) };
 })();

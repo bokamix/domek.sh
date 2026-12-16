@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import { readRendererApp } from './_renderer-src.js';
 
 const root = path.join(path.dirname(new URL(import.meta.url).pathname), '..');
 const ctx = { TextEncoder, Uint8Array, Int8Array };
@@ -69,10 +70,10 @@ test('detectDevice picks the guide: iOS Safari / other iOS browsers / Android Ch
 
 test('Connect phone is wired: left-column button, one shared QR body, guide on ?install=1', () => {
   const html = fs.readFileSync(path.join(root, 'desktop/renderer/index.html'), 'utf8');
-  const app = fs.readFileSync(path.join(root, 'desktop/renderer/app.js'), 'utf8');
+  const app = readRendererApp(root);
   assert.match(html, /<div class="side-foot">[\s\S]*id="phoneBtn"[\s\S]*id="settingsBtn"/, 'the button sits in the left column foot');
   assert.match(app, /function phonePairingSec\(\)[\s\S]{0,300}phonePairBody\(\)/, 'Settings → Phone uses the shared body');
   assert.match(app, /function connectPhoneDlg\(\)[\s\S]{0,200}phonePairBody\(\)/, 'the dialog uses the shared body');
   assert.match(app, /function maybeInstallGuide\(\)[\s\S]{0,600}dev\.standalone\) return/, 'no guide in the Home Screen app');
-  assert.match(app, /function maybeInstallGuide\(\)[\s\S]{0,400}!state\.web/, 'no guide in the desktop app');
+  assert.match(app, /function maybeInstallGuide\(\)[\s\S]{0,400}!(?:ctx\.)?state\.web/, 'no guide in the desktop app');
 });

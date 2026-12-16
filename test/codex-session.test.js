@@ -110,16 +110,16 @@ delete process.env.CCS_NO_PTY;
 delete process.env.CCS_TERMINAL_IDLE_MS;
 delete process.env.CODEX_API_KEY;
 
-const live = await import('../src/codex-live.js');
-const { chatEntries } = await import('../src/chat.js');
-const { loadPty, messagesSource, createTermHost } = await import('../src/terminal.js');
-const { saveConfig } = await import('../src/config.js');
-const { listRuns, saveRun } = await import('../src/store.js');
-const { Hub } = await import('../src/hub.js');
-const { registerProject } = await import('../src/registry.js');
-const { startServer } = await import('../src/serve.js');
+const live = await import('../src/agents/codex-live.js');
+const { chatEntries } = await import('../src/sessions/chat.js');
+const { loadPty, messagesSource, createTermHost } = await import('../src/sessions/terminal.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { listRuns, saveRun } = await import('../src/core/store.js');
+const { Hub } = await import('../src/core/hub.js');
+const { registerProject } = await import('../src/core/registry.js');
+const { startServer } = await import('../src/server/serve.js');
 const appdata = await import('../src/appdata.js');
-const agents = await import('../src/agents.js');
+const agents = await import('../src/agents/agents.js');
 
 const keep = setInterval(() => {}, 1000); // agent processes are unref'd – hold the event loop
 const servers = [];
@@ -132,7 +132,9 @@ after(async () => {
 const TOKEN = 'codex-session-token-1234567890abcdef';
 const skip = loadPty() ? false : 'node-pty not available';
 const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
-async function until(fn, ms = 30000, what = 'condition') {
+// the upper bound of every wait (it ends as soon as the condition holds): on a loaded machine starting a process alone takes > 8 s
+const LIMIT = 60_000;
+async function until(fn, ms = LIMIT, what = 'condition') {
   const end = Date.now() + ms;
   for (;;) {
     const v = await fn();
@@ -266,7 +268,7 @@ async function page(srv) {
   const call = async (t, args, extra = {}) => {
     const r = ++req;
     ws.send(JSON.stringify({ t, req: r, args, ...extra }));
-    return until(() => msgs.find((m) => m.t === 'reply' && m.req === r)?.result, 8000, `reply to ${t}`);
+    return until(() => msgs.find((m) => m.t === 'reply' && m.req === r)?.result, LIMIT, `reply to ${t}`);
   };
   return { call, send: (m) => ws.send(JSON.stringify(m)), text: (id) => out.get(id) || '', exited: (id) => msgs.find((m) => m.t === 'pty:exit' && m.args[0] === id), close: () => ws.close() };
 }
@@ -279,14 +281,14 @@ test('New session on Codex: plain `codex`, Messages from its rollout, the entry 
   const r = await p.call('pty:open', [dir, 'session', 'codex', { cols: 80, rows: 24 }]);
   assert.equal(r.ok, true, r.error);
   assert.equal(r.messages, 'codex');
-  await until(() => p.text(r.id).includes('ARGV'), 8000, 'codex started');
+  await until(() => p.text(r.id).includes('ARGV'), LIMIT, 'codex started');
   assert.deepEqual(argvOf(p.text(r.id)), []); // no sandbox / approval flags
   assert.equal((await p.call('pty:messages', [], { id: r.id, since: 0 })).source, 'none');
   p.send({ t: 'pty:write', id: r.id, d: 'fix the readme\r' });
   const m = await until(async () => {
     const x = await p.call('pty:messages', [], { id: r.id, since: 0 });
     return x?.source === 'codex' && x.entries.some((e) => e.role === 'assistant') && x;
-  }, 10000, 'messages');
+  }, LIMIT, 'messages');
   assert.deepEqual(
     m.entries.map((e) => [e.role || e.type, e.text || e.summary]),
     [
@@ -297,17 +299,17 @@ test('New session on Codex: plain `codex`, Messages from its rollout, the entry 
   );
   assert.equal(m.model, 'gpt-5-codex');
   const sid = m.sessionId;
-  await until(() => listRuns(dir).find((x) => x.id === r.runId)?.sessionId === sid, 5000, 'entry sessionId');
+  await until(() => listRuns(dir).find((x) => x.id === r.runId)?.sessionId === sid, LIMIT, 'entry sessionId');
   const act = appdata.activeView(hub, [{ id: r.id, dir, runId: r.runId, agent: 'codex', title: 'New session · 10:00', startedAt: Date.now(), lastAt: Date.now() }]);
   const row = act.active.find((x) => x.pty === r.id);
   assert.equal(row.agent, 'codex');
   assert.equal(row.title, 'fix the readme');
   p.send({ t: 'pty:write', id: r.id, d: 'q\r' });
-  await until(() => p.exited(r.id), 10000, 'exit');
+  await until(() => p.exited(r.id), LIMIT, 'exit');
   const done = await until(() => {
     const x = listRuns(dir).find((y) => y.id === r.runId);
     return x?.status !== 'running' && x?.recap?.state === 'done' && x;
-  }, 15000, 'closed entry');
+  }, LIMIT, 'closed entry');
   assert.equal(done.status, 'success');
   assert.equal(done.agent, 'codex');
   assert.equal(done.sessionId, sid);
@@ -320,35 +322,35 @@ test('New session on Codex: plain `codex`, Messages from its rollout, the entry 
   assert.equal(c.ok, true, c.error);
   assert.equal(c.runId, r.runId);
   assert.equal(c.messages, 'codex');
-  await until(() => p.text(c.id).includes('ARGV'), 8000, 'resumed');
+  await until(() => p.text(c.id).includes('ARGV'), LIMIT, 'resumed');
   assert.deepEqual(argvOf(p.text(c.id)), ['resume', sid]);
   const cm = await p.call('pty:messages', [], { id: c.id, since: 0 });
   assert.equal(cm.source, 'codex');
   assert.ok(cm.entries.some((e) => e.text === 'fix the readme'));
   assert.equal(cm.working, false, 'nothing moved since this terminal started');
   p.send({ t: 'pty:write', id: c.id, d: 'q\r' });
-  await until(() => p.exited(c.id), 10000, 'exit 2');
-  await until(() => listRuns(dir).find((y) => y.id === r.runId)?.status !== 'running', 10000, 'closed again');
+  await until(() => p.exited(c.id), LIMIT, 'exit 2');
+  await until(() => listRuns(dir).find((y) => y.id === r.runId)?.status !== 'running', LIMIT, 'closed again');
 
   // 185 Branch: codex fork <parent> – a new entry under the parent, its own (new) thread with the parent's history
   const b = await p.call('pty:open', [dir, 'branch', r.runId, { cols: 80, rows: 24 }]);
   assert.equal(b.ok, true, b.error);
-  await until(() => p.text(b.id).includes('ARGV'), 8000, 'forked');
+  await until(() => p.text(b.id).includes('ARGV'), LIMIT, 'forked');
   assert.deepEqual(argvOf(p.text(b.id)), ['fork', sid]);
   const bm = await until(async () => {
     const x = await p.call('pty:messages', [], { id: b.id, since: 0 });
     return x?.source === 'codex' && x.sessionId && x;
-  }, 10000, 'branch messages');
+  }, LIMIT, 'branch messages');
   assert.notEqual(bm.sessionId, sid);
   assert.ok(bm.entries.some((e) => e.text === 'fix the readme'), 'the parent history');
   const br = listRuns(dir).find((x) => x.id === b.runId);
   assert.equal(br.parentRunId, r.runId);
   p.send({ t: 'pty:write', id: b.id, d: 'q\r' });
-  await until(() => p.exited(b.id), 10000, 'exit 3');
+  await until(() => p.exited(b.id), LIMIT, 'exit 3');
   p.close();
 });
 
-test('Open session of a Codex automation run is a Codex PTY (codex resume <thread>) with Codex Messages; MCP start_session = codex -- <prompt>', { skip }, async () => {
+test('Open session of a Codex automation run is a Codex PTY (codex resume <thread>) with Codex Messages; MCP start_session = codex -- <prompt>', { skip }, async (t) => {
   const { dir, srv, hub } = await setup();
   const p = await page(srv);
   const thread = '55555555-5555-4555-8555-555555555555';
@@ -359,23 +361,25 @@ test('Open session of a Codex automation run is a Codex PTY (codex resume <threa
   const r = await p.call('pty:open', [dir, 'resume', runId, { cols: 80, rows: 24 }]);
   assert.equal(r.ok, true, r.error);
   assert.equal(r.messages, 'codex');
-  await until(() => p.text(r.id).includes('ARGV'), 8000, 'codex resumed');
+  await until(() => p.text(r.id).includes('ARGV'), LIMIT, 'codex resumed');
   assert.deepEqual(argvOf(p.text(r.id)), ['resume', thread]);
   const m = await p.call('pty:messages', [], { id: r.id, since: 0 });
   assert.equal(m.source, 'codex');
   assert.deepEqual(m.entries.map((e) => e.text), ['nightly report', 'report written']);
   p.send({ t: 'pty:write', id: r.id, d: 'q\r' });
-  await until(() => p.exited(r.id), 10000, 'exit');
+  await until(() => p.exited(r.id), LIMIT, 'exit');
 
   // 040 e3 start_session with agent "codex": the prompt as `codex -- <prompt>` (a prompt starting with "-" stays one)
   const host = createTermHost(loadPty(), hub);
+  t.after(() => host.killAll()); // a failed assertion must not leave its PTY alive: the file would never end
   const s = host.startMcp({ dir, agent: 'codex', prompt: '-plan the trip' });
   assert.equal(s.ok, true, s.error);
-  const run = await until(() => listRuns(dir).find((x) => x.id === s.runId && x.sessionId), 10000, 'thread of the MCP session');
+  const run = await until(() => listRuns(dir).find((x) => x.id === s.runId && x.sessionId), LIMIT, 'thread of the MCP session');
   assert.equal(run.via, 'mcp');
-  assert.equal(live.codexFirstPrompt(run.sessionId), '-plan the trip');
+  // the rollout begins with session_meta (the thread id), the first message is written after it: wait for the message
+  assert.equal(await until(() => live.codexFirstPrompt(run.sessionId), LIMIT, 'first message in the rollout'), '-plan the trip');
   host.terms.write(s.id, 'q\r');
-  await until(() => !host.list().some((t) => t.id === s.id), 10000, 'mcp session ended');
+  await until(() => !host.list().some((t) => t.id === s.id), LIMIT, 'mcp session ended');
   p.close();
 });
 
@@ -397,11 +401,11 @@ test('Agents: Codex install (npm) and sign-in (codex login); signed in from auth
   const st = path.join(tmp, 'status-codex.mjs');
   fs.writeFileSync(st, `#!/usr/bin/env node\nconsole.error(process.argv.slice(2).join(' ') === 'login status' ? 'Logged in using ChatGPT' : 'usage');\nprocess.exit(process.argv[2] === 'login' ? 0 : 2);\n`);
   fs.chmodSync(st, 0o755);
-  assert.deepEqual(await agents.agentLoginStatus(st, ['login', 'status']), { ok: true, text: 'Logged in using ChatGPT' });
+  assert.deepEqual(await agents.agentLoginStatus(st, ['login', 'status'], { timeout: LIMIT }), { ok: true, text: 'Logged in using ChatGPT' });
   const no = path.join(tmp, 'status-no.mjs');
   fs.writeFileSync(no, `#!/usr/bin/env node\nconsole.error('Not logged in');\nprocess.exit(1);\n`);
   fs.chmodSync(no, 0o755);
-  assert.deepEqual(await agents.agentLoginStatus(no, ['login', 'status']), { ok: false, text: 'Not logged in' });
+  assert.deepEqual(await agents.agentLoginStatus(no, ['login', 'status'], { timeout: LIMIT }), { ok: false, text: 'Not logged in' });
   // the Agents screen lists it; no domek skill / MCP for Codex yet
   const list = await agents.agentsStatus();
   const cx = list.find((a) => a.id === 'codex');

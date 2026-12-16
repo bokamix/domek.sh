@@ -27,13 +27,14 @@ process.env.HERMES_HOME = path.join(tmp, 'no-hermes');
 process.env.ZENOBLUE_INBOX_WAIT_MS = '300';
 process.env.ZENOBLUE_INBOX_POLL_MS = '50';
 
-const wait = await import('../src/inbox-wait.js');
-const approve = await import('../src/approve.js');
-const { saveConfig } = await import('../src/config.js');
-const { registerProject } = await import('../src/registry.js');
-const { Hub } = await import('../src/hub.js');
-const { createTermHost, createTerminals } = await import('../src/terminal.js');
+const wait = await import('../src/notify/inbox-wait.js');
+const approve = await import('../src/guards/approve.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { registerProject } = await import('../src/core/registry.js');
+const { Hub } = await import('../src/core/hub.js');
+const { createTermHost, createTerminals } = await import('../src/sessions/terminal.js');
 const data = await import('../src/appdata.js');
+const { messageLogRemove } = await import('../src/sessions/message-track.js');
 
 const hubs = [];
 const keep = setInterval(() => {}, 1000);
@@ -187,6 +188,10 @@ test('Claude in a terminal: Stop → Inbox entry after the delay (not while watc
   const blocked = host.reply(a.id, 'yes');
   assert.equal(blocked.ok, false);
   assert.match(blocked.error, /approval/);
+  // 214: what was refused did not arrive – it stays in the Inbox until it is sent again or dismissed
+  const lost = inbox().items.filter((i) => i.type === 'not_delivered');
+  assert.deepEqual(lost.map((i) => i.message.text), ['yes']);
+  assert.equal(messageLogRemove(lost[0].message.id).ok, true);
   approve.finishRequest(key, req.id, 'cancelled');
 
   // the reply: text, then Enter on its own a moment later; the entry leaves at once

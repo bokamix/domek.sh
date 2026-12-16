@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
+import { readRendererApp } from './_renderer-src.js';
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zb-183-')));
 process.env.CCS_HOME = path.join(tmp, 'home');
@@ -17,9 +18,9 @@ process.env.CCS_CLAUDE_BIN = path.join(tmp, 'no-claude');
 process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude');
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
-const marks = await import('../src/unread-marks.js');
+const marks = await import('../src/core/unread-marks.js');
 const data = await import('../src/appdata.js');
-const { homeDir } = await import('../src/registry.js');
+const { homeDir } = await import('../src/core/registry.js');
 const read = (f) => fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
 
 const dir = path.join(tmp, 'proj');
@@ -69,7 +70,7 @@ test('activeView carries unreadMarks (the desktop app and serve read the same fi
 });
 
 test('setUnreadMark is in all four places (serve, desktop main, preload, web page)', () => {
-  assert.match(read('src/serve.js'), /setUnreadMark: \(key, on\) => data\.setUnreadMarkFor\(key, on\)/);
+  assert.match(read('src/server/serve.js'), /setUnreadMark: \(key, on\) => data\.setUnreadMarkFor\(key, on\)/);
   assert.match(read('desktop/main.js'), /handle\('ccs:setUnreadMark', \(_e, key, on\) => data\.setUnreadMarkFor\(key, on\)\)/);
   assert.match(read('desktop/preload.cjs'), /setUnreadMark: \(key, on\) => ipcRenderer\.invoke\('ccs:setUnreadMark', key, on\)/);
   assert.match(read('desktop/renderer/web-api.js'), /setUnreadMark: api\('setUnreadMark'\)/);
@@ -95,10 +96,10 @@ test('markKeyOf: one key for a row and its tab, stable across restarts; nothing 
 });
 
 test('the renderer: opening a tab clears the mark; menus offer Mark as unread / read', () => {
-  const app = read('desktop/renderer/app.js');
-  assert.match(app, /unreadTabs\.delete\(next\.key\);\n\s*setMarkedUnread\(next, false\);/); // activateTab
+  const app = readRendererApp();
+  assert.match(app, /(?:ctx\.)?unreadTabs\.delete\(next\.key\);\n\s*(?:ctx\.)?setMarkedUnread\(next, false\);/); // activateTab
   assert.match(app, /'Mark as unread'/);
   assert.match(app, /'Mark as read'/);
-  assert.match(app, /const mark = \(t\.type === 'term' \|\| t\.type === 'chat'\) && markUnreadItem\(t\)/); // the tab's menu
-  assert.match(app, /holdToRename\(tg, rowMenu\(a, tg, endOk\), \(\) => sessMenuItems\(a, tg, endOk\)\)/); // left column
+  assert.match(app, /const mark = \(t\.type === 'term' \|\| t\.type === 'chat'\) && (?:ctx\.)?markUnreadItem\(t\)/); // the tab's menu
+  assert.match(app, /(?:ctx\.)?holdToRename\(tg, rowMenu\(a, tg, endOk\), \(\) => sessMenuItems\(a, tg, endOk\)\)/); // left column
 });

@@ -4,7 +4,7 @@
 //            is not added back until the next scan, minutes later), spread over the run
 //  approve – approves its dirs and checks their approval in a loop until untilMs (the engines' ticks, the app's Approve)
 const [role, until, ...dirs] = process.argv.slice(2);
-const reg = await import('../../src/registry.js');
+const reg = await import('../../src/core/registry.js');
 const end = Number(until);
 const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 let n = 0;

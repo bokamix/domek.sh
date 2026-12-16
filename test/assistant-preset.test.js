@@ -41,9 +41,9 @@ Object.assign(process.env, {
 });
 for (const k of ['CCS_MCP_DEPTH', 'DOMEK_MCP_DEPTH', 'ZENOBLUE_MCP_DEPTH', 'DOMEK_ASSISTANT', 'CCS_ASSISTANT', 'ZENOBLUE_ASSISTANT', 'ZENOBOT_ASSISTANT']) delete process.env[k];
 
-const { readRun } = await import('../src/store.js');
+const { readRun } = await import('../src/core/store.js');
 const data = await import('../src/appdata.js');
-const A = await import('../src/assistant.js');
+const A = await import('../src/sessions/assistant.js');
 
 const keep = setInterval(() => {}, 1000);
 const closers = [];
@@ -111,8 +111,9 @@ test('an unknown preset or free text is refused and starts nothing', () => {
 });
 
 test('serve API: assistantOpen({ preset }) the same way', async () => {
-  const { Hub } = await import('../src/hub.js');
-  const { startServer } = await import('../src/serve.js');
+  process.env.CCS_NO_PTY = '1'; // the chat of a server without terminals (223: the live session is in assistant-terminal.test.js)
+  const { Hub } = await import('../src/core/hub.js');
+  const { startServer } = await import('../src/server/serve.js');
   const hub = new Hub({ mode: 'serve' }).start();
   const TOKEN = 'assistant-preset-token-1234567890';
   const srv = await startServer({ hub, host: '127.0.0.1', port: 0, token: TOKEN });

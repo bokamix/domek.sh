@@ -30,16 +30,16 @@ process.env.CLAUDE_CONFIG_DIR ||= path.join(tmp, 'claude-config'); // never the 
 process.env.HERMES_HOME = path.join(tmp, 'hermes-home'); // never the real ~/.hermes
 process.env.CCS_SKILLS_DIR = path.join(tmp, 'skills'); // sessionSpec installs the skill – never into ~/.claude
 
-const { Hub } = await import('../src/hub.js');
-const { saveConfig, loadConfig, CONFIG_NAME } = await import('../src/config.js');
-const { saveRun, deleteRun } = await import('../src/store.js');
-const { registerProject } = await import('../src/registry.js');
+const { Hub } = await import('../src/core/hub.js');
+const { saveConfig, loadConfig, CONFIG_NAME } = await import('../src/core/config.js');
+const { saveRun, deleteRun } = await import('../src/core/store.js');
+const { registerProject } = await import('../src/core/registry.js');
 const { snapshot, projectView, runView, runNow, toggleEnabled, previewSchedule, taskForm, saveTask, deleteTask, deleteHistoryEntry, stopRunning, saveProject, hideProject, sessionSpec, shellLaunch, commandInfo } = await import('../desktop/data.js');
 const { resumeCommandFor, rescan, parseEtime, pidBelongsToRun, pendingInfo, approveProject } = await import('../desktop/data.js');
 const { execFileSync } = await import('node:child_process');
-const { resumeCommand } = await import('../src/runner.js');
-const { upsertSchedule } = await import('../src/config.js');
-const { listProjects } = await import('../src/registry.js');
+const { resumeCommand } = await import('../src/sessions/runner.js');
+const { upsertSchedule } = await import('../src/core/config.js');
+const { listProjects } = await import('../src/core/registry.js');
 
 const good = path.join(tmp, 'good');
 const bad = path.join(tmp, 'bad');

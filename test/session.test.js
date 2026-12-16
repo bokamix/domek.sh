@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { projectDataPath as dataPathOf } from '../src/migrate.js'; // the data folder may be in ~/.domek/projects/
+import { projectDataPath as dataPathOf } from '../src/core/migrate.js'; // the data folder may be in ~/.domek/projects/
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ccs-session-')));
 const fakeClaude = path.join(tmp, 'fake-claude.mjs');
@@ -67,10 +67,10 @@ process.env.CCS_NO_DISCOVERY = '1';
 process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude-config');
 process.env.HERMES_HOME ||= path.join(os.tmpdir(), 'ccs-test-no-hermes-' + process.pid); // never the real ~/.hermes
 
-const { sessionPlan, startSession, finishSession, fromClaudeTranscript } = await import('../src/session.js');
-const { listRuns, saveRun } = await import('../src/store.js');
-const { saveConfig } = await import('../src/config.js');
-const { projectStats } = await import('../src/hub.js');
+const { sessionPlan, startSession, finishSession, fromClaudeTranscript } = await import('../src/sessions/session.js');
+const { listRuns, saveRun } = await import('../src/core/store.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { projectStats } = await import('../src/core/hub.js');
 const { runView } = await import('../src/appdata.js');
 
 function project(config = { schedules: [] }) {
@@ -199,7 +199,7 @@ test('hermes session: id, transcript and cost from `hermes sessions list/export`
   await until(() => listRuns(dir).find((x) => x.id === run.id && x.recap?.state === 'done'));
 
   // Continue (019): hermes --resume <its id> in the same folder, the same entry; closed again from an export by id
-  const { continuePlan, continueSession } = await import('../src/session.js');
+  const { continuePlan, continueSession } = await import('../src/sessions/session.js');
   const count = listRuns(dir).length;
   const cp = continuePlan(dir, run.id);
   assert.deepEqual(cp.argv, [fakeHermes, '--resume', 'local-new0123456789abcdef']);
@@ -282,7 +282,7 @@ test('orphaned session (terminal and hosting app gone) is closed by whoever list
 });
 
 test('a shell is named by its start time (035 e2): "Shell · 14:05" in the history and on its tab', async () => {
-  const { shellName, shellPlan } = await import('../src/session.js');
+  const { shellName, shellPlan } = await import('../src/sessions/session.js');
   assert.equal(shellName(new Date(2026, 11, 4, 9, 5)), 'Shell · 09:05');
   const p = shellPlan(tmp);
   assert.match(p.run.name, /^Shell · \d\d:\d\d$/);

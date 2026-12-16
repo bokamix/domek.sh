@@ -17,16 +17,16 @@ process.env.CCS_NO_DISCOVERY = '1';
 process.env.CCS_NO_AUTO_DAEMON = '1';
 process.env.CCS_CLAUDE_BIN = path.join(tmp, 'no-claude');
 
-const config = await import('../src/config.js');
-const migrate = await import('../src/migrate.js');
-const store = await import('../src/store.js');
-const io = await import('../src/io.js');
-const runner = await import('../src/runner.js');
-const rs = await import('../src/run-settings.js');
-const guard = await import('../src/guard-commands.js');
-const hook = await import('../src/defer-hook.js');
-const files = await import('../src/files.js');
-const { homeDir } = await import('../src/registry.js');
+const config = await import('../src/core/config.js');
+const migrate = await import('../src/core/migrate.js');
+const store = await import('../src/core/store.js');
+const io = await import('../src/mcp/io.js');
+const runner = await import('../src/sessions/runner.js');
+const rs = await import('../src/guards/run-settings.js');
+const guard = await import('../src/guards/guard-commands.js');
+const hook = await import('../src/guards/defer-hook.js');
+const files = await import('../src/files/files.js');
+const { homeDir } = await import('../src/core/registry.js');
 
 const newDir = (name = 'p-') => fs.mkdtempSync(path.join(tmp, name));
 const ZH = () => homeDir();

@@ -128,14 +128,14 @@ Object.assign(process.env, {
 delete process.env.CCS_NO_PTY;
 delete process.env.CCS_TERMINAL_IDLE_MS;
 
-const live = await import('../src/antigravity-live.js');
-const { chatEntries } = await import('../src/chat.js');
-const { loadPty, messagesSource, createTermHost } = await import('../src/terminal.js');
-const { saveConfig } = await import('../src/config.js');
-const { listRuns, runFile } = await import('../src/store.js');
-const { Hub } = await import('../src/hub.js');
-const { registerProject } = await import('../src/registry.js');
-const { startServer } = await import('../src/serve.js');
+const live = await import('../src/agents/antigravity-live.js');
+const { chatEntries } = await import('../src/sessions/chat.js');
+const { loadPty, messagesSource, createTermHost } = await import('../src/sessions/terminal.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { listRuns, runFile } = await import('../src/core/store.js');
+const { Hub } = await import('../src/core/hub.js');
+const { registerProject } = await import('../src/core/registry.js');
+const { startServer } = await import('../src/server/serve.js');
 const appdata = await import('../src/appdata.js');
 
 const keep = setInterval(() => {}, 1000); // agent processes are unref'd – hold the event loop
@@ -149,7 +149,9 @@ after(async () => {
 const TOKEN = 'agy-session-token-1234567890abcdef';
 const skip = loadPty() ? false : 'node-pty not available';
 const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
-async function until(fn, ms = 30000, what = 'condition') {
+// the upper bound of every wait (it ends as soon as the condition holds): on a loaded machine starting a process alone takes > 8 s
+const LIMIT = 60_000;
+async function until(fn, ms = LIMIT, what = 'condition') {
   const end = Date.now() + ms;
   for (;;) {
     const v = await fn();
@@ -310,7 +312,7 @@ test('066: Active – a finished agy turn is idle even while its screen redraws;
   assert.equal(st({ busy: false }), 'idle', 'fresh PTY output, but the transcript says done');
   assert.equal(st({ busy: true, lastAt: Date.now() - 60_000 }), 'working');
   assert.equal(st({}), 'working', 'no transcript state yet: the PTY output decides (as before)');
-  const { waitingState } = await import('../src/inbox-wait.js');
+  const { waitingState } = await import('../src/notify/inbox-wait.js');
   const at = Date.now() - 1000;
   assert.equal(waitingState({ at, text: live.AGY_WAITING_NOTE, asks: true }, { waitMs: 0 }).asks, true);
   assert.equal(waitingState({ at, text: 'Done.' }, { waitMs: 0 }).asks, false);
@@ -373,7 +375,7 @@ async function page(srv) {
   const call = async (t, args, extra = {}) => {
     const r = ++req;
     ws.send(JSON.stringify({ t, req: r, args, ...extra }));
-    return until(() => msgs.find((m) => m.t === 'reply' && m.req === r)?.result, 8000, `reply to ${t}`);
+    return until(() => msgs.find((m) => m.t === 'reply' && m.req === r)?.result, LIMIT, `reply to ${t}`);
   };
   return { call, send: (m) => ws.send(JSON.stringify(m)), text: (id) => out.get(id) || '', exited: (id) => msgs.find((m) => m.t === 'pty:exit' && m.args[0] === id), close: () => ws.close() };
 }
@@ -386,7 +388,7 @@ test('New session on Antigravity: --log-file, Messages from its transcript, the 
   const r = await p.call('pty:open', [dir, 'session', 'antigravity', { cols: 80, rows: 24 }]);
   assert.equal(r.ok, true, r.error);
   assert.equal(r.messages, 'antigravity');
-  await until(() => p.text(r.id).includes('ARGV'), 8000, 'agy started');
+  await until(() => p.text(r.id).includes('ARGV'), LIMIT, 'agy started');
   const argv = JSON.parse(p.text(r.id).match(/ARGV (\[.*?\])/)[1]);
   assert.deepEqual(argv, ['--log-file', runFile(dir, r.runId, 'agylog')]);
   const before = await p.call('pty:messages', [], { id: r.id, since: 0 });
@@ -396,7 +398,7 @@ test('New session on Antigravity: --log-file, Messages from its transcript, the 
   const m = await until(async () => {
     const x = await p.call('pty:messages', [], { id: r.id, since: 0 });
     return x?.source === 'antigravity' && x.entries.some((e) => e.role === 'assistant') && x;
-  }, 10000, 'messages');
+  }, LIMIT, 'messages');
   assert.deepEqual(
     m.entries.map((e) => [e.role || e.type, e.text || e.summary]),
     [
@@ -409,17 +411,17 @@ test('New session on Antigravity: --log-file, Messages from its transcript, the 
   assert.ok(!JSON.stringify(m.entries).includes('USER_REQUEST'), 'no system blocks in the bubbles');
   // the running entry knows its conversation (poll / Messages) → the live title is its first message
   const sid = m.sessionId;
-  await until(() => listRuns(dir).find((x) => x.id === r.runId)?.sessionId === sid, 5000, 'entry sessionId');
+  await until(() => listRuns(dir).find((x) => x.id === r.runId)?.sessionId === sid, LIMIT, 'entry sessionId');
   const act = appdata.activeView(hub, [{ id: r.id, dir, runId: r.runId, agent: 'antigravity', title: 'New session · 10:00', startedAt: Date.now(), lastAt: Date.now() }]);
   const row = act.active.find((x) => x.pty === r.id);
   assert.equal(row.agent, 'antigravity');
   assert.equal(row.title, 'fix the readme');
   p.send({ t: 'pty:write', id: r.id, d: 'q\r' });
-  await until(() => p.exited(r.id), 10000, 'exit');
+  await until(() => p.exited(r.id), LIMIT, 'exit');
   const done = await until(() => {
     const x = listRuns(dir).find((y) => y.id === r.runId);
     return x?.status !== 'running' && x?.recap?.state === 'done' && x;
-  }, 15000, 'closed entry');
+  }, LIMIT, 'closed entry');
   assert.equal(done.status, 'success');
   assert.equal(done.agent, 'antigravity');
   assert.equal(done.sessionId, sid);
@@ -434,35 +436,37 @@ test('New session on Antigravity: --log-file, Messages from its transcript, the 
   assert.equal(c.ok, true, c.error);
   assert.equal(c.runId, r.runId);
   assert.equal(c.messages, 'antigravity');
-  await until(() => p.text(c.id).includes('ARGV'), 8000, 'resumed');
+  await until(() => p.text(c.id).includes('ARGV'), LIMIT, 'resumed');
   assert.deepEqual(JSON.parse(p.text(c.id).match(/ARGV (\[.*?\])/)[1]), ['--resume', sid]);
   const cm = await p.call('pty:messages', [], { id: c.id, since: 0 });
   assert.equal(cm.source, 'antigravity');
   assert.ok(cm.entries.some((e) => e.text === 'fix the readme'));
   assert.equal(cm.working, false, 'nothing moved since this terminal started');
   p.send({ t: 'pty:write', id: c.id, d: 'q\r' });
-  await until(() => p.exited(c.id), 10000, 'exit 2');
+  await until(() => p.exited(c.id), LIMIT, 'exit 2');
   p.close();
 });
 
-test('an Antigravity session without a message is dropped; the MCP first prompt goes in --prompt-interactive', { skip }, async () => {
+test('an Antigravity session without a message is dropped; the MCP first prompt goes in --prompt-interactive', { skip }, async (t) => {
   const { dir, srv, hub } = await setup();
   const p = await page(srv);
   const r = await p.call('pty:open', [dir, 'session', 'antigravity', { cols: 80, rows: 24 }]);
   assert.equal(r.ok, true, r.error);
-  await until(() => p.text(r.id).includes('ARGV'), 8000, 'agy started');
+  await until(() => p.text(r.id).includes('ARGV'), LIMIT, 'agy started');
   p.send({ t: 'pty:write', id: r.id, d: 'q\r' });
-  await until(() => p.exited(r.id), 10000, 'exit');
-  await until(() => !listRuns(dir).some((x) => x.id === r.runId), 10000, 'empty session dropped');
+  await until(() => p.exited(r.id), LIMIT, 'exit');
+  await until(() => !listRuns(dir).some((x) => x.id === r.runId), LIMIT, 'empty session dropped');
   // 040 e3 start_session with agent "antigravity" (the serve's local socket calls termHost.startMcp)
   const host = createTermHost(loadPty(), hub);
+  t.after(() => host.killAll()); // a failed assertion must not leave its PTY alive: the file would never end
   const s = host.startMcp({ dir, agent: 'antigravity', prompt: '-plan the trip' });
   assert.equal(s.ok, true, s.error);
-  const run = await until(() => listRuns(dir).find((x) => x.id === s.runId && x.sessionId), 10000, 'conversation of the MCP session');
+  const run = await until(() => listRuns(dir).find((x) => x.id === s.runId && x.sessionId), LIMIT, 'conversation of the MCP session');
   assert.equal(run.via, 'mcp');
-  assert.equal(live.antigravityFirstPrompt(run.sessionId), '-plan the trip');
+  // agy names the conversation in its log before the transcript has the first message: wait for the message itself
+  assert.equal(await until(() => live.antigravityFirstPrompt(run.sessionId), LIMIT, 'first message in the transcript'), '-plan the trip');
   host.terms.write(s.id, 'q\r');
-  await until(() => !host.list().some((t) => t.id === s.id), 10000, 'mcp session ended');
+  await until(() => !host.list().some((t) => t.id === s.id), LIMIT, 'mcp session ended');
   p.close();
 });
 
@@ -472,12 +476,12 @@ test('108: an Antigravity session whose conversation was not found is kept with 
   // a message agy took (history.jsonl) but its log never named a conversation → kept, with a note
   const r = await p.call('pty:open', [dir, 'session', 'antigravity', { cols: 80, rows: 24 }]);
   assert.equal(r.ok, true, r.error);
-  await until(() => p.text(r.id).includes('ARGV'), 8000, 'agy started');
+  await until(() => p.text(r.id).includes('ARGV'), LIMIT, 'agy started');
   p.send({ t: 'pty:write', id: r.id, d: 'lost\r' });
-  await until(() => fs.readFileSync(path.join(agyHome, 'history.jsonl'), 'utf8').includes('"lost"'), 5000, 'history line');
+  await until(() => fs.readFileSync(path.join(agyHome, 'history.jsonl'), 'utf8').includes('"lost"'), LIMIT, 'history line');
   p.send({ t: 'pty:write', id: r.id, d: 'q\r' });
-  await until(() => p.exited(r.id), 10000, 'exit');
-  const kept = await until(() => listRuns(dir).find((x) => x.id === r.runId && x.status !== 'running'), 10000, 'closed entry');
+  await until(() => p.exited(r.id), LIMIT, 'exit');
+  const kept = await until(() => listRuns(dir).find((x) => x.id === r.runId && x.status !== 'running'), LIMIT, 'closed entry');
   assert.equal(kept.agent, 'antigravity');
   assert.match(kept.recap.summary, /^no transcript – Antigravity's prompt history has a message from this folder while this session was open, but its log named no conversation/);
   // a history in a shape this version does not know (a newer agy) = unknown, not "nothing asked"
@@ -490,30 +494,31 @@ test('108: an Antigravity session whose conversation was not found is kept with 
   // agy's history cannot be read (removed after the start) → nobody can tell whether it was empty → kept
   const r2 = await p.call('pty:open', [dir, 'session', 'antigravity', { cols: 80, rows: 24 }]);
   assert.equal(r2.ok, true, r2.error);
-  await until(() => p.text(r2.id).includes('ARGV'), 8000, 'agy started 2');
+  await until(() => p.text(r2.id).includes('ARGV'), LIMIT, 'agy started 2');
   fs.rmSync(path.join(agyHome, 'history.jsonl'), { force: true });
   p.send({ t: 'pty:write', id: r2.id, d: 'q\r' });
-  await until(() => p.exited(r2.id), 10000, 'exit 2');
-  const kept2 = await until(() => listRuns(dir).find((x) => x.id === r2.runId && x.status !== 'running'), 10000, 'closed entry 2');
+  await until(() => p.exited(r2.id), LIMIT, 'exit 2');
+  const kept2 = await until(() => listRuns(dir).find((x) => x.id === r2.runId && x.status !== 'running'), LIMIT, 'closed entry 2');
   assert.match(kept2.recap.summary, /prompt history could not be read/);
   p.close();
 });
 
-test('066: a live Antigravity in Active – working while its answer runs, then waiting for you (Inbox only when it asks); clean title', { skip }, async () => {
+test('066: a live Antigravity in Active – working while its answer runs, then waiting for you (Inbox only when it asks); clean title', { skip }, async (t) => {
   const { dir, hub } = await setup();
   const host = createTermHost(loadPty(), hub);
+  t.after(() => host.killAll()); // a failed assertion must not leave its PTY alive: the file would never end
   const s = host.startMcp({ dir, agent: 'antigravity', prompt: 'hang' });
   assert.equal(s.ok, true, s.error);
   const row = () => host.list().find((t) => t.id === s.id);
   const active = () => appdata.activeView(hub, host.terms.list()).active.find((x) => x.pty === s.id);
   // the model is still answering (RUNNING): working, even with a quiet terminal
-  await until(() => row()?.busy === true, 10000, 'busy from the transcript');
+  await until(() => row()?.busy === true, LIMIT, 'busy from the transcript');
   assert.equal(active().state, 'working');
   assert.equal(active().title, 'hang', 'the title is the user text, not <USER_REQUEST>…');
   assert.equal(row().waiting, null);
   // an answer that asks → not busy, waiting for you, an Inbox entry with its text
   host.terms.write(s.id, 'ask\r');
-  const w = await until(() => row()?.busy === false && row().waiting?.asks === true && row(), 10000, 'waiting with a question');
+  const w = await until(() => row()?.busy === false && row().waiting?.asks === true && row(), LIMIT, 'waiting with a question');
   assert.match(w.waiting.text, /commit/);
   assert.equal(active().state, 'waiting');
   const item = appdata.inboxView(hub, host.terms.list()).items.find((i) => i.source?.pty === s.id);
@@ -521,22 +526,23 @@ test('066: a live Antigravity in Active – working while its answer runs, then 
   assert.equal(item.source.agent, 'antigravity');
   // an answer that asks nothing → still "waiting for you" in Active, but no Inbox entry
   host.terms.write(s.id, 'thanks\r');
-  await until(() => row()?.waiting && row().waiting.asks === false && /echo: thanks/.test(row().waiting.text), 10000, 'a plain answer');
+  await until(() => row()?.waiting && row().waiting.asks === false && /echo: thanks/.test(row().waiting.text), LIMIT, 'a plain answer');
   assert.equal(active().state, 'waiting');
   assert.ok(!appdata.inboxView(hub, host.terms.list()).items.some((i) => i.source?.pty === s.id));
   host.terms.write(s.id, 'q\r');
-  await until(() => !host.list().some((t) => t.id === s.id), 10000, 'session ended');
+  await until(() => !host.list().some((t) => t.id === s.id), LIMIT, 'session ended');
 });
 
-test('080: an agy permission picker on its screen → question card (Messages, Inbox, not working); the answer = arrows + Enter, checked against the screen', { skip }, async () => {
+test('080: an agy permission picker on its screen → question card (Messages, Inbox, not working); the answer = arrows + Enter, checked against the screen', { skip }, async (t) => {
   const { dir, hub } = await setup();
   const host = createTermHost(loadPty(), hub);
+  t.after(() => host.killAll()); // a failed assertion must not leave its PTY alive: the file would never end
   const s = host.startMcp({ dir, agent: 'antigravity', prompt: 'hello' });
   assert.equal(s.ok, true, s.error);
   const row = () => host.list().find((t) => t.id === s.id);
-  await until(() => row()?.waiting, 10000, 'first turn done');
+  await until(() => row()?.waiting, LIMIT, 'first turn done');
   host.terms.write(s.id, 'perm\r');
-  const q = (await until(() => row()?.question?.agy && row(), 10000, 'the picker as a question')).question;
+  const q = (await until(() => row()?.question?.agy && row(), LIMIT, 'the picker as a question')).question;
   assert.equal(q.agy.header, 'Command');
   assert.equal(q.agy.title, 'Run this command?');
   assert.equal(q.agy.reason, 'Merging a pull request lands work in the base branch.');
@@ -556,15 +562,15 @@ test('080: an agy permission picker on its screen → question card (Messages, I
   assert.match(host.answer(s.id, 'agy-000000000000', [{ pick: 0 }]).error, /no longer open/);
   // option 3 = two arrows down from the highlighted one, then Enter
   assert.equal(host.answer(s.id, q.id, [{ pick: 2 }]).ok, true);
-  await until(() => host.terms.tail(s.id).includes('PICKED 3'), 10000, 'picked 3');
+  await until(() => host.terms.tail(s.id).includes('PICKED 3'), LIMIT, 'picked 3');
   assert.equal(host.terms.agyQuestionOf(s.id), null, 'the picker left the screen');
   assert.ok(!row()?.question);
   // the same question again (the answered one left the screen in between) – Cancel = Esc
   host.terms.write(s.id, 'perm\r');
-  const q2 = (await until(() => row()?.question?.agy && row(), 10000, 'the picker again')).question;
+  const q2 = (await until(() => row()?.question?.agy && row(), LIMIT, 'the picker again')).question;
   assert.equal(q2.id, q.id);
   assert.equal(host.answer(s.id, q2.id, [{ pick: 'cancel' }]).ok, true);
-  await until(() => host.terms.tail(s.id).includes('CANCELLED'), 10000, 'cancelled');
+  await until(() => host.terms.tail(s.id).includes('CANCELLED'), LIMIT, 'cancelled');
   host.terms.write(s.id, 'q\r');
-  await until(() => !host.list().some((t) => t.id === s.id), 10000, 'session ended');
+  await until(() => !host.list().some((t) => t.id === s.id), LIMIT, 'session ended');
 });

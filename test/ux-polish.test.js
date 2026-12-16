@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { execFileSync } from 'node:child_process';
+import { readRendererApp, readRendererCss } from './_renderer-src.js';
 
 const root = path.join(path.dirname(new URL(import.meta.url).pathname), '..');
 const loadClassic = (rel, extra = {}) => {
@@ -127,7 +128,7 @@ test('src/files.js: listAllFiles and gitStage / gitUnstage / gitRevert', async (
   execFileSync('git', ['add', 'src/a.js'], { cwd: tmp });
   execFileSync('git', ['commit', '-m', 'init'], { cwd: tmp, stdio: 'ignore' });
 
-  const { listAllFiles, gitStatus, gitStage, gitUnstage, gitRevert } = await import('../src/files.js');
+  const { listAllFiles, gitStatus, gitStage, gitUnstage, gitRevert } = await import('../src/files/files.js');
   const all = listAllFiles(tmp);
   assert.equal(all.ok, true);
   assert.deepEqual(all.files, ['src/a.js']);
@@ -149,18 +150,19 @@ test('src/files.js: listAllFiles and gitStage / gitUnstage / gitRevert', async (
 test('UX bug regression guards: sw/serve/index ship qr.js & ux-plus.js; offline cold-start, mobile Enter, dictation edit, no pinch-zoom', () => {
   const html = fs.readFileSync(path.join(root, 'desktop/renderer/index.html'), 'utf8');
   const sw = fs.readFileSync(path.join(root, 'desktop/renderer/pwa/sw.js'), 'utf8');
-  const serve = fs.readFileSync(path.join(root, 'src/serve.js'), 'utf8');
-  const app = fs.readFileSync(path.join(root, 'desktop/renderer/app.js'), 'utf8');
+  const serve = fs.readFileSync(path.join(root, 'src/server/serve.js'), 'utf8');
+  const app = readRendererApp(root);
   const dict = fs.readFileSync(path.join(root, 'desktop/renderer/dictation.js'), 'utf8');
-  const css = fs.readFileSync(path.join(root, 'desktop/renderer/style.css'), 'utf8');
+  const css = readRendererCss(root);
 
+  assert.match(html, /<script\s+type="module"\s+src="app\.js"><\/script>/, 'index.html loads app.js as ES module');
   for (const name of ['qr.js', 'ux-plus.js']) {
-    assert.ok(html.includes(`<script src="${name}"></script>`), `index.html loads ${name}`);
+    assert.ok(app.includes(`import './${name}';`), `app.js imports ${name}`);
     assert.ok(sw.includes(`'${name}'`), `sw.js caches ${name}`);
     assert.ok(serve.includes(`'/${name}'`), `serve.js serves ${name}`);
   }
   assert.match(app, /try\s*\{\s*init = \(await window\.ccs\.initial\(\)\)/, 'offline cold-start wrapped in try/catch');
-  assert.match(app, /termInput.*[\s\S]{0,900}!coarse\(\)/, 'mobile Enter in termInput guarded by !coarse()');
+  assert.match(app, /termInput.*[\s\S]{0,900}!(?:ctx\.)?coarse\(\)/, 'mobile Enter in termInput guarded by !coarse()');
   assert.match(dict, /me\.liveUserEdited = true/, 'live dictation user edit prevents duplicate final insert');
   assert.doesNotMatch(css, /pinch-zoom/, '038 no pinch-zoom rule preserved');
 });

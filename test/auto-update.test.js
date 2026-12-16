@@ -22,8 +22,8 @@ process.env.ZENOBLUE_BIN_DIR = path.join(tmp, 'nobin');
 for (const p of ['CCS_', 'ZENOBOT_', 'ZENOBLUE_', 'DOMEK_']) for (const k of ['UPDATE_URL', 'NO_UPDATE_CHECK', 'UPDATE_CHANNEL', 'NPM_REGISTRY', 'REPO', 'RELEASES_URL']) delete process.env[p + k];
 delete process.env.DOMEK_HOME;
 
-const au = await import('../src/auto-update.js');
-const { updateActions } = await import('../src/update-actions.js');
+const au = await import('../src/server/auto-update.js');
+const { updateActions } = await import('../src/server/update-actions.js');
 
 // an npm install of version 0.2.0 and a fake npm that "installs" the asked version (or fails)
 const prefix = path.join(tmp, 'prefix');

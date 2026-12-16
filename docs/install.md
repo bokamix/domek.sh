@@ -17,12 +17,16 @@ The installer needs only `bash`, `curl` (or `wget`) and `tar`. Whatever else is 
   SHA-256 against `SHASUMS256.txt` and keeps it in `~/.domek/node` (no root, no apt; the system Node is not
   touched). `domek` then runs on that Node. (On a minimal arm64 image, as root, it also installs `libatomic1`, which
   the Node build needs.)
-- **The code** – the newest **release** `vX.Y.Z` of `bokamix/domek.sh` (GitHub Releases), not the `main` branch: its
-  `domek.sh-X.Y.Z.tar.gz` is downloaded and checked against the `SHA256SUMS` file of the same release – a mismatch, or
-  a release without `SHA256SUMS`, stops the install with nothing installed. With git (and no earlier archive install)
-  the release tag is cloned instead (git checks its own object hashes; `SHA256SUMS` is about the archive). No release
-  yet, or no answer from GitHub → a clear error; install a branch with `DOMEK_REF=main`. See
-  [Updates and releases](#updates-and-releases).
+- **The code** – the newest **release** `vX.Y.Z` of `bokamix/domek.sh` (GitHub Releases), not the `main` branch:
+  always its `domek.sh-X.Y.Z.tar.gz`, downloaded and checked against the `SHA256SUMS` file of the same release (no
+  `git` required, even when `git` is installed) – a mismatch, or a release without `SHA256SUMS`, stops the install with
+  nothing installed. Earlier git installs of `bokamix/domek.sh` migrate to the release archive automatically on
+  reinstall or `domek update` (keeping `node_modules` and `desktop/node_modules`; any other local change – edited,
+  new or git-ignored files such as `.env`, a commit found only there, a stash; not the lockfiles, `.DS_Store` or
+  `*.log` – stops the migration with a
+  clear message and nothing is deleted). Git is used only when you explicitly ask for it (`DOMEK_INSTALL_METHOD=git`,
+  `DOMEK_REPO`, `DOMEK_REF`, or an existing developer clone from another origin). No release yet, or no answer from
+  GitHub → a clear error; install a branch with `DOMEK_REF=main`. See [Updates and releases](#updates-and-releases).
 - **Claude Code** – without `claude` it runs the official installer (`curl -fsSL https://claude.ai/install.sh | bash`);
   if that fails you only get a warning. Skip it with `DOMEK_NO_CLAUDE=1` (e.g. when you use another Claude
   Code–compatible CLI, see [Command](configuration.md#command)).
@@ -53,6 +57,7 @@ Options (environment variables, put them before `bash`):
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
+| `DOMEK_INSTALL_METHOD` | `auto` | `npm`, `archive`, `git` or `auto` (`auto`: npm once published, otherwise the verified release `.tar.gz`; `git`: clone/update via git) |
 | `DOMEK_UPDATE_CHANNEL` | `stable` | `stable`: the newest release; `beta`: the newest of pre-releases and releases |
 | `DOMEK_REF` | the newest release | a branch or tag to install instead (no release lookup, no `SHA256SUMS`; `domek update` then pulls that branch) |
 | `DOMEK_DESKTOP=0` | on (Mac, Linux with a screen) | don't install the desktop app (same as `--no-app`); `=1` installs it also where it is off (no screen, `--server`) |
@@ -174,12 +179,24 @@ entry. The Hermes transcript is found after the session with `hermes sessions li
 sessions started *outside* domek.sh in that folder – Claude Code from
 `<CLAUDE_CONFIG_DIR or ~/.claude>/projects/<folder>/*.jsonl`, Hermes Agent from `~/.hermes/state.db` (`HERMES_HOME`;
 needs Node ≥ 22.5 for `node:sqlite`, read-only), finished ones too – with the first prompt as the title, the last
-activity, the number of messages and **● live** when it was active in the last 2 minutes. Sub-agent sessions, empty
+activity, the number of messages and **● live** when it was active in the last 2 minutes or – Claude Code – is open in
+a terminal right now, however long idle (see below). Sub-agent sessions, empty
 ones and ones domek already has (same session id) are left out; at most 200, read only while the project is open.
 Every row has a source marker: ⏰ scheduled (and catch-up) · ▶ manual · 🔗 webhook · 💬 session – chat, terminal
 or external; the **All / Scheduled / Sessions** switch above the list filters them. Clicking an external session
 shows its conversation (tool calls folded); a message continues it as a domek.sh chat (`--resume <id>`, the
 conversation so far copied into the chat) – Claude's and Hermes' own files are never changed.
+
+**Open in another terminal.** A plain `claude` left open in iTerm, Terminal, tmux… counts as live until it is closed:
+it shows in Overview → Sessions → **Live now**, under its project in the left column (a small ↗; no End – domek.sh never
+stops a process it did not start) and as *live* in the Timeline. *done* = open and idle, *working* = a turn runs. It gets
+no tab by itself and is not in the Inbox, the notifications or the notch. Opening it shows the conversation; **Take over
+here** warns that the terminal will not see what is written here. How it is known: Claude Code keeps
+`~/.claude/sessions/<pid>.json` (`CLAUDE_CONFIG_DIR`) for every open session with the conversation it shows, also after
+`/clear`; `domek serve` and the app read these every 5 s and check the process with `ps` (it lives, started before the
+file, sits in a terminal, is not ours). Left out: `claude -p`, editors and other apps, a claude with no message yet, a
+Claude Code too old to keep the file, and one opened in a folder that is not a project. When `ps` does not work, on
+Windows, and for Hermes Agent and Antigravity only the 2 minutes count.
 
 - update: `domek update` (the next release – see [Updates and releases](#updates-and-releases); `node_modules` is
   kept) – or run the installer again. `domek update --check` only says whether a newer version is out. Once a day `domek` checks in the
@@ -218,17 +235,17 @@ Installs and updates take a **release**, never the moving `main` branch:
 
 | How it was installed | What `domek update` does |
 | --- | --- |
-| `install.sh` without git (archive) | downloads `domek.sh-X.Y.Z.tar.gz` of the newest release and its `SHA256SUMS`, checks the sum, then swaps the app folder (a mismatch or a missing `SHA256SUMS` changes nothing) |
-| `install.sh` with git (a clone of the tag) | fetches the newest release tag and checks it out (detached; marked with `git config zenoblue.release true`) |
+| `install.sh` (default release archive) | downloads `domek.sh-X.Y.Z.tar.gz` of the newest release and its `SHA256SUMS`, checks the sum, runs `npm install` in a staging copy and swaps the app folder atomically (a checksum mismatch, a missing `SHA256SUMS`, or a failing `npm install` keeps the previous version intact) |
+| earlier `install.sh` with git (detached release tag) | migrates to the verified release archive automatically (preserving `node_modules` and `desktop/node_modules`, refusing – with nothing deleted – if there are other local changes, ignored files like `.env` included; a rewritten lockfile does not count); with `DOMEK_INSTALL_METHOD=git`, fetches and checks out the new release tag via git instead |
 | npm (`npm i -g domek.sh`) | unchanged: `npm install -g domek.sh@<version>` from the npm dist-tags |
 | your own clone on a branch (development), `DOMEK_REPO` / `DOMEK_REF` set | unchanged: `git pull` of that branch |
 
-How a copy is recognised: an archive install has `"release": true` in `.domek-install.json`; a git checkout follows
-the releases only with a **detached** HEAD that `install.sh` marked or that sits exactly on a `vX.Y.Z` tag – a checked
-out branch always means "developer clone" and keeps `git pull`. A git install made by an older `install.sh` (on
-`main`, cloned from `bokamix/domek.sh`) moves to the release tag the next time you run the installer; an archive
-install made by an older `install.sh` (no `"release": true`) keeps downloading its branch until you run the installer
-again too.
+How a copy is recognised: a release archive install has `"release": true` in `.domek-install.json` (no `.git` folder);
+an earlier git checkout follows the releases only with a **detached** HEAD that `install.sh` marked or that sits
+exactly on a `vX.Y.Z` tag – a checked-out branch always means "developer clone" and keeps `git pull`. An older git
+install of `bokamix/domek.sh` on `main` moves to the verified release archive the next time you run the installer (or
+stays on git with `DOMEK_INSTALL_METHOD=git`); an older archive install without `"release": true` keeps downloading its
+branch until you run the installer again.
 
 The **channel**: `"updateChannel": "beta"` in `~/.domek/config.json` (or `DOMEK_UPDATE_CHANNEL=beta`) also takes
 pre-releases (`v1.2.0-beta.1`, marked as a pre-release on GitHub); a stable release newer than the last beta still

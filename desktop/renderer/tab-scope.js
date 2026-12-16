@@ -1,3 +1,4 @@
+// @ts-check
 // Which tabs the bar on top shows – pure helpers, no DOM. A classic script like viewer.js: the page gets
 // window.zbTabs, the tests load it with node:vm.
 //  - The scope comes from the active tab, there is no state of its own (scopeOf): All projects active = the global
@@ -28,7 +29,7 @@
     const scope = scopeOf(active, home);
     if (scope === 'all') return list.filter((t) => t.type !== 'overview');
     // the Inbox tab first, like a project's Overview, then the conversations in the order of the list
-    if (scope === 'inbox') return list.filter((t) => t.key === activeKey || inInbox(t, home)).sort((a, b) => (b.type === 'inbox') - (a.type === 'inbox'));
+    if (scope === 'inbox') return list.filter((t) => t.key === activeKey || inInbox(t, home)).sort((a, b) => /** @type {any} */ (b.type === 'inbox') - /** @type {any} */ (a.type === 'inbox'));
     return list.filter((t) => t.key === activeKey || t.type === 'overview' || (!!t.dir && t.dir === dir && !inInbox(t, home)));
   }
 

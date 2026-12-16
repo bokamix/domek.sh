@@ -77,9 +77,9 @@ delete process.env.CCS_MCP_DEPTH;
 delete process.env.ZENOBLUE_MCP_MAX_DEPTH;
 delete process.env.CCS_MCP_MAX_DEPTH;
 
-const { saveConfig } = await import('../src/config.js');
-const { registerProject } = await import('../src/registry.js');
-const { listRuns } = await import('../src/store.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { registerProject } = await import('../src/core/registry.js');
+const { listRuns } = await import('../src/core/store.js');
 
 // a test that failed before close() leaves its server running – it would keep the test file from ending
 const children = new Set();
@@ -360,7 +360,7 @@ test('mcp install in a project: an entry under the old name zenobot-control is r
 
 // ---------- 040 e2: the hourly limit, origin ----------
 
-const { runView } = await import('../src/control-mcp.js');
+const { runView } = await import('../src/mcp/control-mcp.js');
 
 async function agent(dir, client, args = []) {
   const s = server(['--project', dir, ...args]);

@@ -71,9 +71,9 @@ process.env.CCS_AGY_BIN = bin(
   `if (a[0] === 'mcp' && a[1] === 'add') { const f = path.join(process.env.HOME, '.gemini', 'config', 'mcp_config.json'); fs.mkdirSync(path.dirname(f), { recursive: true }); let d = {}; try { d = JSON.parse(fs.readFileSync(f, 'utf8')); } catch {} d.mcpServers = d.mcpServers || {}; const k = a.indexOf('--'); d.mcpServers[a[2]] = { command: a[k + 1], args: a.slice(k + 2) }; fs.writeFileSync(f, JSON.stringify(d, null, 2)); } else process.exit(2);`,
 );
 
-const ca = await import('../src/context-apply.js');
-const cg = await import('../src/context-global.js');
-const { scanContext } = await import('../src/context.js');
+const ca = await import('../src/guards/context-apply.js');
+const cg = await import('../src/guards/context-global.js');
+const { scanContext } = await import('../src/guards/context.js');
 
 const w = (p, t = '') => (fs.mkdirSync(path.dirname(p), { recursive: true }), fs.writeFileSync(p, t));
 const read = (p) => fs.readFileSync(p, 'utf8');
@@ -294,6 +294,16 @@ test('add-mcp (global): through claude / hermes / agy CLIs; Undo of Claude runs 
   const k = ca.contextPlan(null, 'add-mcp', 'keyed');
   assert.ok(!JSON.stringify(k).includes(SECRET));
   assert.ok(!cli().includes(SECRET));
+});
+
+test('a CLI that ends without reading its answers (EPIPE on stdin) is judged by its exit status; a missing one is still an error', () => {
+  const unread = 'y\n'.repeat(1 << 20); // more than a pipe holds: the write always fails
+  const node = (code) => ca.spawnCli([process.execPath, '-e', code], unread);
+  const ok = node('process.exit(0)');
+  assert.equal(ok.error, undefined);
+  assert.equal(ok.status, 0);
+  assert.equal(node('process.exit(3)').status, 3);
+  assert.equal(ca.spawnCli([path.join(tmp, 'no-such-cli')], 'y\n').error.code, 'ENOENT');
 });
 
 test('compare-mcp (global): the chosen entry goes to the other agents; Claude through remove + add-json, Undo puts its entry back', () => {

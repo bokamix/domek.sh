@@ -20,13 +20,13 @@ process.env.CCS_NO_DISCOVERY = '1';
 process.env.CCS_SKILLS_DIR = path.join(tmp, 'skills');
 process.env.HERMES_HOME ||= path.join(os.tmpdir(), 'ccs-test-no-hermes-' + process.pid);
 
-const { liveTerminalFor, busyChatFor, TERMINAL_BUSY, CHAT_BUSY } = await import('../src/session-guard.js');
-const { chatStart, chatSend } = await import('../src/chat.js');
-const { saveRun, readJson, runFile } = await import('../src/store.js');
-const { saveConfig } = await import('../src/config.js');
-const { registerProject } = await import('../src/registry.js');
-const { Hub } = await import('../src/hub.js');
-const { createTermHost } = await import('../src/terminal.js');
+const { liveTerminalFor, busyChatFor, TERMINAL_BUSY, CHAT_BUSY } = await import('../src/sessions/session-guard.js');
+const { chatStart, chatSend } = await import('../src/sessions/chat.js');
+const { saveRun, readJson, runFile } = await import('../src/core/store.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { registerProject } = await import('../src/core/registry.js');
+const { Hub } = await import('../src/core/hub.js');
+const { createTermHost } = await import('../src/sessions/terminal.js');
 
 const hubs = [];
 after(() => {

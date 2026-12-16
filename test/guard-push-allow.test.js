@@ -15,10 +15,10 @@ process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude-cfg');
 process.env.HERMES_HOME = path.join(tmp, 'hermes-home');
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
-const { checkCommand, repoPathOfUrl, pushRemoteUrls } = await import('../src/guard-commands.js');
-const { guardAllowPushTo } = await import('../src/config.js');
-const { writeTerminalHooks, newTerminalKey } = await import('../src/approve.js');
-const { runHook: runApproveHook } = await import('../src/approve-hook.js');
+const { checkCommand, repoPathOfUrl, pushRemoteUrls } = await import('../src/guards/guard-commands.js');
+const { guardAllowPushTo } = await import('../src/core/config.js');
+const { writeTerminalHooks, newTerminalKey } = await import('../src/guards/approve.js');
+const { runHook: runApproveHook } = await import('../src/guards/approve-hook.js');
 
 const proj = path.join(tmp, 'proj');
 fs.mkdirSync(proj, { recursive: true });
@@ -203,7 +203,7 @@ test('pushRemoteUrls reads push URLs (pushurl included) and the default push rem
 });
 
 test('session hook honours guard.allowPushTo only from the approved domek.json', async () => {
-  const { approveProject } = await import('../src/registry.js');
+  const { approveProject } = await import('../src/core/registry.js');
   const p = path.join(tmp, 'hookproj');
   fs.mkdirSync(p);
   git(p, 'init', '-q', '-b', 'main');
@@ -250,7 +250,7 @@ test('session hook honours guard.allowPushTo only from the approved domek.json',
 });
 
 test('approvedFileConfig: strict – no pin, no "not on the list = approved"', async () => {
-  const { approvedFileConfig, approveProject, registerProject } = await import('../src/registry.js');
+  const { approvedFileConfig, approveProject, registerProject } = await import('../src/core/registry.js');
   const p = path.join(tmp, 'strict');
   fs.mkdirSync(p);
   assert.equal(approvedFileConfig(p).reason, 'no-file');

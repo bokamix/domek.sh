@@ -19,12 +19,15 @@
     dir: null,
     chatId: null,
     note: null,
+    noteAgent: null, // the agent the note is about: what runs instead
+    agents: null, // 223 e2: the picker's list – null: this server has no terminal (the Assistant is a chat there)
+    agent: null, // what New conversation runs on (the last pick, kept by the server)
     loading: null,
     again: false,
     busy: new Set(), // ids with a request on its way
     editing: new Map(), // id → { text } | { answers: [] }
     cards: new Map(), // `${where}:${id}` → { node, sig }
-    mounts: { chat: null, top: null, inbox: null },
+    mounts: { chat: null, top: null, inbox: null, panel: null, due: null }, // 210 e2: panel – the drafts above the panel's field
     timer: null,
     deb: null,
   };
@@ -66,6 +69,8 @@
           S.error = null;
           if (r.dir) setDir(r.dir);
           if (r.chatId) S.chatId = r.chatId;
+          S.agents = Array.isArray(r.agents) ? r.agents : null;
+          S.agent = r.agent || null;
           // a draft decided elsewhere (the phone, the Mac) – its edit here is over
           for (const id of [...S.editing.keys()]) if (!S.drafts.some((d) => d.id === id && waiting(d))) S.editing.delete(id);
         } else S.error = r?.error || 'could not read the drafts';
@@ -295,17 +300,32 @@
     if (!C) return;
     const m = S.mounts;
     if (m.inbox?.isConnected) put(m.inbox, 'inbox', inboxList());
+    if (m.due?.isConnected) drawDue(m.due); // 223
     if (m.chat?.isConnected) {
-      const list = chatList();
+      const list = m.due ? [] : chatList();
       m.chat.classList.toggle('hidden', !list.length);
       put(m.chat, 'chat', list);
     }
+    if (m.panel?.isConnected) {
+      const list = chatList();
+      m.panel.classList.toggle('hidden', !list.length);
+      put(m.panel, 'panel', list);
+    }
     if (m.top?.isConnected) drawTop(m.top);
+  }
+  /** 223: Terminal of the Assistant's session – its drafts wait in Messages: one line that goes there. */
+  function drawDue(el) {
+    const n = pendingCount();
+    if (el.zbN === n) return;
+    el.zbN = n;
+    el.classList.toggle('hidden', !n);
+    fillIn(el, C.I('sparkle', 13), C.h('span', {}, `${n} draft${n === 1 ? ' waits' : 's wait'} for your OK`), C.h('b', {}, 'Review'));
+    C.onDue?.();
   }
   function drawTop(el) {
     const { h, I } = C;
     const n = pendingCount();
-    const sig = JSON.stringify([S.note, n, C.isPhone()]);
+    const sig = JSON.stringify([S.note, n, C.isPhone(), S.agent, !!S.agents]);
     if (el.zbSig === sig) return;
     el.zbSig = sig;
     fillIn(
@@ -316,7 +336,8 @@
       h('span', { class: 'spacer' }),
       whatNextButton('btn ghost tiny at-next'),
       h('button', { type: 'button', class: 'btn ghost tiny at-new', title: 'Start a new conversation – this one stays in the history', onclick: () => C.openAssistant({ fresh: true }) }, I('plus', 13), C.isPhone() ? 'New' : 'New conversation'),
-      S.note ? h('div', { class: 'at-note', role: 'note' }, I('info', 12), h('span', {}, `Runs on Claude Code: ${S.note.replace(/^the Assistant runs on Claude Code – /, '')}`)) : null,
+      pickButton('btn ghost tiny at-pick', !C.isPhone()),
+      S.note ? h('div', { class: 'at-note', role: 'note' }, I('info', 12), h('span', {}, `Runs on ${C.agentName(S.noteAgent)}: ${S.note}`)) : null,
     );
   }
   /** 175: "What next?" – a new conversation whose ready prompt (src/assistant.js PRESETS.whatNext) goes out at once. */
@@ -327,6 +348,53 @@
       { type: 'button', class: cls, 'data-act': 'what-next', title: 'A new conversation: the Assistant looks over the open sessions and recent runs of every project and proposes next steps (it sends nothing itself)', onclick: () => C.openAssistant({ fresh: true, preset: 'whatNext' }) },
       I('bulb', 13),
       C.isPhone() ? 'Next?' : 'What next?',
+    );
+  }
+  /** 223 e2: next to every New conversation – the agent it runs on, and another one. null: nothing to pick here. */
+  function pickButton(cls, named = false) {
+    const { h, I } = C;
+    if (!S.agents) return null;
+    const name = C.agentName(S.agent);
+    return h('button', { type: 'button', class: cls, 'data-act': 'asst-agent', title: `New conversations run on ${name} – pick another agent`, 'aria-label': `New conversation with another agent (now ${name})`, 'aria-haspopup': 'dialog', onclick: (e) => (e.stopPropagation(), pick()) }, named ? h('span', { class: `agent-tag agent-${S.agent}` }, C.agentShort(S.agent)) : null, I('chevron-down', 12));
+  }
+  const ABOUT = {
+    claude: 'Reads your projects without asking; permission questions also in Messages.',
+    hermes: 'Your Hermes with its memory and skills; the Assistant’s tools in this conversation only.',
+    antigravity: 'Your Antigravity (agy); asks once whether you trust the Assistant’s folder.',
+    codex: 'Your Codex; asks once whether you trust the Assistant’s folder.',
+  };
+  /** The window "New conversation": one agent = one click, and the next ones run on it too. */
+  async function pick() {
+    if (C.offline()) return C.toast(C.offlineText, 'warn');
+    if (!S.agents) await load();
+    if (!S.agents) return C.openAssistant({ fresh: true });
+    const { h, I } = C;
+    const go = (a) => {
+      if (a.blocked) return C.toast(a.blocked, 'warn');
+      C.closeModal();
+      if (a.found) C.openAssistant({ fresh: true, agent: a.id });
+      else C.agentsDlg();
+    };
+    const list = [...S.agents].sort((a, b) => (b.id === S.agent) - (a.id === S.agent));
+    const row = (a, i) =>
+      h(
+        'button',
+        { type: 'button', class: `choice choice-agent choice-${a.id}${a.found && !a.blocked ? '' : ' missing'}`, 'data-agent': a.id, 'aria-disabled': a.found && !a.blocked ? null : 'true', onclick: () => go(a) },
+        h('span', { class: 'ic' }, I('sparkle', 22)),
+        h(
+          'span',
+          {},
+          h('b', {}, h('span', { class: `agent-tag agent-${a.id}` }, a.label), a.id === S.agent ? h('span', { class: 'dim small' }, '  · used by New conversation') : null),
+          h('span', { class: 'dim small' }, !a.found ? 'Not installed on this machine.' : a.blocked ? a.blocked : `${ABOUT[a.id] || ''}${a.state === 'signed-out' ? ' Not signed in yet – it asks you first.' : ''}`),
+        ),
+        !a.found ? h('span', { class: 'btn ghost tiny ag-install-link' }, I('download', 12), 'Install…') : a.blocked ? null : h('kbd', { class: 'k' }, String(i + 1)),
+      );
+    C.openModal(
+      C.dialogBox('New conversation', [h('div', { class: 'dim small dlg-note' }, 'Your pick stays for the next conversations.'), list.map(row)], null, 'small session-dlg asst-agent-dlg'),
+      (e) => {
+        const a = list[Number(e.key) - 1];
+        return a ? (go(a), true) : false;
+      },
     );
   }
   const fillIn = (el, ...kids) => el.replaceChildren(...kids.filter((k) => k != null && k !== false));
@@ -341,7 +409,7 @@
     load,
     /** The server said something changed: reload while the drafts are on screen. */
     changed() {
-      if (!C || !(C.visible('inbox') || C.visible('chat'))) return;
+      if (!C || !(C.visible('inbox') || C.visible('chat') || C.visible('panel'))) return;
       clearTimeout(S.deb);
       S.deb = setTimeout(load, 150);
     },
@@ -357,6 +425,7 @@
         setDir(r.dir);
         S.chatId = r.chatId;
         S.note = r.note || null;
+        S.noteAgent = r.agent || null;
         load();
       }
       return r;
@@ -376,6 +445,8 @@
     },
     /** 175: the "What next?" button of the Inbox (next to the Assistant's card). */
     whatNextButton: () => whatNextButton('btn ghost small asst-next'),
+    pickButton,
+    pick,
     /** The Inbox's drafts section (one node, kept across re-renders) – null when there is nothing to show. */
     inboxDrafts() {
       const list = inboxList();
@@ -391,8 +462,11 @@
       return h('section', { class: 'inbox-group group-assistant' }, h('div', { class: 'inbox-gtitle' }, 'From the Assistant', h('span', { class: 'dim' }, ` ${n || ''}`)), el);
     },
     inboxSig: () => JSON.stringify([inboxList().map((d) => [d.id, d.state]), pendingCount()]),
-    /** The Assistant's chat on screen: its top strip and its drafts (elements of #chat). chatId: the conversation shown. */
-    mountChat(top, list, chatId) {
+    /** The Assistant's chat on screen: its top strip and its drafts (elements of #chat; 223: or of #term). chatId:
+     * the conversation shown. due: in Terminal – the line that stands for the drafts there. */
+    mountChat(top, list, chatId, due = null) {
+      if (S.mounts.due !== due) (due || S.mounts.due).zbN = null;
+      S.mounts.due = due;
       S.mounts.top = top;
       S.mounts.chat = list;
       S.mountChat = chatId;
@@ -401,8 +475,19 @@
       paint();
       tick();
     },
-    unmountChat() {
-      S.mounts.top = S.mounts.chat = null;
+    /** 210 e2: the Assistant's panel – its drafts (Send / Edit / Cancel) above the panel's field; null = closed. */
+    mountPanel(list, chatId) {
+      S.mounts.panel = list;
+      if (!list) return;
+      if (chatId) S.chatId = chatId;
+      S.mountChat ||= chatId;
+      if (!S.loaded) load();
+      paint();
+    },
+    /** top: whose strip goes – the other view may have taken over already. */
+    unmountChat(top) {
+      if (top && S.mounts.top && S.mounts.top !== top) return;
+      S.mounts.top = S.mounts.chat = S.mounts.due = null;
       clearTimeout(S.timer);
     },
     setNote(n) {

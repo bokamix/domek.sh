@@ -80,9 +80,9 @@ const until = async (fn, ms = 8000) => {
 const fake = await fakeTelegram();
 after(() => fake.close());
 process.env.CCS_TELEGRAM_API = fake.url;
-const tg = await import('../src/telegram.js');
-const { itemEvent } = await import('../src/inbox-events.js');
-const { updateGlobalConfig } = await import('../src/registry.js');
+const tg = await import('../src/notify/telegram.js');
+const { itemEvent } = await import('../src/notify/inbox-events.js');
+const { updateGlobalConfig } = await import('../src/core/registry.js');
 const reset = () => updateGlobalConfig((g) => (delete g.telegram, g));
 
 const OWNER = 555001;
@@ -228,10 +228,10 @@ test('callbacks and replies: only the paired user; Approve once (Deny after it r
 
 test('zenobot serve: no token → no request to Telegram; pairing by long polling; approval tapped; question answered by a reply', async () => {
   reset();
-  const { Hub } = await import('../src/hub.js');
-  const { registerProject } = await import('../src/registry.js');
-  const { startServer } = await import('../src/serve.js');
-  const ap = await import('../src/approve.js');
+  const { Hub } = await import('../src/core/hub.js');
+  const { registerProject } = await import('../src/core/registry.js');
+  const { startServer } = await import('../src/server/serve.js');
+  const ap = await import('../src/guards/approve.js');
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(tmp, 'proj-')));
   registerProject(dir, { approve: true });
   const hub = new Hub({ mode: 'serve' }).start();

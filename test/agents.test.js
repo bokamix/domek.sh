@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { readRendererApp } from './_renderer-src.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zb-agents-')));
@@ -26,7 +27,7 @@ process.env.PATH = bin;
 for (const k of ['CCS_CLAUDE_BIN', 'ZENOBLUE_CLAUDE_BIN', 'CCS_HERMES_BIN', 'ZENOBLUE_HERMES_BIN', 'CLAUDE_CONFIG_DIR', 'HERMES_HOME']) delete process.env[k];
 after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
 
-const ag = await import('../src/agents.js');
+const ag = await import('../src/agents/agents.js');
 const env = {}; // no API keys in the environment of these checks
 
 const fake = (file, version) => {
@@ -143,7 +144,7 @@ test('setupPlan: the official command in bash -lc, the sign-in of the binary fou
 });
 
 test('terminal host: Install opens the installer in a PTY without a project; nothing else is accepted from the page', async () => {
-  const { createTermHost } = await import('../src/terminal.js');
+  const { createTermHost } = await import('../src/sessions/terminal.js');
   const spawned = [];
   const pty = {
     spawn(file, args, opts) {
@@ -174,7 +175,7 @@ test('terminal host: Install opens the installer in a PTY without a project; not
 });
 
 test('a missing agent: session start error with instructions + missingAgent; pickers get its state; a run hint', async () => {
-  const { sessionPlan } = await import('../src/session.js');
+  const { sessionPlan } = await import('../src/sessions/session.js');
   const proj = path.join(tmp, 'proj');
   fs.mkdirSync(proj);
   // installed in ~/.local/bin but not on PATH (a fresh daemon / app): the session still starts
@@ -204,12 +205,12 @@ test('a missing agent: session start error with instructions + missingAgent; pic
 });
 
 test('the pickers grey a missing agent and lead to Agents (app.js)', () => {
-  const app = fs.readFileSync(path.join(root, 'desktop', 'renderer', 'app.js'), 'utf8');
+  const app = readRendererApp(root);
   assert.match(app, /choice-\$\{it\.a\.id\}\$\{it\.a\.found \? '' : ' missing'\}/);
-  assert.match(app, /it\.a\.found \? it\.go\(\) : agentsDlg\(\)/);
+  assert.match(app, /it\.a\.found \? it\.go\(\) : (?:ctx\.)?agentsDlg\(\)/);
   assert.match(app, /o\.disabled = miss && o\.value !== agent\.value/); // the automation form keeps a task's own agent
   assert.match(app, /agentMissing\(id\) && !\(m\.own && m\.agent === id\)/); // "⋯" → Main agent
-  assert.match(app, /openTerm\(install \? 'agent-install' : 'agent-login', a\.id\)/);
+  assert.match(app, /(?:ctx\.)?openTerm\(install \? 'agent-install' : 'agent-login', a\.id\)/);
 });
 
 test('zenobot agents: the state; install shows the official command and does not run it without a yes', () => {
@@ -231,8 +232,8 @@ test('zenobot agents: the state; install shows the official command and does not
 });
 
 test('a scheduled run whose agent is missing: the real spawn error gets the install hint', async () => {
-  const { saveConfig, loadConfig } = await import('../src/config.js');
-  const { startRun } = await import('../src/runner.js');
+  const { saveConfig, loadConfig } = await import('../src/core/config.js');
+  const { startRun } = await import('../src/sessions/runner.js');
   const data = await import('../src/appdata.js');
   const proj = path.join(tmp, 'proj-run');
   fs.mkdirSync(proj);

@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readRendererApp } from './_renderer-src.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zb-ctx-api-')));
@@ -34,10 +35,10 @@ for (const d of [path.join(proj, '.claude', 'skills'), path.join(HOME, '.hermes'
 const other = path.join(tmp, 'not-registered');
 fs.mkdirSync(other);
 
-const { saveConfig } = await import('../src/config.js');
-const { registerProject } = await import('../src/registry.js');
-const { Hub } = await import('../src/hub.js');
-const { startServer } = await import('../src/serve.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { registerProject } = await import('../src/core/registry.js');
+const { Hub } = await import('../src/core/hub.js');
+const { startServer } = await import('../src/server/serve.js');
 saveConfig(proj, { schedules: [] });
 registerProject(proj, { approve: true });
 const hub = new Hub({ mode: 'serve' }).start();
@@ -149,12 +150,12 @@ test('070 M4: the global layer over HTTP – preview from anywhere, Apply / Undo
 
 test('contextStatus is in all four places (serve, desktop main, preload, web page)', () => {
   const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
-  assert.match(read('src/serve.js'), /contextStatus: async \(dir\) => \(dir == null \|\| known\(dir\)/);
+  assert.match(read('src/server/serve.js'), /contextStatus: async \(dir\) => \(dir == null \|\| known\(dir\)/);
   assert.match(read('desktop/main.js'), /handle\('ccs:contextStatus', async \(_e, dir\) => \(dir == null \|\| known\(dir\)/);
   assert.match(read('desktop/preload.cjs'), /contextStatus: \(dir\) => ipcRenderer\.invoke\('ccs:contextStatus', dir \?\? null\)/);
   assert.match(read('desktop/renderer/web-api.js'), /contextStatus: api\('contextStatus'\)/);
   for (const m of ['contextPlan', 'contextApply', 'contextUndo']) {
-    assert.match(read('src/serve.js'), new RegExp(`${m}: async \\(dir, [^)]*\\) => \\(dir === null \\|\\| known\\(dir\\)`));
+    assert.match(read('src/server/serve.js'), new RegExp(`${m}: async \\(dir, [^)]*\\) => \\(dir === null \\|\\| known\\(dir\\)`));
     assert.match(read('desktop/main.js'), new RegExp(`handle\\('ccs:${m}', async \\(_e, dir, [^)]*\\) => \\(dir === null \\|\\| known\\(dir\\)`));
     assert.match(read('desktop/preload.cjs'), new RegExp(`${m}: \\(dir, [^)]*\\) => ipcRenderer\\.invoke\\('ccs:${m}'`));
     assert.match(read('desktop/renderer/web-api.js'), new RegExp(`${m}: api\\('${m}'\\)`));
@@ -162,14 +163,14 @@ test('contextStatus is in all four places (serve, desktop main, preload, web pag
 });
 
 test('the Context window in app.js: its tab, Back on a phone, the entry points, read only', () => {
-  const app = fs.readFileSync(path.join(root, 'desktop/renderer/app.js'), 'utf8');
+  const app = readRendererApp(root);
   assert.match(app, /if \(t\.type === 'context'\) return `context:\$\{t\.dir \|\| 'global'\}`/);
-  assert.match(app, /\(curTab\(\)\.type === 'task' \|\| curTab\(\)\.type === 'context'\) && !\$\('detail'\)/); // openLayers
+  assert.match(app, /\((?:curTab\(\)|cur)\.type === 'task' \|\| (?:curTab\(\)|cur)\.type === 'context'\) && !\$\('detail'\)/); // openLayers
   assert.match(app, /'file', 'diff', 'context'\]\.includes\(t\.type\)/); // restored after a reload
   assert.match(app, /item\('Agent context'/); // the project menu
-  assert.match(app, /openContext\(null\)\) \}, I\('robot', 14\), 'Global context…'/); // Settings → Agents
+  assert.match(app, /(?:ctx\.)?openContext\(null\)\)[\s\S]{0,60}I\('robot', 14\),[\s\S]{0,40}'Global context…'/); // Settings → Agents
   assert.match(app, /coming soon/);
-  const block = app.slice(app.indexOf('// ---------- 070 M2: Context'), app.indexOf('function renderDetail() {'));
+  const block = fs.readFileSync(path.join(root, 'desktop/renderer/app/context-apply.js'), 'utf8');
   assert.ok(block.length > 1000);
   // the only writes are Apply and Undo of a previewed fix (no other save / write / set)
   assert.deepEqual([...new Set(block.match(/ccs\.\w+\(/g))].sort(), ['ccs.contextApply(', 'ccs.contextPlan(', 'ccs.contextStatus(', 'ccs.contextUndo(']);

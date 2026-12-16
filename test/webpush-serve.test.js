@@ -21,9 +21,9 @@ process.env.CCS_NO_UPDATE_CHECK = '1';
 process.env.CCS_SKILLS_DIR = path.join(tmp, 'skills');
 process.env.CCS_WEBPUSH_INSECURE = '1';
 
-const { Hub } = await import('../src/hub.js');
-const { startServer } = await import('../src/serve.js');
-const { b64u } = await import('../src/webpush.js');
+const { Hub } = await import('../src/core/hub.js');
+const { startServer } = await import('../src/server/serve.js');
+const { b64u } = await import('../src/notify/webpush.js');
 
 const got = [];
 const push = http.createServer((req, res) => {

@@ -276,7 +276,44 @@
     return { answers: out, index: i, done: !!clarifyKeys(questions, out) };
   }
 
-  const kit = { keySeq, ctrlChar, composeText, pasteText, quotePath, termWrites, imageLabel, fileLabel, expandImageLabels, uploadRelPath, imageParts, cleanTerminalText, dragLines, clarifyKeys, openQuestion, answerFromText, KEYS: Object.keys(KEYS) };
+  // ---------- 215: links over wrapped lines ----------
+  const LINE_MAX = 4000; // characters of one logical line that are read (a screen-long base64 blob stays cheap)
+  /**
+   * The whole line around row y (1-based) of an xterm buffer: rows the terminal wrapped itself (isWrapped) are one line.
+   * → { text, at: [x, y, width] per UTF-16 unit } – cells, not characters: 日 is one character over two cells, "é" may
+   * be two characters in one. null when there is no such row.
+   */
+  function lineAt(buf, y) {
+    if (!buf.getLine(y - 1)) return null;
+    let first = y - 1;
+    let last = y - 1;
+    let size = buf.getLine(first).length;
+    while (first > 0 && buf.getLine(first).isWrapped && size < LINE_MAX) size += buf.getLine(--first).length;
+    while (buf.getLine(last + 1)?.isWrapped && size < 2 * LINE_MAX) size += buf.getLine(++last).length;
+    let text = '';
+    const at = [];
+    for (let r = first; r <= last; r++) {
+      const row = buf.getLine(r);
+      for (let x = 0; x < row.length; x++) {
+        const c = row.getCell(x);
+        const w = c ? c.getWidth() : 1;
+        if (!w) continue; // the second half of a wide character
+        const ch = c?.getChars() || '';
+        if (!ch && r < last && x === row.length - 1) continue; // a wide character did not fit here and went to the next row
+        for (let k = 0; k < (ch || ' ').length; k++) at.push([x + 1, r + 1, w]);
+        text += ch || ' ';
+      }
+    }
+    return { text: text.trimEnd(), at };
+  }
+  /** The cells of text[start, end) of such a line → an xterm link range (1-based, both ends included). */
+  function cellRange(line, start, end) {
+    const a = line.at[start];
+    const b = line.at[end - 1];
+    return { start: { x: a[0], y: a[1] }, end: { x: b[0] + b[2] - 1, y: b[1] } };
+  }
+
+  const kit = { lineAt, cellRange, keySeq, ctrlChar, composeText, pasteText, quotePath, termWrites, imageLabel, fileLabel, expandImageLabels, uploadRelPath, imageParts, cleanTerminalText, dragLines, clarifyKeys, openQuestion, answerFromText, KEYS: Object.keys(KEYS) };
   if (typeof module === 'object' && module.exports) module.exports = kit;
   root.ccsTermKit = kit;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -3,14 +3,15 @@
 //
 //   node scripts/arch-check.mjs [--quiet] [--verbose] [--json] [--root <dir>] [--help]
 //
-// Runs 7 structural and safety checks:
+// Runs 8 structural and safety checks:
 //   1. Syntax check (`node --check`) across bin/, src/, desktop/, scripts/
 //   2. Circular import / SCC ratchet in src/ (Tarjan SCC)
 //   3. File size ratchet across bin/, src/, desktop/
-//   4. window.ccs contract parity (preload.cjs <-> web-api.js <-> types/window-ccs.d.ts)
-//   5. desktop/renderer/index.html <script src> integrity
-//   6. Electron webPreferences security invariants (main.js, notch-window.js)
-//   7. Static hygiene (no stray debugger statements, no merge conflict markers, valid jsconfig.json)
+//   4. Source domain layout cap in src/ root (MAX_SRC_ROOT_FILES)
+//   5. window.ccs contract parity (preload.cjs <-> web-api.js <-> types/window-ccs.d.ts)
+//   6. desktop/renderer/index.html <script src> integrity
+//   7. Electron webPreferences security invariants (main.js, notch-window.js)
+//   8. Static hygiene (no stray debugger statements, no merge conflict markers, valid jsconfig.json)
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -28,63 +29,37 @@ export const DEFAULT_MAX_LINES = 1200;
  * Lower these caps as files are split; new files must stay within DEFAULT_MAX_LINES.
  */
 export const LEGACY_SIZE_CAPS = Object.freeze({
-  'desktop/renderer/app.js': 14600,
-  'desktop/renderer/style.css': 5250,
-  'src/appdata.js': 2150,
   'bin/domek.js': 1750,
-  'src/terminal.js': 1700,
-  'src/serve.js': 1550,
+  'src/sessions/terminal.js': 1700,
+  'src/server/serve.js': 1550,
   'desktop/renderer/dictation.js': 1400,
 });
 
+/** Maximum allowed top-level files directly inside src/ (domain modules belong in src/<domain>/). */
+export const MAX_SRC_ROOT_FILES = 5;
+
+/**
+ * Stubs at paths 0.3.0 wrote into hook / MCP settings of sessions that may outlive an update (224) – they only start
+ * the moved module, so they do not count against MAX_SRC_ROOT_FILES; each may have at most MAX_STUB_LINES lines.
+ */
+export const SRC_ROOT_STUBS = Object.freeze(['src/approve-hook.js', 'src/approve-mcp.js', 'src/defer-hook.js', 'src/io-mcp.js']);
+export const MAX_STUB_LINES = 12;
+
 /** Maximum allowed number of strongly connected components (size > 1) in src/. */
-export const MAX_SCC_COUNT = 2;
+export const MAX_SCC_COUNT = 0;
 
 /**
  * Known baseline files currently participating in circular import SCCs in src/.
- * No new file may join an SCC; shrinking or removing cycles always passes.
+ * Kept empty now that src/ has zero circular import cycles.
  */
-export const KNOWN_CYCLE_FILES = new Set([
-  // SCC 1 (29 core modules)
-  'src/agents.js',
-  'src/agents/antigravity.js',
-  'src/agents/claude.js',
-  'src/agents/codex.js',
-  'src/agents/hermes.js',
-  'src/agents/index.js',
-  'src/antigravity-live.js',
-  'src/billing.js',
-  'src/chat.js',
-  'src/codex-live.js',
-  'src/config.js',
-  'src/external.js',
-  'src/hermes-config.js',
-  'src/hermes-live.js',
-  'src/io.js',
-  'src/journal.js',
-  'src/names.js',
-  'src/review.js',
-  'src/runmeta.js',
-  'src/runner.js',
-  'src/session-guard.js',
-  'src/session.js',
-  'src/store.js',
-  'src/subagents.js',
-  'src/taskfiles.js',
-  'src/uploads.js',
-  'src/usage.js',
-  'src/verify.js',
-  'src/webhookfiles.js',
-  // SCC 2 (2 context modules)
-  'src/context-apply.js',
-  'src/context-global.js',
-]);
+export const KNOWN_CYCLE_FILES = new Set();
 
 /** Documented window.ccs keys intentionally exposed only by Electron (desktop/preload.cjs). */
 export const ELECTRON_ONLY_KEYS = new Set([
   'attachData',
   'fileData',
   'linkedData',
+  'linkedOpen',
   'linkedReveal',
   'notch',
   'notchData',
@@ -115,7 +90,6 @@ export const WEB_ONLY_KEYS = new Set([
   'offline',
   'onConn',
   'onOldServer',
-  'ptyWriteAck',
   'pushLive',
   'reconnectNow',
   'uploadFile',
@@ -416,6 +390,45 @@ export function checkFileSizes(root, { maxLines = DEFAULT_MAX_LINES, legacySizeC
 }
 
 /**
+ * 4. Source domain layout guard: keep src/ root limited to surface entrypoints.
+ * @param {string} root
+ * @param {{ maxSrcRootFiles?: number }} [opts]
+ */
+export function checkSrcLayout(root, { maxSrcRootFiles = MAX_SRC_ROOT_FILES } = {}) {
+  const srcDir = path.join(root, 'src');
+  const rootFiles = [];
+  const errors = [];
+
+  if (fs.existsSync(srcDir)) {
+    for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+      if (entry.isFile() && /\.(js|mjs|cjs)$/.test(entry.name)) {
+        const rel = `src/${entry.name}`;
+        if (!SRC_ROOT_STUBS.includes(rel)) {
+          rootFiles.push(rel);
+          continue;
+        }
+        const lines = fs.readFileSync(path.join(srcDir, entry.name), 'utf8').trimEnd().split('\n').length;
+        if (lines > MAX_STUB_LINES) errors.push(`${rel}: ${lines} lines – a compatibility stub only starts the moved module (max ${MAX_STUB_LINES})`);
+      }
+    }
+    rootFiles.sort();
+  }
+
+  if (rootFiles.length > maxSrcRootFiles) {
+    errors.push(`Found ${rootFiles.length} top-level files in src/ (cap: ${maxSrcRootFiles}): ${rootFiles.join(', ')}`);
+  }
+
+  return {
+    id: 'src-layout',
+    label: 'Source domain layout (src/ root cap)',
+    ok: errors.length === 0,
+    summary: `${rootFiles.length} file(s) in src/ root (cap: ${maxSrcRootFiles})`,
+    errors,
+    meta: { rootFilesCount: rootFiles.length, rootFiles, maxSrcRootFiles },
+  };
+}
+
+/**
  * Extracts top-level property/method names from `export interface WindowCcsApi { ... }` in a `.d.ts` file.
  * @param {string} dtsText
  * @returns {string[] | null}
@@ -677,24 +690,61 @@ export function checkWindowCcsParity(root, { electronOnlyKeys = ELECTRON_ONLY_KE
 }
 
 /**
- * 5. `desktop/renderer/index.html` script integrity.
+ * Extracts static relative ESM import/export specifiers from JS source text (comments stripped).
+ * @param {string} src
+ * @returns {string[]}
+ */
+function extractRelativeImports(src) {
+  const cleaned = stripJsComments(src);
+  const re = /(?:^|;)\s*(?:import|export)\b[^;]*?\bfrom\s*['"](\.[^'"]+)['"]|(?:^|;)\s*import\s*['"](\.[^'"]+)['"]/gm;
+  const specs = [];
+  for (const m of cleaned.matchAll(re)) {
+    const spec = m[1] || m[2];
+    if (spec && spec.startsWith('.')) specs.push(spec);
+  }
+  return specs;
+}
+
+/**
+ * Extracts string entries from `const SHELL = new Set([ ... ])` in `desktop/renderer/pwa/sw.js`.
+ * @param {string} swSrc
+ * @returns {Set<string> | null}
+ */
+function extractSwShellSet(swSrc) {
+  const cleaned = stripJsComments(swSrc);
+  const m = /\bconst\s+SHELL\s*=\s*new\s+Set\s*\(\s*\[([\s\S]*?)\]\s*\)/.exec(cleaned);
+  if (!m) return null;
+  const set = new Set();
+  for (const sm of m[1].matchAll(/['"]([^'"]*)['"]/g)) set.add(sm[1]);
+  return set;
+}
+
+/**
+ * 6. `desktop/renderer/index.html` script (ESM entrypoint), renderer module imports, SW SHELL, and `style.css` integrity.
  * @param {string} root
  */
 export function checkIndexHtmlScripts(root) {
   const htmlPath = path.join(root, 'desktop', 'renderer', 'index.html');
+  const rendererDir = path.join(root, 'desktop', 'renderer');
   const errors = [];
   const scripts = [];
+  const cssImports = [];
+  const esmImports = [];
 
   if (!fs.existsSync(htmlPath)) {
     errors.push('Missing desktop/renderer/index.html');
   } else {
     const html = fs.readFileSync(htmlPath, 'utf8').replace(/<!--[\s\S]*?-->/g, '');
-    const rendererDir = path.join(root, 'desktop', 'renderer');
     const seen = new Set();
-    const re = /<script\b[^>]*\bsrc\s*=\s*['"]([^'"]+)['"][^>]*>/gi;
+    const re = /<script\b([^>]*)>/gi;
+    let appScriptFound = false;
+    let appScriptIsModule = false;
 
     for (const m of html.matchAll(re)) {
-      const src = m[1].trim();
+      const attrs = m[1] || '';
+      const srcMatch = /\bsrc\s*=\s*['"]([^'"]+)['"]/i.exec(attrs);
+      if (!srcMatch) continue;
+      const src = srcMatch[1].trim();
       scripts.push(src);
       if (seen.has(src)) {
         errors.push(`Duplicate <script src="${src}"> in desktop/renderer/index.html`);
@@ -702,22 +752,97 @@ export function checkIndexHtmlScripts(root) {
       }
       seen.add(src);
 
-      if (/^(?:https?:)?\/\//i.test(src) || src.startsWith('../node_modules/')) continue;
       const cleanRel = src.split(/[?#]/)[0];
+      if (cleanRel === 'app.js' || cleanRel === './app.js') {
+        appScriptFound = true;
+        if (/\btype\s*=\s*['"]module['"]/i.test(attrs)) appScriptIsModule = true;
+      }
+
+      if (/^(?:https?:)?\/\//i.test(src) || src.startsWith('../node_modules/')) continue;
       const target = path.resolve(rendererDir, cleanRel);
       if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
         errors.push(`Missing script file "${src}" referenced in desktop/renderer/index.html`);
+      }
+    }
+
+    if (!appScriptFound) {
+      errors.push('Missing <script type="module" src="app.js"> in desktop/renderer/index.html');
+    } else if (!appScriptIsModule) {
+      errors.push('desktop/renderer/index.html must load app.js with type="module"');
+    }
+
+    const linkRe = /<link\b[^>]*>/gi;
+    for (const m of html.matchAll(linkRe)) {
+      const tag = m[0];
+      if (!/\brel\s*=\s*['"]stylesheet['"]/i.test(tag)) continue;
+      const hrefMatch = /\bhref\s*=\s*['"]([^'"]+)['"]/i.exec(tag);
+      if (!hrefMatch) continue;
+      const href = hrefMatch[1].trim();
+      if (/^(?:https?:)?\/\//i.test(href) || href.startsWith('../node_modules/')) continue;
+      const cleanRel = href.split(/[?#]/)[0];
+      const target = path.resolve(rendererDir, cleanRel);
+      if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
+        errors.push(`Missing stylesheet "${href}" referenced in desktop/renderer/index.html`);
+      }
+    }
+  }
+
+  // Verify all static relative ESM imports in desktop/renderer/app.js and desktop/renderer/app/*.js
+  const swPath = path.join(rendererDir, 'pwa', 'sw.js');
+  const swShell = fs.existsSync(swPath) && fs.statSync(swPath).isFile() ? extractSwShellSet(fs.readFileSync(swPath, 'utf8')) : null;
+  const esmFiles = [];
+  const mainAppPath = path.join(rendererDir, 'app.js');
+  if (fs.existsSync(mainAppPath) && fs.statSync(mainAppPath).isFile()) esmFiles.push(mainAppPath);
+  for (const f of walkFiles(path.join(rendererDir, 'app'), (n) => /\.js$/.test(n)).sort()) esmFiles.push(f);
+
+  const missingInSw = new Set();
+  for (const file of esmFiles) {
+    const relFromRoot = toPosix(path.relative(root, file));
+    const specs = extractRelativeImports(fs.readFileSync(file, 'utf8'));
+    for (const spec of specs) {
+      const target = path.resolve(path.dirname(file), spec);
+      const relFromRenderer = toPosix(path.relative(rendererDir, target));
+      esmImports.push(relFromRenderer);
+      if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
+        errors.push(`Missing ESM import "${spec}" in ${relFromRoot}`);
+        continue;
+      }
+      if (swShell && !relFromRenderer.startsWith('..') && !swShell.has(relFromRenderer) && !missingInSw.has(relFromRenderer)) {
+        missingInSw.add(relFromRenderer);
+        errors.push(`ESM import "${relFromRenderer}" (from ${relFromRoot}) is missing from SHELL in desktop/renderer/pwa/sw.js`);
+      }
+    }
+  }
+
+  const stylePath = path.join(rendererDir, 'style.css');
+  if (fs.existsSync(stylePath) && fs.statSync(stylePath).isFile()) {
+    const css = fs.readFileSync(stylePath, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    const seenImports = new Set();
+    const importRe = /@import\s+(?:url\(\s*)?['"]([^'"]+)['"]\s*\)?\s*;/gi;
+    for (const m of css.matchAll(importRe)) {
+      const href = m[1].trim();
+      cssImports.push(href);
+      if (seenImports.has(href)) {
+        errors.push(`Duplicate CSS @import "${href}" in desktop/renderer/style.css`);
+        continue;
+      }
+      seenImports.add(href);
+      if (/^(?:https?:)?\/\//i.test(href)) continue;
+      const cleanRel = href.split(/[?#]/)[0];
+      const target = path.resolve(rendererDir, cleanRel);
+      if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
+        errors.push(`Missing CSS file "${href}" imported in desktop/renderer/style.css`);
       }
     }
   }
 
   return {
     id: 'index-scripts',
-    label: 'Renderer index.html script integrity',
+    label: 'Renderer index.html, ESM imports & style.css integrity',
     ok: errors.length === 0,
-    summary: `${scripts.length} <script src> tags verified`,
+    summary: `${scripts.length} <script src> tags, ${esmImports.length} ESM imports, ${cssImports.length} CSS @imports verified`,
     errors,
-    meta: { scriptsCount: scripts.length, scripts },
+    meta: { scriptsCount: scripts.length, scripts, esmImportsCount: esmImports.length, esmImports, cssImportsCount: cssImports.length, cssImports },
   };
 }
 
@@ -821,11 +946,12 @@ export function checkStaticHygiene(root) {
 }
 
 /**
- * Runs all 7 architectural checks against `root`.
+ * Runs all 8 architectural checks against `root`.
  * @param {{
  *   root?: string,
  *   maxLines?: number,
  *   legacySizeCaps?: Record<string, number>,
+ *   maxSrcRootFiles?: number,
  *   maxSccCount?: number,
  *   knownCycleFiles?: Set<string>,
  *   electronOnlyKeys?: Set<string>,
@@ -837,6 +963,7 @@ export async function runArchCheck({
   root = REPO_ROOT,
   maxLines = DEFAULT_MAX_LINES,
   legacySizeCaps = LEGACY_SIZE_CAPS,
+  maxSrcRootFiles = MAX_SRC_ROOT_FILES,
   maxSccCount = MAX_SCC_COUNT,
   knownCycleFiles = KNOWN_CYCLE_FILES,
   electronOnlyKeys = ELECTRON_ONLY_KEYS,
@@ -850,6 +977,7 @@ export async function runArchCheck({
     await checkSyntax(absRoot, { concurrency }),
     checkCycles(absRoot, { maxSccCount, knownCycleFiles }),
     checkFileSizes(absRoot, { maxLines, legacySizeCaps }),
+    checkSrcLayout(absRoot, { maxSrcRootFiles }),
     checkWindowCcsParity(absRoot, { electronOnlyKeys, webOnlyKeys }),
     checkIndexHtmlScripts(absRoot),
     checkElectronSecurity(absRoot),
@@ -892,10 +1020,11 @@ Zero-dependency architectural checks for domek.sh:
   1. Syntax check (node --check) across bin/, src/, desktop/, scripts/
   2. Circular imports / SCC ratchet in src/
   3. File size ratchet across bin/, src/, desktop/
-  4. window.ccs contract parity (preload.cjs <-> web-api.js <-> types/window-ccs.d.ts)
-  5. desktop/renderer/index.html <script src> integrity
-  6. Electron webPreferences security invariants (main.js, notch-window.js)
-  7. Static hygiene (no debugger statements, no merge conflict markers, valid jsconfig.json)
+  4. Source domain layout cap in src/ root (MAX_SRC_ROOT_FILES)
+  5. window.ccs contract parity (preload.cjs <-> web-api.js <-> types/window-ccs.d.ts)
+  6. desktop/renderer/index.html <script src> integrity
+  7. Electron webPreferences security invariants (main.js, notch-window.js)
+  8. Static hygiene (no debugger statements, no merge conflict markers, valid jsconfig.json)
 
 Options:
   --quiet, -q    Suppress output on success; print only errors on failure

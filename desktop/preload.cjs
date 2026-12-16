@@ -19,6 +19,7 @@ if (ownPage) contextBridge.exposeInMainWorld('ccs', {
   project: (dir) => ipcRenderer.invoke('ccs:project', dir),
   run: (dir, runId) => ipcRenderer.invoke('ccs:run', dir, runId),
   runNow: (dir, id) => ipcRenderer.invoke('ccs:runNow', dir, id),
+  prReviews: (dir, opts) => ipcRenderer.invoke('ccs:prReviews', dir, opts), // 220: pull requests waiting for your review
   journalUpdate: (dir) => ipcRenderer.invoke('ccs:journalUpdate', dir), // project journal "Update now"
   journalTimeline: (dir, opts) => ipcRenderer.invoke('ccs:journalTimeline', dir, opts), // 169: the Timeline view, page by page
   journalTimelineAll: (opts) => ipcRenderer.invoke('ccs:journalTimelineAll', opts), // 173: the Inbox's timeline (all projects)
@@ -84,22 +85,31 @@ if (ownPage) contextBridge.exposeInMainWorld('ccs', {
   assistantDraftApprove: (id, edits) => ipcRenderer.invoke('ccs:assistantDraftApprove', id, edits),
   assistantDraftEdit: (id, edits) => ipcRenderer.invoke('ccs:assistantDraftEdit', id, edits),
   assistantDraftReject: (id) => ipcRenderer.invoke('ccs:assistantDraftReject', id),
+  // 210: the Assistant's panel – pings, quick replies
+  assistantPings: (opts) => ipcRenderer.invoke('ccs:assistantPings', opts),
+  assistantPingReply: (opts) => ipcRenderer.invoke('ccs:assistantPingReply', opts),
+  assistantPingDismiss: (id) => ipcRenderer.invoke('ccs:assistantPingDismiss', id),
   // sessions of the folder started outside ccs
   externalSession: (dir, agent, id, since) => ipcRenderer.invoke('ccs:externalSession', dir, agent, id, since),
   subagentThread: (dir, kind, ref, agentId) => ipcRenderer.invoke('ccs:subagentThread', dir, kind, ref, agentId),
   externalContinue: (dir, agent, id, text, opts) => ipcRenderer.invoke('ccs:externalContinue', dir, agent, id, text, opts),
   ptyOpen: (dir, kind, ref, size) => ipcRenderer.invoke('pty:open', dir, kind, ref, size),
   ptyWrite: (id, d) => ipcRenderer.send('pty:write', id, d),
+  ptyWriteAck: (id, d, key, msg) => ipcRenderer.invoke('pty:writeAck', id, d, key, msg), // a message: confirmed
   ptyResize: (id, cols, rows) => ipcRenderer.send('pty:resize', id, cols, rows),
   ptyKill: (id) => ipcRenderer.send('pty:kill', id),
   // back to a live terminal (after a reload, from the history); detach = hide it, the session keeps running
   ptyAttach: (id, size, from) => ipcRenderer.invoke('pty:attach', id, size, from),
   ptyDetach: (id) => ipcRenderer.send('pty:detach', id),
-  ptyMessages: (id, since) => ipcRenderer.invoke('pty:messages', id, since),
+  ptyMessages: (id, since, sent) => ipcRenderer.invoke('pty:messages', id, since, sent),
   ptySubagent: (id, agentId) => ipcRenderer.invoke('pty:subagent', id, agentId),
   // this page shows the terminal now; the Inbox answers a live session (a reply, a question's options)
   ptyWatch: (id) => ipcRenderer.send('pty:watch', id),
-  ptyReply: (id, text) => ipcRenderer.invoke('pty:reply', id, text),
+  ptyReply: (id, text, opts) => ipcRenderer.invoke('pty:reply', id, text, opts),
+  // the log of messages sent to agents
+  messageLog: (opts) => ipcRenderer.invoke('ccs:messageLog', opts),
+  messageLogRemove: (id) => ipcRenderer.invoke('ccs:messageLogRemove', id),
+  messageReport: (items) => ipcRenderer.invoke('ccs:messageReport', items),
   ptyAnswer: (id, qid, answers) => ipcRenderer.invoke('pty:answer', id, qid, answers),
   onPtyData: listen('pty:data'),
   onPtyExit: listen('pty:exit'),
@@ -147,6 +157,7 @@ if (ownPage) contextBridge.exposeInMainWorld('ccs', {
   // a file an agent linked in Messages (src/linked-files.js; src: the session) – preview, data URL, Finder / save
   linkedFile: (src, p, opts) => ipcRenderer.invoke('ccs:linkedFile', src, p, opts),
   linkedData: (src, p) => ipcRenderer.invoke('ccs:linkedData', src, p),
+  linkedOpen: (src, p) => ipcRenderer.invoke('ccs:linkedOpen', src, p),
   linkedReveal: (src, p) => ipcRenderer.invoke('ccs:linkedReveal', src, p),
   linkedDownload: (src, p) => ipcRenderer.invoke('ccs:linkedSave', src, p),
   openFile: (dir, rel) => ipcRenderer.invoke('ccs:openFile', dir, rel),

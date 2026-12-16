@@ -26,7 +26,7 @@ const keep = args.includes('--keep');
 const ref = opt('--ref', 'HEAD');
 
 /** Paths that must be in the tarball, and patterns that must not. */
-export const MUST = ['package.json', 'bin/domek.js', 'bin/zenoblue.js', 'bin/zenobot.js', 'bin/ccs.js', 'src/serve.js', 'src/update.js', 'skill/SKILL.md', 'desktop/main.js', 'desktop/package.json', 'desktop/renderer/index.html', 'desktop/renderer/pwa/sw.js', 'install.sh', 'README.md', 'LICENSE'];
+export const MUST = ['package.json', 'bin/domek.js', 'bin/zenoblue.js', 'bin/zenobot.js', 'bin/ccs.js', 'src/server/serve.js', 'src/server/update.js', 'skill/SKILL.md', 'desktop/main.js', 'desktop/package.json', 'desktop/renderer/index.html', 'desktop/renderer/pwa/sw.js', 'install.sh', 'README.md', 'LICENSE'];
 export const MUST_NOT = [/(^|\/)node_modules\//, /^test\//, /^topics\//, /^scripts\//, /^marketing\//, /^\.github\//, /(^|\/)\.domek\//, /(^|\/)\.zenoblue\//, /(^|\/)\.zenobot\//, /(^|\/)\.cc-scheduler\//, /^CLAUDE\.md$/, /^ROADMAP\.md$/, /^\.claude\//, /(^|\/)(domek|zenoblue|zenobot|cc-scheduler)\.json$/];
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'domek-pack-')));

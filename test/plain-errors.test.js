@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { readRendererApp } from './_renderer-src.js';
 
 const ctx = {};
 vm.runInNewContext(fs.readFileSync(new URL('../desktop/renderer/plain-errors.js', import.meta.url), 'utf8'), ctx);
@@ -56,11 +57,12 @@ test('the old humanError rules: no server, not installed', () => {
   assert.equal(plain('Hermes Agent ("hermes") was not found in PATH – it is not installed here'), 'Hermes Agent is not installed here – Settings → Agents installs it');
 });
 
-test('wiring: loaded before app.js, served and cached for the phone', () => {
+test('wiring: loaded via app.js ESM, served and cached for the phone', () => {
   const html = fs.readFileSync(new URL('../desktop/renderer/index.html', import.meta.url), 'utf8');
-  assert.ok(html.indexOf('plain-errors.js') > 0 && html.indexOf('plain-errors.js') < html.indexOf('src="app.js"'));
-  assert.match(fs.readFileSync(new URL('../src/serve.js', import.meta.url), 'utf8'), /'\/plain-errors\.js'/);
+  assert.match(html, /<script\s+type="module"\s+src="app\.js"><\/script>/);
+  assert.match(fs.readFileSync(new URL('../src/server/serve.js', import.meta.url), 'utf8'), /'\/plain-errors\.js'/);
   assert.match(fs.readFileSync(new URL('../desktop/renderer/pwa/sw.js', import.meta.url), 'utf8'), /'plain-errors\.js'/);
-  const app = fs.readFileSync(new URL('../desktop/renderer/app.js', import.meta.url), 'utf8');
+  const app = readRendererApp();
+  assert.ok(app.includes("import './plain-errors.js';"));
   assert.match(app, /function humanError\(text\) \{\n\s+return window\.zbErr/);
 });

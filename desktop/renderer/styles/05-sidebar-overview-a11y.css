@@ -1,0 +1,708 @@
+/* ---------- 050: the left column – one rhythm: 11px section titles, 32px rows (44px with a second line), quiet ---------- */
+#sidebar { width: var(--side-w, 280px); padding: 0 8px 12px; gap: 0; }
+.side-resize { flex: none; width: 0; position: relative; z-index: 6; outline: none; -webkit-app-region: no-drag; }
+.side-resize::before { content: ''; position: absolute; top: 0; bottom: 0; left: -4px; width: 8px; cursor: col-resize; }
+.side-resize:focus-visible::before, body.side-dragging .side-resize::before { background: linear-gradient(90deg, transparent 3px, var(--line-strong) 3px, var(--line-strong) 5px, transparent 5px); }
+@media (hover: hover) { .side-resize:hover::before { background: linear-gradient(90deg, transparent 3px, var(--line-strong) 3px, var(--line-strong) 5px, transparent 5px); } }
+body.side-dragging { cursor: col-resize; user-select: none; }
+body.side-dragging #work { pointer-events: none; }
+.side-brand { margin: 0 -8px; }
+#sidebar .side-sec { border: 0; padding: 0; }
+#sidebar .side-inbox { padding-top: 8px; }
+#sidebar .side-projects, #sidebar .side-live { padding-top: 14px; }
+#sidebar .side-title { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px; margin: 0 0 2px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--faint); }
+.side-title .side-count { color: var(--faint); font-weight: 500; letter-spacing: 0; }
+.side-title .side-act { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 6px; border: 0; background: none; color: var(--faint); font-size: 11.5px; font-weight: 500; letter-spacing: 0; text-transform: none; }
+@media (hover: hover) { .side-title .side-act:hover:not(:disabled) { background: var(--hover); color: var(--text); border: 0; } }
+#sidebar .side-recent { margin-top: 14px; }
+#sidebar .side-recent summary { margin: 0 0 2px; }
+
+#sidebar .side-row, #sidebar .proj { position: relative; display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 5px 8px; margin: 0 0 1px; border: 0; border-radius: 6px; box-shadow: none; animation: none; opacity: 1; }
+#sidebar .proj.two, #sidebar .act-row { min-height: 44px; }
+@media (hover: hover) { #sidebar .side-row:hover, #sidebar .proj:hover { background: var(--hover); } }
+#sidebar .side-row.sel, #sidebar .proj.sel { background: var(--sel); }
+#sidebar .side-name, #sidebar .pname { font-size: 13px; font-weight: 500; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#sidebar .proj .sq { width: 20px; height: 20px; border-radius: 6px; font-size: 11px; }
+#sidebar .proj .sq.all-sq { background: none; color: var(--dim); }
+#sidebar .psub { font-size: 11.5px; }
+#sidebar .proj.pending .sq { opacity: 0.55; }
+.pnext { flex: none; font-size: 11.5px; color: var(--faint); font-variant-numeric: tabular-nums; }
+#sidebar .counts { display: inline-flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--faint); }
+#sidebar .counts .c { display: inline-flex; align-items: center; gap: 3px; color: var(--faint); }
+#sidebar .counts .c.warn .ico { color: color-mix(in srgb, var(--warn) 75%, var(--faint)); }
+#sidebar .counts .c.err .ico { color: color-mix(in srgb, var(--err) 75%, var(--faint)); }
+.run-dot, .st-dot, .open-dot { display: inline-block; flex: none; width: 6px; height: 6px; border-radius: 50%; }
+.run-dot { background: var(--live); animation: zb-pulse 1.6s ease-in-out infinite; }
+@keyframes zb-pulse { 50% { opacity: 0.3; } }
+
+/* the Inbox: an icon, the word, an amber counter only when something waits */
+#sidebar .inbox-row { font-weight: 500; margin: 0; }
+.side-ic { flex: none; width: 20px; height: 20px; display: grid; place-items: center; color: var(--dim); }
+.inbox-row.has-wait .side-ic { color: var(--waiting); }
+#sidebar .inbox-row .new-dot { font-size: 11.5px; color: var(--faint); margin: 0; }
+#sidebar .inbox-count.badge { min-width: 18px; padding: 0 6px; line-height: 18px; font-size: 11px; }
+
+/* a session's icon: its project's avatar + the agent as a badge in the corner */
+.sq.av { position: relative; width: 24px; height: 24px; border-radius: 7px; font-size: 11.5px; overflow: visible; }
+.av-badge { position: absolute; right: -5px; bottom: -5px; width: 12px; height: 12px; border-radius: 4px; display: grid; place-items: center; background: var(--panel2); color: var(--dim); font: 700 8px/1 var(--mono); box-shadow: 0 0 0 2px var(--side); text-shadow: none; }
+.av-badge.agent-hermes { color: var(--hermes); }
+.av-badge.agent-antigravity { color: var(--agy); }
+.av-badge .ico { width: 9px; height: 9px; }
+.actrow .sq.av { margin-right: 2px; }
+.actrow .av-badge { box-shadow: 0 0 0 2px var(--panel); }
+
+/* Active: title, then a dot + state + project; only "waiting for you" and the window open now stand out */
+#sidebar .act-row .side-main { gap: 1px; }
+#sidebar .act-row .side-sub { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 11.5px; color: var(--faint); white-space: nowrap; }
+.st-dot { background: var(--faint); opacity: 0.7; }
+.st-txt { flex: none; color: var(--dim); }
+.st-proj { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.st-proj::before { content: '·'; margin-right: 6px; }
+.act-row.st-working .st-dot { background: var(--live); opacity: 1; animation: zb-pulse 1.6s ease-in-out infinite; }
+.act-row.st-idle .st-dot, .act-row.st-open .st-dot { background: var(--ok); opacity: 0.8; }
+/* asleep – a hollow dot: still here, resumes by itself */
+.act-row.st-sleeping .st-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ok); opacity: 0.7; }
+.act-row.st-detached .st-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--warn); } /* no terminal */
+.side-row.live-asleep::after, .tab.live-asleep::after { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ok); opacity: 0.7; }
+.act-row.st-waiting .st-dot { background: var(--waiting); opacity: 1; }
+.act-row.st-waiting .st-txt { color: var(--waiting); }
+#sidebar .act-row.st-waiting { background: color-mix(in srgb, var(--waiting) 8%, transparent); }
+#sidebar .act-row.st-waiting.sel { background: color-mix(in srgb, var(--waiting) 14%, transparent); }
+#sidebar .act-row.st-waiting::before { content: ''; position: absolute; left: 0; top: 9px; bottom: 9px; width: 2px; border-radius: 2px; background: var(--waiting); }
+#sidebar .act-row.sel::after { content: ''; position: absolute; left: 0; top: 9px; bottom: 9px; width: 2px; border-radius: 2px; background: var(--text); opacity: 0.5; }
+#sidebar .act-row.st-waiting.sel::after { display: none; }
+#sidebar .side-time { flex: none; font-size: 11.5px; color: var(--faint); font-variant-numeric: tabular-nums; }
+#sidebar .act-row .side-time { align-self: flex-start; line-height: 20px; }
+
+/* rename / End: in place of the time, only on hover – the title keeps the width at rest */
+.row-acts { display: none; flex: none; align-items: center; margin: -2px -4px -2px 0; }
+.row-acts:focus-within { display: inline-flex; }
+@media (hover: hover) { .side-row:hover .row-acts { display: inline-flex; } }
+@media (hover: hover) { #sidebar .side-row:hover:has(.row-acts) .side-time { display: none; } }
+.row-acts .btn, #sidebar .row-acts .ren-btn, #sidebar .row-acts .end-btn { display: inline-grid; place-items: center; opacity: 1; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--faint); }
+@media (hover: hover) { .row-acts .btn:hover:not(:disabled) { background: var(--hover); color: var(--text); border: 0; } }
+@media (hover: hover) { .row-acts .end-btn:hover:not(:disabled) { color: var(--err); } }
+
+/* Recent: one line – title, the project faint after it, how long ago */
+#sidebar .rec-row .side-name { color: var(--dim); }
+@media (hover: hover) { #sidebar .rec-row:hover .side-name { color: var(--text); } }
+.rec-proj { margin-left: 7px; color: var(--faint); font-size: 11.5px; font-weight: 400; }
+.open-dot { background: var(--ok); opacity: 0.8; }
+
+@media (pointer: coarse) {
+  .row-acts { display: none !important; }
+  @media (hover: hover) { #sidebar .side-row:hover .side-time { display: inline; } }
+}
+@media (max-width: 600px) {
+  #sidebar { width: min(86vw, 340px); padding: calc(14px + env(safe-area-inset-top)) 10px calc(14px + env(safe-area-inset-bottom)) calc(10px + env(safe-area-inset-left)); }
+  .side-resize { display: none; }
+  .side-brand { order: -4; margin: 0; }
+  #sidebar .side-inbox { order: -3; padding-top: 0; }
+  #sidebar .side-continue { order: -3; padding: 0 0 10px; }
+  #sidebar .side-live { order: -2; padding-top: 16px; }
+  #sidebar .side-projects { order: -1; padding-top: 16px; border-top: 0; }
+  #sidebar .side-title { height: 30px; font-size: 12px; }
+  #sidebar .side-row, #sidebar .proj { min-height: 44px; padding: 8px 10px; gap: 12px; }
+  #sidebar .proj.two, #sidebar .act-row { min-height: 54px; }
+  #sidebar .side-name, #sidebar .pname { font-size: 15px; }
+  #sidebar .side-sub, #sidebar .psub, .pnext, #sidebar .counts, #sidebar .side-time, .rec-proj, #sidebar .inbox-row .new-dot { font-size: 12.5px; }
+  #sidebar .proj .sq, .sq.av { width: 26px; height: 26px; font-size: 13px; border-radius: 7px; }
+  .av-badge { width: 15px; height: 15px; font-size: 9px; }
+}
+
+/* ---------- 050: the project Overview – one rhythm of cards, a compact "Recently", automations on one line ---------- */
+#main > :not(.empty) { max-width: 1080px; }
+:is(#main, #ib-auto) .card { margin-bottom: 14px; }
+:is(#main, #ib-auto) .card > .card-title, :is(#main, #ib-auto) .card > summary.card-title { min-height: 44px; padding: 0 14px; font-size: var(--fs-sm); }
+#main .proj-head { margin-bottom: 18px; }
+
+/* Recently: title, two lines of the summary, the links grouped; More shows the points, the full text, every session */
+.card.journal .jl-entry.top { padding: 12px 14px 12px; }
+.jl-title { font-size: var(--fs-md); font-weight: 600; }
+.jl-timeline .jl-title { font-size: var(--fs-sm); }
+.jl-entry:not(.open) .jl-sum { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.jl-sum { color: var(--dim); margin-top: 4px; }
+.jl-points { margin-top: 8px; }
+.jl-links { gap: 6px; margin-top: 10px; }
+.jl-link, .jl-commits { max-width: 260px; height: 24px; padding: 0 9px 0 3px; border: 0; background: var(--s3); color: var(--dim); }
+.jl-commits { padding-left: 8px; }
+@media (hover: hover) { .jl-link:hover { color: var(--text); background: var(--hover); box-shadow: inset 0 0 0 1px var(--line-strong); } }
+.jl-link .jl-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.jl-link > span:last-child { overflow: visible; }
+.jl-link .jl-name:last-child { overflow: hidden; }
+.jl-n { flex: none; color: var(--faint); font-variant-numeric: tabular-nums; }
+.jl-fail { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--err); }
+.jl-link.jl-more-n { padding: 0 10px; color: var(--faint); }
+.jl-run { max-width: 320px; }
+.jl-more { display: inline-block; margin-top: 8px; font-size: var(--fs-xs); color: var(--faint); background: none; border: 0; padding: 0; cursor: pointer; }
+@media (hover: hover) { .jl-more:hover { color: var(--text); } }
+.jl-timeline .jl-entry { padding: 8px 0 12px 16px; }
+
+/* Suggestions: the same rows as the rest – a quiet category, the reason in the secondary colour */
+.rv-summary { padding: 12px 14px 4px; }
+.rv-item { padding: 12px 14px; }
+.rv-head { align-items: center; }
+.rv-title { font-size: var(--fs-sm); }
+.rv-cat, .rv-cat[class*='cat-'] { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: var(--faint); font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+.rv-cat::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
+.rv-cat.cat-instructions::before { background: var(--info); }
+.rv-cat.cat-automation::before { background: var(--accent); }
+.rv-cat.cat-permissions::before { background: var(--warn); }
+.rv-cat.cat-skill::before { background: var(--ok); }
+.rv-cat.cat-recurring-error::before { background: var(--err); }
+.rv-why { color: var(--dim); }
+.rv-change { border: 0; background: var(--s3); border-radius: var(--r1); }
+.rv-change[open] > summary { border-bottom: 1px solid var(--row-line); }
+.rv-acts { margin-top: 10px; gap: 4px; }
+.rv-acts .btn { height: 26px; }
+
+/* Automations: the name on one line (the whole name in its tooltip), narrower side columns */
+:is(#main, #inbox) .task { grid-template-columns: auto minmax(0, 1fr) 108px 150px auto; gap: 14px; padding: 10px 14px; }
+body.with-detail :is(#main, #inbox) .task { grid-template-columns: auto minmax(0, 1fr) 108px auto; }
+:is(#main, #inbox) .task .tname { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:is(#main, #inbox) .task .tname .pill { margin-left: 8px; vertical-align: 1px; }
+:is(#main, #inbox) .task .tacts { gap: 2px; }
+:is(#main, #inbox) .task .tacts .run-now { margin-right: 4px; }
+:is(#main, #inbox) .task .btn.icon { width: 28px; height: 28px; padding: 0; display: inline-grid; place-items: center; }
+
+@media (max-width: 600px) {
+  :is(#main, #ib-auto) .card > .card-title, :is(#main, #ib-auto) .card > summary.card-title { min-height: 44px; padding: 0 12px; }
+  .card.journal .jl-entry.top { padding: 10px 12px; }
+  .jl-link, .jl-commits { height: 28px; max-width: 100%; }
+  .jl-more { font-size: 13px; padding: 4px 0; }
+  .rv-item { padding: 10px 12px; }
+  :is(#main, #inbox) .task, body.with-detail :is(#main, #inbox) .task { grid-template-columns: auto minmax(0, 1fr) auto; padding: 12px; gap: 8px 12px; }
+  :is(#main, #inbox) .task .tname { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  :is(#main, #inbox) .task .btn.icon { width: 40px; height: 40px; }
+}
+
+/* fixes – the name ellipsized alone (origin tag, pill stay), the gear always reachable, touch keeps the time */
+:is(#main, #inbox) .task .tname { display: flex; align-items: center; min-width: 0; white-space: nowrap; }
+:is(#main, #inbox) .task .tname .tn-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+:is(#main, #inbox) .task .tname > :not(.tn-text) { flex: none; }
+#sidebar .side-foot { position: sticky; bottom: -12px; z-index: 2; margin: auto -8px -12px; padding: 6px 8px 12px; background: var(--side); }
+.inbox-src { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.inbox-src .av-badge { box-shadow: 0 0 0 2px var(--panel); }
+@media (pointer: coarse) {
+  @media (hover: hover) { #sidebar .side-row:hover:has(.row-acts) .side-time { display: inline; } }
+}
+@media (max-width: 600px) {
+  :is(#main, #inbox) .task .tname { white-space: normal; }
+  :is(#main, #inbox) .task .tname .tn-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
+  :is(#main, #inbox) .task .tnext { overflow: visible; }
+  :is(#main, #ib-auto) .card.review > .card-title { padding: 8px 12px; }
+  #sidebar .side-foot { margin: auto -10px calc(-14px - env(safe-area-inset-bottom)); padding: 6px 10px calc(14px + env(safe-area-inset-bottom)); bottom: calc(-14px - env(safe-area-inset-bottom)); }
+}
+
+/* Agents – Settings → Agents, the first-start step, Install / Sign in, missing agents in the pickers */
+.ag-intro { margin-bottom: 10px; line-height: 1.45; }
+.ag-intro b { display: block; font-size: 15px; margin-bottom: 4px; }
+.ag-list { display: flex; flex-direction: column; gap: 8px; }
+.ag-row { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: var(--r2, 10px); border: 1px solid var(--border); background: var(--panel); }
+.ag-row .agent-ic { margin-top: 1px; }
+.ag-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.ag-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ag-head b { font-size: 14px; }
+.ag-state { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; padding: 1px 7px; }
+.ag-desc { line-height: 1.4; }
+.ag-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag-meta.hint { white-space: normal; }
+.ag-acts { flex: none; display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
+.ag-foot { display: flex; justify-content: flex-end; gap: 6px; }
+/* Check for tonight */
+.ag-tonight-res { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; padding: 10px 12px; border-radius: 8px; background: var(--s3); font-size: 13px; line-height: 1.4; }
+.ag-tn-head { margin-bottom: 2px; }
+.ag-tn-row { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.ag-tn-ic { flex: none; width: 14px; text-align: center; font-weight: 600; }
+.ag-tn-row.ok .ag-tn-ic { color: var(--ok); }
+.ag-tn-row.err .ag-tn-ic { color: var(--err); }
+.ag-tn-row.unknown .ag-tn-ic { color: var(--faint); }
+.ag-cmd { display: flex; align-items: center; gap: 8px; margin: 6px 0; padding: 8px 10px; border-radius: 8px; background: var(--s3); }
+.ag-cmd code { flex: 1; min-width: 0; font-size: 12px; overflow-wrap: anywhere; user-select: all; }
+.ag-setup { display: flex; flex-direction: column; gap: 8px; line-height: 1.45; }
+.ag-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
+.ag-doc { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); text-decoration: none; }
+@media (hover: hover) { .ag-doc:hover { text-decoration: underline; } }
+.choice.missing { opacity: 0.55; }
+.choice.missing:focus { opacity: 0.8; }
+@media (hover: hover) { .choice.missing:hover { opacity: 0.8; } }
+.choice.missing .ag-install-link { margin-left: auto; align-self: center; pointer-events: none; }
+.choice-chat.missing { opacity: 0.55; }
+.agent-miss { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+@media (max-width: 600px) {
+  .ag-row { flex-wrap: wrap; }
+  .ag-acts { flex-direction: row; width: 100%; justify-content: flex-end; }
+}
+/* Settings → Diagnostics (renderer/diag.js) */
+.diag-box { display: flex; flex-direction: column; gap: 10px; }
+.diag-scroll { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+.diag-scroll-log { max-height: 220px; overflow: auto; margin: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; white-space: pre; font-size: 11px; line-height: 1.45; user-select: text; -webkit-user-select: text; overscroll-behavior: contain; }
+.diag-stats { display: flex; gap: 8px; }
+.diag-stat { flex: 1; display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; }
+.diag-stat b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.diag-stat span { font-size: 12px; color: var(--dim); }
+.diag-stat.bad b { color: var(--err); }
+.diag-stat.warn b { color: var(--warn); }
+.diag-recent { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.diag-err { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.diag-table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.diag-table th { text-align: left; font-weight: 600; color: var(--dim); padding: 2px 6px 4px 0; }
+.diag-table td { padding: 3px 6px 3px 0; border-top: 1px solid var(--row-line); }
+.diag-table td.diag-name { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.diag-path { word-break: break-all; }
+/* Report a bug (renderer/diag.js) */
+.dialog.bug-dlg { width: min(720px, calc(100vw - 48px)); }
+.br-body { display: flex; flex-direction: column; gap: 12px; }
+.br-intro { line-height: 1.5; }
+.br-field input[type='text'], .br-what, .br-steps { font-family: inherit; font-size: 13.5px; }
+.br-what, .br-steps { min-height: 0; line-height: 1.45; }
+.br-errs { margin: 0; }
+.br-prev-head { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.br-prev-head label { font-size: 11px; letter-spacing: 0.05em; color: var(--dim); font-weight: 600; }
+.br-preview { min-height: 180px; font-size: 11.5px; white-space: pre; overflow-wrap: normal; overflow-x: auto; }
+.br-status:empty { display: none; }
+.br-status { line-height: 1.5; word-break: break-word; }
+.br-status.err { color: var(--err); }
+.br-status.warn { color: var(--warn); }
+.br-foot { display: flex; align-items: center; gap: 8px; width: 100%; flex-wrap: wrap; }
+.br-foot .spacer { flex: 1; }
+@media (max-width: 600px) {
+  .dialog.bug-dlg { width: 100%; }
+  .br-foot .spacer { display: none; }
+  .br-foot .btn { justify-content: center; flex: 1 1 0; min-width: 0; }
+  .br-foot .br-open { order: -1; flex: 1 0 100%; }
+  .br-foot .br-send { order: -2; flex: 1 0 100%; }
+  .br-preview { white-space: pre-wrap; }
+}
+
+/* ---------- 056: no "Server" bar – the tab bar on top, the status dot at Settings, the Overview a pinned icon ---------- */
+/* the left column's foot: Settings + the status dot; one line above it only when something is wrong */
+.side-foot-row { display: flex; align-items: center; gap: 2px; }
+.side-foot-row .settings-btn { flex: 1; min-width: 0; margin-bottom: 0; }
+.side-status { display: flex; flex: none; align-items: center; }
+.side-status .stat-dot { width: 32px; height: 32px; padding: 0; justify-content: center; border-radius: var(--r1); }
+.stat-dot.err .sd { background: var(--err); box-shadow: 0 0 0 3px color-mix(in srgb, var(--err) 22%, transparent); }
+/* 216: in <body>, not in the column – .side-foot (sticky, z-index 2) is a stacking context, and the Timeline's sticky
+   heads (3, 5) were painted over it */
+.stat-pop.side-pop { position: fixed; top: auto; z-index: 80; overflow-y: auto; }
+.stat-pop.side-pop:focus { outline: none; }
+.stat-more { align-self: flex-start; margin: 2px 8px 4px; font-size: var(--fs-xs); }
+.side-warn:empty { display: none; }
+.stat-line { display: inline-flex; align-items: center; gap: 8px; min-width: 0; font: inherit; font-size: var(--fs-xs); color: var(--text); white-space: nowrap; }
+.stat-line .sd { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--waiting); box-shadow: 0 0 0 3px color-mix(in srgb, var(--waiting) 22%, transparent); }
+.stat-line.err .sd { background: var(--err); box-shadow: 0 0 0 3px color-mix(in srgb, var(--err) 22%, transparent); }
+.stat-line .sl-text { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.side-warn .stat-line { display: flex; width: 100%; padding: 8px 10px; margin-bottom: 6px; border: 1px solid color-mix(in srgb, var(--waiting) 40%, var(--border)); border-radius: var(--r1); background: color-mix(in srgb, var(--waiting) 8%, transparent); cursor: pointer; text-align: left; }
+.side-warn .stat-line.err { border-color: color-mix(in srgb, var(--err) 40%, var(--border)); background: color-mix(in srgb, var(--err) 8%, transparent); }
+.side-warn .stat-line .sl-text { flex: 1; }
+.side-warn .stat-line .ico { color: var(--dim); flex: none; }
+/* Settings → Status: the popover's lines as a plain list */
+.stat-pop.stat-list { position: static; width: auto; max-width: none; box-shadow: none; padding: 4px; margin: 4px 0 8px; z-index: auto; }
+/* the tab bar's right side: the warning and the update chip – nothing on an ordinary day */
+.tab-notice, .upd-slot { display: flex; align-items: center; align-self: center; flex: none; min-width: 0; -webkit-app-region: no-drag; }
+.tab-notice:not(:empty) { margin: 0 4px 0 8px; }
+.tab-notice .stat-line { gap: 10px; }
+.tab-notice .top-start { padding: 2px 10px; }
+.upd-slot .upd { margin-right: 4px; }
+/* All projects and the Overview: pinned icons at the start of the bar, the selected one clearly marked */
+.tab.tab-pin { padding: 0 10px; gap: 0; justify-content: center; flex: none; }
+.tab .pin-sq { width: 20px; height: 20px; border-radius: 6px; font-size: 11px; transition: box-shadow var(--t-fast) var(--ease); }
+.tab.tab-pin:not(.on) .pin-sq, .tab.tab-pin:not(.on) .agent-ic { opacity: 0.7; }
+@media (hover: hover) { .tab.tab-pin:hover .pin-sq, .tab.tab-pin:hover .agent-ic { opacity: 1; } }
+.tab.tab-pin.on .pin-sq { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--accent); }
+.tab.tab-pin.on .agent-ic { color: var(--text); }
+.tab.tab-pin + .tab:not(.tab-pin) { margin-left: 6px; }
+@media (min-width: 601px) {
+  /* the tab bar is the top of the window: no bar above it; in the app it moves the window (the tabs and buttons do not) */
+  #topbar { display: none; }
+  #tabbar { height: 44px; -webkit-app-region: drag; }
+  body.web #tabbar { -webkit-app-region: no-drag; }
+  #tabs, #tabbar .tab, #tabbar button, #tabbar input { -webkit-app-region: no-drag; }
+  #tabbar .tab { height: 44px; }
+  .side-warn { display: none; }
+  /* the project's header: one line – a small avatar, the name, the path, the state; a quiet "+ New session" and "⋯" */
+  .proj-head.compact .ph-row { gap: 10px; }
+  .proj-head.compact .sq.big { width: 26px; height: 26px; border-radius: 7px; font-size: 13px; }
+  .proj-head.compact .ph-name { display: flex; align-items: center; gap: 12px; }
+  .proj-head.compact h1 { flex: 0 0 auto; max-width: 45%; font-size: 17px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .proj-head.compact .ph-path { flex: 0 1 auto; min-width: 0; margin-top: 0; }
+  #main .proj-head.compact { margin-bottom: 14px; }
+  .ph-actions .btn.primary.new-session { height: 28px; padding: 0 10px; background: none; border: 1px solid var(--line-strong); color: var(--text); font-weight: 500; font-size: var(--fs-xs); }
+  @media (hover: hover) { .ph-actions .btn.primary.new-session:hover:not(:disabled) { background: var(--hover); color: var(--text); } }
+}
+/* a narrow window: the warning keeps its dot and its action, the words go to the tooltip (the tabs keep their room) */
+@media (max-width: 960px) and (min-width: 601px) {
+  .tab-notice .sl-text { display: none; }
+}
+
+/* dictation – the mic next to Send, Settings → Dictation. 072: while dictating a round "orb" floats over the page
+   (no strip above the field): it breathes and grows with the sound level (--lvl 0…1 from dictation.js), tap = Done,
+   × = Cancel. Phone: big, centred above the field; desktop: smaller, above the mic. */
+.chat-form .mic-btn { width: 36px; min-width: 36px; height: 36px; padding: 0; border-radius: 50%; margin: 6px 2px; background: none; align-self: flex-end; }
+.mic-btn.rec, .mic-btn.busy { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+@media (hover: hover) { .mic-btn.rec:hover:not(:disabled) { color: var(--accent); background: color-mix(in srgb, var(--accent) 22%, transparent); } }
+.dict-orb-box { --lvl: 0; --orb: 64px; position: fixed; z-index: 950; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; animation: dict-orb-in var(--dur, 180ms) cubic-bezier(0.2, 0.9, 0.3, 1.2); }
+.dict-orb-box.hidden { display: none; }
+.dict-orb-wrap { position: relative; width: var(--orb); height: var(--orb); animation: dict-orb-breathe 2.6s ease-in-out infinite; }
+.dict-orb { position: relative; display: grid; place-items: center; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; border-radius: 50%; background: none; color: #fff; cursor: pointer; pointer-events: auto; -webkit-tap-highlight-color: transparent; }
+.dict-orb:focus-visible { outline: 2px solid var(--accent); outline-offset: 6px; }
+.dict-orb-glow { position: absolute; inset: -26%; pointer-events: none; /* soft colour blobs instead of filter: blur (a blurred layer re-rendered every frame on a phone); turned and scaled by the compositor only */ background: radial-gradient(circle at 36% 34%, rgba(79, 125, 255, 0.95) 0, rgba(79, 125, 255, 0.45) 14%, rgba(79, 125, 255, 0) 31%), radial-gradient(circle at 64% 34%, rgba(155, 92, 255, 0.9) 0, rgba(155, 92, 255, 0.4) 14%, rgba(155, 92, 255, 0) 31%), radial-gradient(circle at 64% 66%, rgba(255, 95, 168, 0.9) 0, rgba(255, 95, 168, 0.4) 14%, rgba(255, 95, 168, 0) 31%), radial-gradient(circle at 36% 66%, rgba(63, 208, 255, 0.9) 0, rgba(63, 208, 255, 0.4) 14%, rgba(63, 208, 255, 0) 31%); opacity: 0.3; transform: scale(0.86); will-change: transform, opacity; animation: dict-orb-spin 5s linear infinite; }
+.dict-orb-ball { position: absolute; inset: 0; pointer-events: none; border-radius: 50%; background: radial-gradient(circle at 34% 28%, rgba(255, 255, 255, 0.75) 0, rgba(255, 255, 255, 0) 30%), radial-gradient(circle at 70% 78%, #ff5fa8 0, rgba(255, 95, 168, 0) 48%), radial-gradient(circle at 24% 72%, #3fd0ff 0, rgba(63, 208, 255, 0) 50%), linear-gradient(140deg, #5a7dff, #8a4dff); box-shadow: inset 0 -6px 16px rgba(20, 10, 60, 0.35), 0 10px 28px rgba(40, 30, 120, 0.35); will-change: transform; } /* transform written once a frame by dictation.js (startLevel) */
+.dict-orb-ico { position: relative; display: flex; opacity: 0.92; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35)); }
+.dict-orb-box.phone .dict-orb-ico .ico { width: 30px; height: 30px; }
+.dict-orb-box:not(.phone) .dict-orb-ico .ico { width: 22px; height: 22px; }
+.dict-orb-box[data-phase='starting'] .dict-orb-ball, .dict-orb-box[data-phase='transcribing'] .dict-orb-ball { filter: saturate(0.6) brightness(0.9); }
+.dict-orb-box[data-phase='transcribing'] .dict-orb-ico { animation: zb-spin 1.2s linear infinite; }
+.dict-orb-box[data-phase='transcribing'] .dict-orb-glow { opacity: 0.35; animation-duration: 1.6s; }
+.dict-orb-box[data-phase='transcribing'] .dict-orb { cursor: progress; }
+.dict-orb-x { position: absolute; top: -4px; right: -12px; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border-radius: 50%; border: 1px solid var(--border); background: var(--panel); color: var(--text); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25); cursor: pointer; pointer-events: auto; }
+.dict-orb-x::after { content: ''; position: absolute; inset: -8px; border-radius: 50%; } /* a 44 px target on the phone */
+@media (hover: hover) { .dict-orb-x:hover { background: var(--panel2); } }
+.dict-orb-time { position: relative; z-index: 1; padding: 3px 9px; border-radius: 999px; background: color-mix(in srgb, var(--panel) 88%, transparent); border: 1px solid var(--border); color: var(--dim); font: 12px/1.2 var(--mono); font-variant-numeric: tabular-nums; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15); }
+.dict-orb-text { max-width: min(440px, 84vw); padding: 6px 12px; border-radius: 12px; background: var(--panel); border: 1px solid var(--border); color: var(--dim); font-size: var(--fs-sm, 13px); font-style: italic; line-height: 1.4; text-align: center; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2); }
+.dict-orb-text:empty { display: none; }
+/* a terminal: the working text beside the orb (desktop: to its left; phone: above it) – the orb stays where it is */
+.dict-orb-box.term .dict-orb-text { position: absolute; width: max-content; max-width: min(440px, 60vw); text-align: left; }
+.dict-orb-box.term:not(.phone) .dict-orb-text { right: calc(100% + 18px); bottom: calc(var(--orb) / 2 - 18px); }
+.dict-orb-box.term.phone .dict-orb-text { bottom: calc(100% + 10px); left: 50%; transform: translateX(-50%); max-width: 84vw; text-align: center; }
+@keyframes dict-orb-in { from { opacity: 0; scale: 0.6; } }
+@keyframes dict-orb-breathe { 50% { scale: 1.04; } }
+@keyframes dict-orb-spin { to { rotate: 360deg; } }
+/* reduced motion: no breathing, spinning or growing – the glow's brightness and the ball's ring follow the sound */
+@media (prefers-reduced-motion: reduce) {
+  .dict-orb-box, .dict-orb-wrap, .dict-orb-glow, .dict-orb-box[data-phase='transcribing'] .dict-orb-ico { animation: none; }
+  .dict-orb-glow { transform: none; opacity: calc(0.15 + var(--lvl) * 0.85); }
+  .dict-orb-ball { transform: none; filter: brightness(calc(0.85 + var(--lvl) * 0.35)); box-shadow: inset 0 -6px 16px rgba(20, 10, 60, 0.35), 0 0 0 calc(2px + var(--lvl) * 4px) rgba(255, 255, 255, calc(0.25 + var(--lvl) * 0.6)); }
+}
+.dict-time { color: var(--dim); font-variant-numeric: tabular-nums; }
+.dict-spin { display: inline-flex; color: var(--accent); animation: zb-spin 1.2s linear infinite; }
+/* live dictation – the field's text drawn by a copy behind it, the working (not yet final) part dimmed */
+textarea.dict-live, textarea.dict-live:focus { color: transparent !important; -webkit-text-fill-color: transparent; caret-color: var(--text); }
+.dict-mirror { color: var(--text); background: transparent; }
+.dict-mirror .dict-work { color: var(--dim); background: color-mix(in srgb, var(--accent) 14%, transparent); border-radius: 3px; }
+.dict-help p { margin: 0 0 8px; line-height: 1.5; }
+.dict-cmd { margin: 6px 0; padding: 8px 10px; border-radius: 8px; background: var(--s3); font: 12px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+.dictation-settings .set-title { display: flex; align-items: center; gap: 6px; }
+.dict-set { display: flex; flex-direction: column; gap: 10px; }
+.dict-engine { display: flex; align-items: flex-start; gap: 8px; line-height: 1.45; min-width: 0; }
+.dict-engine.ok { align-items: center; font-size: var(--fs-sm, 13px); }
+.dict-engine.ok .dim { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.dict-engine.ok .ico { color: var(--ok); }
+.dict-engine.missing { padding: 10px 12px; border-radius: var(--r2, 10px); background: color-mix(in srgb, var(--warn) 10%, transparent); }
+.dict-engine.missing > .ico { flex: none; margin-top: 2px; color: var(--warn); }
+.dict-engine.focus { box-shadow: inset 0 0 0 1px var(--warn); }
+.dict-lang-row { align-items: center; gap: 10px; }
+.dict-models { display: flex; flex-direction: column; gap: 8px; }
+.dict-model { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 10px 12px; border-radius: var(--r2, 10px); border: 1px solid var(--border); background: var(--panel); }
+.dict-model.on { border-color: var(--accent); }
+.dict-pick { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; cursor: pointer; }
+.dict-name { font-weight: 600; }
+.dict-rec, .dict-have { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--s3); color: var(--accent); }
+.dict-have { color: var(--ok); }
+.dict-note { flex: 1 0 100%; line-height: 1.4; padding-left: 24px; }
+.dict-acts { display: flex; gap: 6px; margin-left: auto; }
+.dict-acts .btn { display: inline-flex; align-items: center; gap: 4px; }
+.dict-prog { position: relative; flex: 1 0 100%; height: 18px; border-radius: 999px; background: var(--s3); overflow: hidden; }
+.dict-prog > span { position: absolute; inset: 0 auto 0 0; background: color-mix(in srgb, var(--accent) 45%, transparent); transition: width var(--dur-slow) linear; }
+.dict-prog > em { position: relative; display: block; text-align: center; font: 11px/18px var(--mono); font-style: normal; color: var(--text); }
+/* Terminal mode – the mic in the session head, the strip floats over the top of the terminal (no resize of the PTY) */
+/* Terminal mode's mic – floating by the terminal's bottom-right corner (left of the scrollbar), faint until the
+   pointer comes near; full while it records / transcribes */
+.term-mic { position: absolute; right: 22px; bottom: 14px; z-index: 12; width: 32px; min-width: 32px; height: 32px; padding: 0; justify-content: center; border-radius: 50%; border: 1px solid var(--line-strong); background: color-mix(in srgb, var(--raised) 88%, transparent); color: var(--dim); box-shadow: 0 2px 10px rgb(0 0 0 / 0.3); opacity: 0.55; transition: opacity var(--dur-fast, 120ms) var(--ease-out, ease), color var(--dur-fast, 120ms) var(--ease-out, ease); }
+@media (hover: hover) { .term-stack:hover .term-mic { opacity: 0.8; } }
+@media (hover: hover) { .term-mic:hover:not(:disabled) { opacity: 1; color: var(--text); border-color: var(--faint); background: var(--raised); } }
+.term-mic:focus-visible, .term-mic.rec, .term-mic.busy { opacity: 1; }
+.term-mic.rec, .term-mic.busy { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); background: color-mix(in srgb, var(--accent) 16%, var(--raised)); }
+.term-mic:disabled { opacity: 0.3; }
+/* "Latest" moves left of the mic while both are shown */
+.term-stack:has(.term-mic:not(.hidden)) .jump-bottom { right: 64px; }
+@media (max-width: 600px) {
+  .chat-form .mic-btn { width: 40px; min-width: 40px; height: 40px; min-height: 40px; margin: 4px 2px; }
+  .dict-note { padding-left: 0; }
+}
+
+/* 063 A: safe actions – a button "in progress" (a spinner in place of its icon, the width stays), an action in the
+   toast (Undo / Open / Reopen), the page without its server (offline) */
+.btn.is-busy, .btn.is-busy:disabled { opacity: 1; cursor: progress; }
+@media (hover: hover) { .btn.is-busy:hover { filter: none; } }
+.btn-spin { display: inline-block; flex: none; box-sizing: border-box; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: zb-spin 0.7s linear infinite; vertical-align: -2px; }
+.btn.spin-over { position: relative; color: transparent !important; }
+.btn.spin-over::after { content: ''; position: absolute; left: 50%; top: 50%; width: 12px; height: 12px; margin: -6px 0 0 -6px; box-sizing: border-box; border: 2px solid var(--text); border-right-color: transparent; border-radius: 50%; animation: zb-spin 0.7s linear infinite; }
+.btn.primary.spin-over::after { border-color: var(--on-accent); border-right-color: transparent; }
+.toast .toast-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.toast-act { flex: none; margin-left: 6px; padding: 3px 10px; border: 1px solid var(--line-strong); border-radius: 6px; background: transparent; color: var(--accent-text); font: inherit; font-weight: 600; cursor: pointer; }
+@media (hover: hover) { .toast-act:hover { background: var(--accent); border-color: var(--accent); color: var(--on-accent); } }
+body.offline [data-act], body.offline .switch, body.offline .rv-start, body.offline .continue-session { opacity: 0.45; cursor: not-allowed; }
+body.offline :is(#main, #allp, #detail, #inbox, #chat, #term, #fview) { filter: saturate(0.6); }
+/* 153: answers to an agent (approvals, questions) and Stop are never queued – what waited may be answered by now:
+   greyed with a short line under them instead of a toast on every tap */
+body.offline :is(.approval-btns, .hq-opts) :is(button, .btn), body.offline :is(#termStopBtn, #chatStopBtn, .stop-run, .out-retry) { opacity: 0.45; pointer-events: none; }
+body.offline :is(.approval-btns, .hq-opts)::after { content: 'Offline – answer once the connection is back'; flex: 1 0 100%; color: var(--dim); font-size: 12px; }
+.msg.out-queued { opacity: 0.75; border-style: dashed; }
+body.offline .chat-log[data-off]::before { content: attr(data-off); position: sticky; top: 0; z-index: 2; align-self: center; margin: 0 auto 8px; padding: 3px 10px; border-radius: 999px; background: color-mix(in srgb, var(--err, #d33) 16%, var(--bg, #000)); color: var(--err, #d33); font-size: 12px; }
+
+/* ---------- 063 B: the keyboard – one visible focus ring (light and dark), screen-reader-only text ---------- */
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+/* the clickable rows (kbRow): inside the row – their lists scroll and would clip a ring outside */
+[data-row]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ptile[data-row]:focus-visible { outline-offset: 1px; }
+.tab[data-row]:focus-visible { outline-offset: -3px; border-radius: 6px; }
+/* the automation's switch: the input is invisible – the ring goes on the slider */
+.switch input:focus-visible + .slider { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* the left column's resize edge: a line in the accent while it has the focus (it was invisible) */
+.side-resize:focus-visible::before { background: linear-gradient(90deg, transparent 3px, var(--accent) 3px, var(--accent) 5px, transparent 5px); }
+.rp-resize:focus-visible { background: linear-gradient(90deg, transparent 3px, var(--accent) 3px, var(--accent) 5px, transparent 5px); }
+/* a dialog with the focus on itself (nothing to type in): no ring around the whole box */
+#modal .dialog:focus { outline: none; }
+/* the ⋯ menu: the item with the focus */
+.ctx-menu button:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+
+/* ---------- 063 C: the layout follows the width of its pane, not of the window (container queries) ----------
+   #main (a project), #allp (Overview) and the left column are containers: the right panel, a wide left column or a
+   narrow window change their width without the window changing. Widths below are content boxes (without padding).
+   The phone keeps its own rules (max-width: 600px, 059) – the desktop rules here sit inside min-width: 601px. */
+#main { container: main / inline-size; }
+#allp { container: allp / inline-size; }
+.all-col { container: allcol / inline-size; }
+#sidebar { container: side / inline-size; }
+
+/* the project header: the state chip can shrink (ellipsis, the whole text in its tooltip) – only once the path is gone */
+.proj-head.compact .sched-state { min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; }
+.proj-head.compact .sched-state .dot { flex: none; }
+.proj-head.compact .sched-state .ss-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+@media (min-width: 601px) {
+  /* an automation row in a medium pane: the name and its meta / error get the whole first line; next · last runs ·
+     actions on the second line (the actions never leave the row) */
+  @container main (max-width: 820px) {
+    :is(#main, #inbox) .task, body.with-detail :is(#main, #inbox) .task {
+      grid-template-columns: auto auto minmax(0, 1fr) auto;
+      grid-template-areas: 'sw main main main' 'sw next last acts';
+      gap: 6px 14px;
+    }
+    :is(#main, #inbox) .task .switch { grid-area: sw; align-self: start; margin-top: 2px; }
+    :is(#main, #inbox) .task .tmain { grid-area: main; min-width: 0; }
+    :is(#main, #inbox) .task .tnext { grid-area: next; }
+    :is(#main, #inbox) .task .tlast, body.with-detail :is(#main, #inbox) .task .tlast { grid-area: last; display: block; }
+    :is(#main, #inbox) .task .tacts { grid-area: acts; justify-self: end; }
+    :is(#main, #inbox) .task .terr { overflow-wrap: anywhere; }
+  }
+  /* a narrow pane: the actions get their own line under the times (wrapping if they must) – 063 E: only Run now and
+     "⋯" are left on the row, so the second line holds them down to 400 px */
+  @container main (max-width: 400px) {
+    :is(#main, #inbox) .task, body.with-detail :is(#main, #inbox) .task {
+      grid-template-columns: auto auto minmax(0, 1fr);
+      grid-template-areas: 'sw main main' 'sw next last' 'sw acts acts';
+    }
+    :is(#main, #inbox) .task .tacts { justify-self: start; flex-wrap: wrap; row-gap: 4px; }
+  }
+  /* the header: no path when it would be only "/…" (it is in the name's tooltip and in Files); then the state chip
+     shrinks instead of running under "New session" */
+  @container main (max-width: 700px) {
+    .proj-head.compact .ph-dir { display: none; }
+    .proj-head.compact .sched-state { flex: 0 1 auto; }
+  }
+  @container main (max-width: 560px) {
+    .proj-head.compact h1 { max-width: 60%; }
+  }
+  /* and "+ New session" as "+" alone, like on the phone */
+  @container main (max-width: 440px) {
+    .ph-actions .new-session .ns-label { display: none; }
+    .ph-actions .btn.primary.new-session { width: 28px; padding: 0; justify-content: center; }
+  }
+  /* Overview: one column when the pane is narrow (the right panel open, a wide left column), not only the window */
+  @container allp (max-width: 900px) {
+    .all-grid { grid-template-columns: minmax(0, 1fr); }
+  }
+  /* a session / activity row in a narrow pane (a project or Overview): type · when · cost under the title, as on the phone */
+  @container main (max-width: 560px) {
+    #main .sessrow { flex-wrap: wrap; }
+    #main .sessrow .smain { flex: 1 1 0; }
+    #main .smeta { flex-basis: 100%; display: flex; gap: 12px; padding-left: 34px; }
+    #main .smeta .swhen, #main .smeta .snum { justify-self: auto; }
+  }
+  @container allcol (max-width: 560px) {
+    #allp .sessrow { flex-wrap: wrap; }
+    #allp .sessrow .smain { flex: 1 1 0; }
+    #allp .smeta { flex-basis: 100%; display: flex; gap: 12px; padding-left: 34px; }
+    #allp .smeta .swhen, #allp .smeta .snum { justify-self: auto; }
+  }
+  /* a card's title with a filter (All · Scheduled · Sessions): the filter goes under the title instead of past the edge */
+  @container main (max-width: 440px) {
+    :is(#main, #ib-auto) .card > .card-title { flex-wrap: wrap; row-gap: 6px; }
+  }
+  @container allp (max-width: 440px) {
+    #allp .card > .card-title, #allp .all-sec > summary { flex-wrap: wrap; row-gap: 6px; }
+  }
+}
+
+/* P3-5: a narrow left column – "+ Add folder" as "+" alone (its name stays in the tooltip and aria-label) */
+@container side (max-width: 250px) {
+  .side-title .side-act .sa-label { display: none; }
+}
+
+/* P2-12: the phone's project header – no monospace path (it is in Files, the panel's header); the state takes its line, whole */
+@media (max-width: 600px) {
+  .proj-head.compact .ph-dir { display: none; }
+  .proj-head.compact h1 { grid-column: 1 / -1; }
+  .proj-head.compact .sched-state { grid-row: 2; grid-column: 1 / -1; }
+  /* many last runs: the dots wrap in at most half the row instead of running over the next run's time */
+  :is(#main, #inbox) .task, body.with-detail :is(#main, #inbox) .task { grid-template-columns: auto minmax(0, 1fr) fit-content(50%); }
+  :is(#main, #inbox) .task .mini-hist .dots-row { flex-wrap: wrap; }
+}
+
+/* ---------- 063 E: Overview and a run – the row's "⋯", folded Suggestions, one-line empty cards, a failed run ---------- */
+/* a destructive item of a "⋯" menu */
+.ctx-menu .mi.danger .mi-title { color: var(--err); }
+/* the automation's name is a button (it opens Edit); the rest of the row selects it */
+:is(#main, #inbox) .task .tname .tn-text { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; text-align: left; cursor: pointer; max-width: 100%; border-radius: 3px; }
+@media (hover: hover) { :is(#main, #inbox) .task .tname .tn-text:hover { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--dim); } }
+:is(#main, #inbox) .task .tname .tn-text:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* the row's "⋯" – a quiet icon like the old ones, full on hover / focus / selection */
+:is(#main, #inbox) .task .task-more[aria-expanded='true'] { opacity: 1; background: var(--hover); }
+:is(#main, #inbox) .task:focus-within .btn.icon { opacity: 1; }
+/* a card with nothing in it is its title line: "Recently  nothing yet (i)" */
+.card-empty-line { display: inline-flex; align-items: center; gap: 6px; margin-left: 4px; font-weight: 400; font-size: var(--fs-xs); white-space: nowrap; }
+.card.rv-empty > .card-title, .card.journal > .card-title:last-child, .card.sessions > .card-title:last-child { border-bottom: 0; }
+.info-tip { display: inline-grid; place-items: center; padding: 2px; margin: -2px 0; border: 0; border-radius: 50%; background: none; color: var(--dim); cursor: pointer; }
+.info-tip[aria-expanded='true'] { color: var(--text); }
+@media (hover: hover) { .info-tip:hover { color: var(--text); } }
+.info-pop { padding: 10px 14px; border-top: 1px solid var(--row-line); color: var(--dim); font-size: var(--fs-sm); line-height: 1.5; }
+.card > .card-title + .info-pop { border-top: 0; }
+/* Suggestions folded to one line; "Show" / "Hide" says what a click on it does */
+.card.review > summary { cursor: pointer; list-style: none; }
+.card.review > summary::-webkit-details-marker { display: none; }
+.card.review:not([open]) > summary { border-bottom: 0; }
+.rv-fold { margin-right: 4px; color: var(--dim); font-size: var(--fs-xs); font-weight: 400; }
+@media (hover: hover) { .card.review > summary:hover .rv-fold { color: var(--text); } }
+.card.review[open] .rv-show, .card.review:not([open]) .rv-hide { display: none; }
+.rv-failed { margin-left: 4px; font-size: var(--fs-xs); font-weight: 400; }
+/* the automation dialog (P3-9): sections What · When · How · Check · Advanced; a check's explanation under its label */
+.task-form .form-sec { display: flex; flex-direction: column; gap: 12px; padding-top: 14px; border-top: 1px solid var(--row-line); }
+.task-form .form-sec:first-child, .task-form .field + .form-sec { border-top: 0; padding-top: 0; }
+.task-form .form-sec-title { font-size: var(--fs-sm); font-weight: 600; color: var(--text); }
+.task-form .form-sec .field { margin: 0; }
+.task-form .checks { gap: 10px 28px; align-items: flex-start; }
+.task-form .check { align-items: flex-start; }
+.task-form .check > input { margin-top: 2px; }
+.task-form .check-txt { display: flex; flex-direction: column; gap: 2px; }
+.task-form .check-txt .hint { margin: 0; }
+.task-form .switch-row .switch { margin-top: 1px; }
+/* a run: "⋯" (Delete) at the end of its actions; the last lines of a failed run's transcript */
+.d-actions .run-more { width: 32px; padding: 0; justify-content: center; }
+.transcript .tr-all { margin: 2px 0 8px; }
+/* the "i" on a touch screen: a 44 px hit area, the look stays (as 063 F does for the other controls) */
+@media (pointer: coarse) {
+  .info-tip { position: relative; }
+  .info-tip::before { content: ''; position: absolute; inset: -13px; }
+}
+@media (max-width: 600px) {
+  .d-actions .run-more { width: 40px; height: 40px; }
+  .card-empty-line { white-space: normal; }
+}
+
+/* ---------- 063 F: signals and legibility ---------- */
+/* P2-8: the title ellipsizes alone, the agent tag stays whole; All projects: status column + project avatar */
+.sname-row { display: flex; align-items: baseline; min-width: 0; overflow: hidden; }
+.sname-row .sname { min-width: 0; }
+.actrow .sname-row .agent-tag { flex: none; }
+.actrow .hst.blank { background: none; }
+/* P2-7: same project, same agent, same minute – a quiet "+1 at 09:00", not a warning sign */
+/* in a narrow column the label gives way first ("+1 at…"), the name keeps at least 40 % */
+.nr-row .nr-main { min-width: 40%; }
+.nr-conf { flex: 0 4 auto; min-width: 2.6em; overflow: hidden; text-overflow: ellipsis; color: var(--dim); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; padding: 1px 7px; border: 1px solid var(--border); border-radius: 999px; white-space: nowrap; cursor: help; }
+.nr-conf .ico { display: none; }
+.nr-row.conflict .nr-time { color: inherit; }
+/* P2-5: counters and times of the left column without extra fading */
+#sidebar .counts .c, #sidebar .pnext, .jl-n { opacity: 1; }
+/* P3-11: one loading pattern – shimmering lines */
+.skel-lines { display: flex; flex-direction: column; gap: 10px; padding: 14px; }
+.skel-lines .sk { height: 10px; border-radius: 5px; background: color-mix(in srgb, var(--text) 7%, transparent); background-image: linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--text) 7%, transparent) 40%, transparent 80%); background-size: 300% 100%; animation: zb-shimmer 1.4s linear infinite; }
+.skel-lines .sk:nth-child(2n) { width: 82%; }
+.skel-lines .sk.short { width: 46%; }
+/* P3-7: the left column and the tab bar appear with their first data – nothing jumps while they fill */
+body.booting #sidebar .side-sec, body.booting #tabbar { visibility: hidden; }
+
+/* P2-6: touch targets ≥ 44 × 44 px on a touch screen – a transparent hit area around the control, the look and the
+   layout stay as they are (top/bottom % refer to the height, left/right % to the width of the control itself) */
+@media (pointer: coarse) {
+  /* :where() – zero specificity: a control placed absolutely elsewhere (.att-del) keeps its position */
+  :where(.btn, .linkish, .jl-link, .switch, .hdot, .all-bar, .stat-dot, .seg button, .tab-new, .x) { position: relative; }
+  :is(.btn, .linkish, .jl-link, .switch, .all-bar, .stat-dot, .seg button, .tab-new, .x)::before {
+    content: '';
+    position: absolute;
+    top: min(0px, calc(50% - 22px));
+    bottom: min(0px, calc(50% - 22px));
+    left: min(0px, calc(50% - 22px));
+    right: min(0px, calc(50% - 22px));
+  }
+  /* the project chip sits right under a row title – a bigger area would steal taps on the title; it stays as it is */
+  /* the history dots: 44 px tall, as wide as their share of the row (14 px dot + the 4 px gaps) */
+  .mini-hist .dots-row { gap: 4px; }
+  .hdot::before { content: ''; position: absolute; top: -15px; bottom: -15px; left: -2px; right: -2px; }
+  @media (hover: hover) { .hdot:hover { transform: none; } }
+  /* a segmented control clips its buttons – round the ends instead, so their hit areas can reach out */
+  .seg { overflow: visible; }
+  .seg button:first-child { border-radius: 6px 0 0 6px; }
+  .seg button:last-child { border-radius: 0 6px 6px 0; }
+  /* text-like controls that clip their own content: padding with a matching negative margin */
+  .card.review .rv-sub { padding-block: 13px; margin-block: -13px; }
+  /* a summary (Earlier, a suggestion's change, Recent): the same hit area on ::after (::before draws the chevron) */
+  /* not over a summary with its own controls (the filter of Recent activity) – the area would cover them */
+  :where(summary):not(.chat-tools summary, :has(button, a, input, select)) { position: relative; }
+  summary:not(.chat-tools summary, :has(button, a, input, select))::after { content: ''; position: absolute; left: 0; right: 0; top: min(0px, calc(50% - 22px)); bottom: min(0px, calc(50% - 22px)); }
+  /* journal links wrap on a phone: rows far enough apart for their 44 px hit areas */
+  .jl-links { row-gap: 16px; }
+}
+
+/* ---------- 063 G: "?" – the keyboard shortcuts, grouped ---------- */
+.dialog.shortcuts-dlg { width: min(720px, calc(100vw - 48px)); }
+.shortcuts { columns: 2 260px; column-gap: 28px; }
+.sc-group { break-inside: avoid; margin-bottom: 16px; }
+.sc-title { font-size: var(--fs-xs, 11px); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--faint); margin-bottom: 6px; }
+.sc-row { display: flex; align-items: baseline; gap: 10px; padding: 3px 0; font-size: var(--fs-sm, 13px); line-height: 1.4; }
+.sc-keys { flex: none; width: 104px; display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 2px; }
+.sc-keys kbd { display: inline-block; margin-left: 0; color: var(--text); min-width: 18px; text-align: center; } /* also on touch (kbd is hidden there elsewhere) */
+.sc-or { color: var(--faint); font-size: 11px; }
+.sc-what { min-width: 0; color: var(--dim); }
+.kb-open { display: inline-flex; align-items: center; gap: 6px; }
+/* 063 G (P3-3): Dictation – one button for the chosen model, the paths folded */
+.dict-main-act { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.dict-main-act .btn { display: inline-flex; align-items: center; gap: 6px; }
+.dict-where summary { cursor: pointer; padding: 2px 0; }
+.dict-where .hint { margin-top: 6px; overflow-wrap: anywhere; }
+.dict-model { cursor: pointer; }
+/* ---------- 063 D: toast – a close button, an action ---------- */
+.toast-x { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; margin: -4px -8px -4px 2px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--dim); cursor: pointer; }
+@media (hover: hover) { .toast-x:hover { background: var(--sel); color: var(--text); } }
+.toast .toast-x .ico { width: 14px; height: 14px; color: inherit; }
+@media (pointer: coarse) {
+  .toast-x { position: relative; }
+  .toast-x::after { content: ''; position: absolute; inset: -10px; }
+}
+
+/* ---------- 063 D: reduced motion – the one place for it (keep it the last block of the file) ----------
+   Nothing loops, nothing slides or scales in; colour changes stay but take no time. The drawer only fades (no slide),
+   a busy spinner turns slowly (the busy state of 063 A still has to read as busy). */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0ms !important; }
+  /* loops */
+  .glow-working, .tab.glow-working::before { animation: none; box-shadow: 0 0 0 1px color-mix(in srgb, var(--live) 80%, transparent); }
+  .glow-waiting, .tab.glow-waiting::before { animation: none; box-shadow: 0 0 0 1px var(--waiting); }
+  .pulse, .dots i, .msg.typing .dots i, #chat.working .term-dot, #term.working .term-dot, .sub-view.working .term-dot,
+  .run-dot, .act-row.st-working .st-dot, .fp-indexing::before, .dict-dot.live, .dict-spin, .sk, .skel-lines .sk { animation: none; }
+  .msg.typing .dots i { opacity: 0.7; }
+  .ac-spin { animation: none; border-right-color: currentColor; opacity: 0.6; }
+  .btn-spin, .btn.spin-over::after { animation-duration: 2.4s; }
+  /* entrances, exits and flashes */
+  .task.flash, .win-enter, .term-fail-box, .sub-view, .ctx-menu, .ctx-menu.leaving, .toast, .toast.leaving,
+  #modal:not(.hidden), #modal:not(.hidden) > .dialog, #modal.leaving, #modal.leaving > .dialog { animation: none; }
+}
+@media (max-width: 600px) and (prefers-reduced-motion: reduce) {
+  /* the drawer: no slide, a quick fade (the finger does not move it either – app.js) */
+  #sidebar { transform: none; opacity: 0; visibility: hidden; transition: opacity var(--dur-fast) linear, visibility 0s linear var(--dur-fast) !important; }
+  body.drawer #sidebar { opacity: 1; visibility: visible; transition: opacity var(--dur-fast) linear, visibility 0s !important; }
+  #scrim { transition: opacity var(--dur-fast) linear, visibility 0s linear var(--dur-fast) !important; }
+  body.drawer #scrim { transition: opacity var(--dur-fast) linear, visibility 0s !important; }
+}
+

@@ -5,12 +5,14 @@
 // after the terminal), Continue / wake = `codex resume <id>`, Branch = `codex fork <id>`, Messages from the rollout.
 // No sandbox / approval flags from domek.sh (DECYZJE 2026-12-13): codex runs by its own config.toml.
 // Sources: codex-rs/cli/src/main.rs (`codex [OPTIONS] [PROMPT]`, resume, fork), tui/src/cli.rs – github.com/openai/codex.
-import { defaultCodexCommand } from '../config.js';
-import { codexRunArgs } from '../runner.js';
-import { readCodexThread, findRollout, codexFirstPrompt, codexSessionMessages, codexThreadsSince, isCodexThreadId } from '../codex-live.js';
+import { defaultCodexCommand } from './meta.js';
+import { codexRunArgs } from '../sessions/run-args.js';
+import { readCodexThread, findRollout, codexFirstPrompt, codexSessionMessages, codexThreadsSince, isCodexThreadId } from './codex-live.js';
 
 /** `codex fork <parent>` – a new thread with the parent's history (its id is read from its session file). */
 const forkArgs = (parentSessionId) => ['fork', parentSessionId];
+
+import { codexAssistant } from './assistant-launch.js';
 
 export default {
   id: 'codex',
@@ -78,6 +80,7 @@ export default {
   // 185: Branch – `codex fork <id>` (codex-rs/cli/src/main.rs ForkCommand: a new thread, forked_from_id = the parent)
   branch: { args: forkArgs },
 
+  assistant: codexAssistant, // 223
   live: {
     messagesSource: 'codex',
     needsSessionId: false,

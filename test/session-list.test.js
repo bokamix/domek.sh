@@ -20,8 +20,8 @@ Object.assign(process.env, {
 after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
 
 const data = await import('../src/appdata.js');
-const { saveRun } = await import('../src/store.js');
-const { saveConfig } = await import('../src/config.js');
+const { saveRun } = await import('../src/core/store.js');
+const { saveConfig } = await import('../src/core/config.js');
 
 const hubOf = (dir) => ({ dirs: () => [dir], engines: new Map([[dir, { schedules: [], command: 'claude', projectDir: dir }]]) });
 const where = (v, id) => (v.active.some((a) => a.runId === id) ? 'active' : v.recent.some((a) => a.runId === id) ? 'recent' : null);

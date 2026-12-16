@@ -102,6 +102,7 @@
     chat: 'edge', // Messages: text selection
     sub: 'edge', // a subagent's view over Messages (047)
     upd: 'anywhere', // the update popover
+    asst: 'edge', // 210 e3: the Assistant's sheet (fields, its own drag down) – the edge opens the drawer, the sheet goes
     modal: 'edge', // a dialog (fields, lists): the drawer opens above it
   };
 

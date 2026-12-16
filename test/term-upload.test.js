@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { WebSocket } from 'ws';
-import { projectDataPath as dataPathOf } from '../src/migrate.js'; // the data folder may be in ~/.domek/projects/
+import { projectDataPath as dataPathOf } from '../src/core/migrate.js'; // the data folder may be in ~/.domek/projects/
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ccs-term-upload-')));
 process.env.CCS_HOME = path.join(tmp, 'home');
@@ -20,10 +20,10 @@ process.env.CCS_CLAUDE_BIN = path.join(tmp, 'no-claude'); // never the real one
 process.env.SHELL = '/bin/sh';
 delete process.env.CCS_NO_PTY;
 
-const { loadPty } = await import('../src/terminal.js');
-const up = await import('../src/uploads.js');
-const { saveConfig } = await import('../src/config.js');
-const { registerProject } = await import('../src/registry.js');
+const { loadPty } = await import('../src/sessions/terminal.js');
+const up = await import('../src/files/uploads.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { registerProject } = await import('../src/core/registry.js');
 
 const PNG = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(32, 1)]);
 const keep = setInterval(() => {}, 1000);
@@ -84,8 +84,8 @@ test('saveTermFile: uploads/<term>/, spaces → "_", all file types (images, PDF
 });
 
 test('POST /files/upload?term=: only a live terminal of that project; the path reaches the PTY', { skip: loadPty() ? false : 'node-pty not available' }, async () => {
-  const { Hub } = await import('../src/hub.js');
-  const { startServer } = await import('../src/serve.js');
+  const { Hub } = await import('../src/core/hub.js');
+  const { startServer } = await import('../src/server/serve.js');
   const dir = path.join(tmp, 'proj');
   const other = path.join(tmp, 'other');
   for (const d of [dir, other]) {

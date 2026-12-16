@@ -17,7 +17,7 @@ process.env.CCS_NO_DISCOVERY = '1';
 process.env.ZENOBLUE_SKILLS_DIR = path.join(tmp, 'skills');
 process.env.ZENOBLUE_BIN_DIR = path.join(tmp, 'nobin');
 for (const k of ['CCS_UPDATE_URL', 'ZENOBLUE_UPDATE_URL', 'CCS_NO_UPDATE_CHECK', 'ZENOBLUE_NO_UPDATE_CHECK', 'ZENOBLUE_UPDATE_CHANNEL', 'ZENOBLUE_NPM_REGISTRY', 'CCS_REPO', 'ZENOBLUE_REPO']) delete process.env[k];
-const { installKind, npmPrefix, updateUrl, checkForUpdate, runUpdate, updateChannel } = await import('../src/update.js');
+const { installKind, npmPrefix, updateUrl, checkForUpdate, runUpdate, updateChannel } = await import('../src/server/update.js');
 
 const prefix = path.join(tmp, 'prefix');
 const app = path.join(prefix, 'lib', 'node_modules', 'zenoblue');

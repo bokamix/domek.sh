@@ -19,14 +19,14 @@ process.env.CCS_NO_AUTO_DAEMON = '1';
 process.env.CCS_NO_PTY = '1';
 process.env.CLAUDE_CONFIG_DIR ||= path.join(tmp, 'claude-config');
 
-const { saveConfig } = await import('../src/config.js');
-const { saveRun } = await import('../src/store.js');
-const { Hub } = await import('../src/hub.js');
-const { registerProject } = await import('../src/registry.js');
-const { startServer } = await import('../src/serve.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { saveRun } = await import('../src/core/store.js');
+const { Hub } = await import('../src/core/hub.js');
+const { registerProject } = await import('../src/core/registry.js');
+const { startServer } = await import('../src/server/serve.js');
 const data = await import('../src/appdata.js');
-const { overviewView, overviewOptions, clearOverviewCache, openChatList, groupUpcoming, markConflicts, repeatsInDay } = await import('../src/overview.js');
-const { parseSchedule } = await import('../src/schedule.js');
+const { overviewView, overviewOptions, clearOverviewCache, openChatList, groupUpcoming, markConflicts, repeatsInDay } = await import('../src/core/overview.js');
+const { parseSchedule } = await import('../src/core/schedule.js');
 
 after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
 

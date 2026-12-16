@@ -12,8 +12,8 @@ import vm from 'node:vm';
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zb-agy-full-')));
 const agyHome = path.join(tmp, 'agy-home');
 Object.assign(process.env, { ZENOBLUE_AGY_HOME: agyHome, CCS_HOME: path.join(tmp, 'home'), CCS_NO_DISCOVERY: '1', CCS_NO_AUTO_DAEMON: '1' });
-const live = await import('../src/antigravity-live.js');
-const { chatEntries } = await import('../src/chat.js');
+const live = await import('../src/agents/antigravity-live.js');
+const { chatEntries } = await import('../src/sessions/chat.js');
 // the Messages markdown parser of the pages (desktop/renderer/viewer.js – a browser script)
 const vctx = { window: {} };
 vm.runInNewContext(fs.readFileSync(new URL('../desktop/renderer/viewer.js', import.meta.url), 'utf8'), vctx);

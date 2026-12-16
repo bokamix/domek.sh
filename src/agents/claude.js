@@ -5,13 +5,14 @@
 // back – the cycle is fine while nothing is used before every module has loaded).
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { defaultCommand } from '../registry.js';
-import { claudeSessionArg, claudeTranscriptPath, fromClaudeTranscript, titlePrompt } from '../session.js';
-import { claudeNameArgs } from '../names.js';
-import { listClaudeExternal, claudeExternalView, claudeImportEvents, UUID_RE } from '../external.js';
-import { claudeRunArgs } from '../runner.js';
-import { claudeReviewArgs } from '../review.js';
-import { CHAT_PERMISSION_MODES, CHAT_DEFAULT_MODE, claudeSessionMessages, claudeSessionSubagentThread, chatEntries } from '../chat.js';
+import { defaultCommand } from '../core/registry.js';
+import { CHAT_PERMISSION_MODES, CHAT_DEFAULT_MODE, UUID_RE } from './meta.js';
+import { claudeSessionArg, claudeTranscriptPath, fromClaudeTranscript, titlePrompt } from '../sessions/transcript-utils.js';
+import { claudeNameArgs } from '../core/names.js';
+import { listClaudeExternal, claudeExternalView, claudeImportEvents } from '../sessions/external-readers.js';
+import { claudeRunArgs, claudeReviewArgs } from '../sessions/run-args.js';
+import { claudeSessionMessages, claudeSessionSubagentThread } from './claude-live.js';
+import { chatEntries } from '../sessions/chat-entries.js';
 import { BG_ADAPTERS } from '../bg/index.js';
 
 const livePrompts = new Map(); // sessionId → { key, prompt, path }
@@ -182,6 +183,13 @@ export default {
     subagents: true,
     checkCommandAtStart: false, // the command is checked per message
   },
+  /**
+   * 223: the Assistant (Inbox) as a terminal session of this agent – args: what its command gets at every start, for
+   * this session only: the MCP server of the Assistant and the tools it may use without a question. The "=" form: both
+   * options take many values, a following prompt would be read as one more. No adapter part = cannot be the Assistant.
+   * The whole contract and the other agents: ./assistant-launch.js.
+   */
+  assistant: { args: ({ mcpConfig, allowed }) => [`--mcp-config=${mcpConfig}`, `--allowedTools=${allowed.join(',')}`] },
   /** Live state in the built-in terminal (terminal.js, chat.js sessionMessages). */
   live: {
     messagesSource: 'claude',

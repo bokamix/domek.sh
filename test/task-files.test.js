@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { projectDataPath as dataPathOf } from '../src/migrate.js'; // the data folder may be in ~/.domek/projects/
+import { projectDataPath as dataPathOf } from '../src/core/migrate.js'; // the data folder may be in ~/.domek/projects/
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zb-taskfiles-')));
 const prompts = path.join(tmp, 'prompts');
@@ -39,16 +39,16 @@ process.env.CCS_NO_DISCOVERY = '1';
 process.env.CCS_NO_AUTO_DAEMON = '1';
 
 const BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'domek.js');
-const { Hub } = await import('../src/hub.js');
-const { saveConfig, loadConfig, normalize, upsertSchedule, setPinnedFiles } = await import('../src/config.js');
-const { registerProject } = await import('../src/registry.js');
-const { listRuns, readJson, runFile } = await import('../src/store.js');
-const { startRun } = await import('../src/runner.js');
-const tf = await import('../src/taskfiles.js');
-const io = await import('../src/io.js');
-const { HookServer, ensureHook } = await import('../src/hooks.js');
-const { startServer } = await import('../src/serve.js');
-const { extractFiles, multipartParts, matchInput } = await import('../src/webhookfiles.js');
+const { Hub } = await import('../src/core/hub.js');
+const { saveConfig, loadConfig, normalize, upsertSchedule, setPinnedFiles } = await import('../src/core/config.js');
+const { registerProject } = await import('../src/core/registry.js');
+const { listRuns, readJson, runFile } = await import('../src/core/store.js');
+const { startRun } = await import('../src/sessions/runner.js');
+const tf = await import('../src/files/taskfiles.js');
+const io = await import('../src/mcp/io.js');
+const { HookServer, ensureHook } = await import('../src/server/hooks.js');
+const { startServer } = await import('../src/server/serve.js');
+const { extractFiles, multipartParts, matchInput } = await import('../src/files/webhookfiles.js');
 
 const proj = path.join(tmp, 'proj');
 fs.mkdirSync(path.join(proj, 'templates'), { recursive: true });

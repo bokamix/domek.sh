@@ -38,24 +38,24 @@ process.env.CCS_TAILSCALE_BIN = 'none';
 process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude-cfg');
 process.env.HERMES_HOME = path.join(tmp, 'hermes-home');
 
-const { Hub } = await import('../src/hub.js');
-const { saveConfig } = await import('../src/config.js');
-const { registerProject, homeDir } = await import('../src/registry.js');
-const { startServer, listSessions, revokeSession, rotateServeToken } = await import('../src/serve.js');
-const { pairingInfo } = await import('../src/tailscale.js');
-const { createPairCode, consumePairCode, sessionCookieHeader } = await import('../src/serve-auth.js');
-const { isLocalRequest } = await import('../src/reveal.js');
-const { HookServer, ensureHook, hooksAddress, signWebhookBody, verifyHmacSignature } = await import('../src/hooks.js');
-const { createWebPush, isPrivateIp, b64u } = await import('../src/webpush.js');
-const { checkCommand, guardToolCall } = await import('../src/guard-commands.js');
-const { writeTerminalHooks, newTerminalKey } = await import('../src/approve.js');
-const { runHook: runApproveHook } = await import('../src/approve-hook.js');
-const { createTerminals } = await import('../src/terminal.js');
-const { approvalView, approvalLines } = await import('../src/approval-view.js');
+const { Hub } = await import('../src/core/hub.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { registerProject, homeDir } = await import('../src/core/registry.js');
+const { startServer, listSessions, revokeSession, rotateServeToken } = await import('../src/server/serve.js');
+const { pairingInfo } = await import('../src/server/tailscale.js');
+const { createPairCode, consumePairCode, sessionCookieHeader } = await import('../src/server/serve-auth.js');
+const { isLocalRequest } = await import('../src/files/reveal.js');
+const { HookServer, ensureHook, hooksAddress, signWebhookBody, verifyHmacSignature } = await import('../src/server/hooks.js');
+const { createWebPush, isPrivateIp, b64u } = await import('../src/notify/webpush.js');
+const { checkCommand, guardToolCall } = await import('../src/guards/guard-commands.js');
+const { writeTerminalHooks, newTerminalKey } = await import('../src/guards/approve.js');
+const { runHook: runApproveHook } = await import('../src/guards/approve-hook.js');
+const { createTerminals } = await import('../src/sessions/terminal.js');
+const { approvalView, approvalLines } = await import('../src/guards/approval-view.js');
 const { termDecideFor } = await import('../src/appdata.js');
-const { readFile } = await import('../src/files.js');
-const { saveInto } = await import('../src/uploads.js');
-const { lockPath, dataPath } = await import('../src/store.js');
+const { readFile } = await import('../src/files/files.js');
+const { saveInto } = await import('../src/files/uploads.js');
+const { lockPath, dataPath } = await import('../src/core/store.js');
 
 const projA = path.join(tmp, 'projA');
 const projB = path.join(tmp, 'projB');
@@ -283,7 +283,7 @@ test('127 P1-1/P2-13: `serve revoke` and `rotate-token` from another process clo
     rawHttp(srv.port, 'POST', `/api/${method}`, { 'Content-Type': 'application/json', Host: `127.0.0.1:${srv.port}`, ...headers }, JSON.stringify(args)).then((r) => ({ status: r.status, body: JSON.parse(r.body || 'null') }));
 
   // a saved token created later (the app, --show-token) is not a rotation – the --token server keeps its own
-  const { updateGlobalConfig } = await import('../src/registry.js');
+  const { updateGlobalConfig } = await import('../src/core/registry.js');
   updateGlobalConfig((c) => {
     c.serveToken = `created-later-${'n'.repeat(20)}`; // built, so the release scan sees no literal secret
   });
@@ -379,7 +379,7 @@ test('127 P2-1…P2-6: phone gets no pairing code, channels/stopOld local only, 
 });
 
 test('127 P2-6: a phone cannot stop serve ("exit") – it is told to restart on the computer', async () => {
-  const { updateActions } = await import('../src/update-actions.js');
+  const { updateActions } = await import('../src/server/update-actions.js');
   let stopped = 0;
   const upd = updateActions({ mode: 'serve', restart: () => stopped++, staleInfo: () => ({ version: '9.9.9' }), env: {} });
   assert.deepEqual(upd.restartStaleRemote(), { ok: false, local: true, error: 'restart it on the computer that runs domek.sh' });
@@ -664,7 +664,7 @@ test('P2 #14: files.readFile and uploads.saveInto reject symlinks escaping the p
 // early would leave a dead-pid lock, which a slow-starting contender may legitimately take over (flaky under load).
 async function runLockContenders(dir, n = 6) {
   const worker = `
-    import { acquireLock } from ${JSON.stringify(path.join(ROOT, 'src', 'store.js'))};
+    import { acquireLock } from ${JSON.stringify(path.join(ROOT, 'src', 'core', 'store.js'))};
     const ok = acquireLock(${JSON.stringify(dir)}, 'test');
     process.stdout.write(ok ? 'WIN\\n' : 'LOSE\\n');
     process.stdin.resume();
@@ -708,7 +708,7 @@ test('P2 #15: 6 concurrent processes contending on a fresh lock and a stale lock
 // ---------- 128: hygiene before publishing ----------
 
 test('128 P2-9: after pairing / ?token= the page moves on only to a path of this server', async () => {
-  const { safeNextPath } = await import('../src/serve.js');
+  const { safeNextPath } = await import('../src/server/serve.js');
   for (const [given, want] of [
     ['/', '/'],
     ['/#inbox', '/#inbox'],
@@ -737,8 +737,8 @@ test('128 P2-9: after pairing / ?token= the page moves on only to a path of this
 });
 
 test('128 P2-10: redact() masks device sessions (zbs_), pairing codes (zbp_) and the master token', async () => {
-  const { redact, addSecret, resetSecretCache } = await import('../src/diag.js');
-  const { updateGlobalConfig } = await import('../src/registry.js');
+  const { redact, addSecret, resetSecretCache } = await import('../src/server/diag.js');
+  const { updateGlobalConfig } = await import('../src/core/registry.js');
   const sess = `zbs_${crypto.randomBytes(24).toString('base64url')}`;
   const pair = `zbp_${crypto.randomBytes(20).toString('base64url')}`;
   const master = crypto.randomBytes(24).toString('base64url'); // 32 characters, no prefix – like serveToken
@@ -760,7 +760,7 @@ test('128 P2-7: serve-sessions.json – parallel writers from several processes 
   fs.mkdirSync(home, { recursive: true });
   const startAt = Date.now() + 1500; // every worker starts writing at the same moment
   const worker = `
-    import { createSession, createPairCode } from ${JSON.stringify(path.join(ROOT, 'src', 'serve-auth.js'))};
+    import { createSession, createPairCode } from ${JSON.stringify(path.join(ROOT, 'src', 'server', 'serve-auth.js'))};
     while (Date.now() < ${startAt});
     for (let i = 0; i < 4; i++) { createSession({ ua: 'w' + process.pid }); createPairCode(); }
     process.stdout.write('ok');

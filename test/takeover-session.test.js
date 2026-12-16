@@ -65,13 +65,13 @@ process.env.SHELL = '/bin/sh';
 // how long a process start may take (shell + node under a loaded `npm test`: seconds) – a limit, not a delay
 const SLOW = 45000;
 
-const { loadPty } = await import('../src/terminal.js');
-const { saveConfig } = await import('../src/config.js');
-const { listRuns, saveRun } = await import('../src/store.js');
-const { Hub } = await import('../src/hub.js');
-const { registerProject } = await import('../src/registry.js');
-const { startServer } = await import('../src/serve.js');
-const { sessionPlan, startSession, stopOrphan } = await import('../src/session.js');
+const { loadPty } = await import('../src/sessions/terminal.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { listRuns, saveRun } = await import('../src/core/store.js');
+const { Hub } = await import('../src/core/hub.js');
+const { registerProject } = await import('../src/core/registry.js');
+const { startServer } = await import('../src/server/serve.js');
+const { sessionPlan, startSession, stopOrphan } = await import('../src/sessions/session.js');
 
 const keep = setInterval(() => {}, 1000);
 const servers = [];

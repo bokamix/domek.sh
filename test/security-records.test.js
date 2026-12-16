@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { projectDataPath as dataPathOf } from '../src/migrate.js'; // the data folder may be in ~/.domek/projects/
+import { projectDataPath as dataPathOf } from '../src/core/migrate.js'; // the data folder may be in ~/.domek/projects/
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zb-sec-records-')));
 const argvLog = path.join(tmp, 'argv.log');
@@ -39,16 +39,16 @@ process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude-config');
 process.env.HERMES_HOME = path.join(tmp, 'hermes-home');
 process.env.CCS_NO_PTY = '1';
 
-const registry = await import('../src/registry.js');
-const store = await import('../src/store.js');
-const { Engine } = await import('../src/engine.js');
-const { Hub, projectStats } = await import('../src/hub.js');
-const { discoverProjects } = await import('../src/discover.js');
+const registry = await import('../src/core/registry.js');
+const store = await import('../src/core/store.js');
+const { Engine } = await import('../src/core/engine.js');
+const { Hub, projectStats } = await import('../src/core/hub.js');
+const { discoverProjects } = await import('../src/core/discover.js');
 const appdata = await import('../src/appdata.js');
-const chat = await import('../src/chat.js');
-const session = await import('../src/session.js');
-const runmeta = await import('../src/runmeta.js');
-const { createControl } = await import('../src/control-mcp.js');
+const chat = await import('../src/sessions/chat.js');
+const session = await import('../src/sessions/session.js');
+const runmeta = await import('../src/core/runmeta.js');
+const { createControl } = await import('../src/mcp/control-mcp.js');
 
 const keep = setInterval(() => {}, 1000); // claude processes are unref'd – keep the loop alive while waiting
 after(() => {

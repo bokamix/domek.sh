@@ -97,8 +97,8 @@ const pipe = project('data-pipeline', { 'pyproject.toml': '[project]\nname = "da
 const mobile = project('mobile-app', { 'package.json': '{ "name": "mobile-app", "private": true }\n', 'CHANGELOG.md': '# Changelog\n' }, [['app/cart.tsx', 'export {}\n', 'cart: swipe to delete']]);
 const docs = project('docs-site', { 'package.json': '{ "name": "docs-site", "private": true }\n', 'docs/index.md': '# Docs\n' }, []);
 
-const { saveConfig } = await import('../src/config.js');
-const { registerProject } = await import('../src/registry.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { registerProject } = await import('../src/core/registry.js');
 saveConfig(web, {
   schedules: [
     { id: 'morning-review', name: 'Morning review', schedule: 'weekdays 9:00', model: 'sonnet', prompt: 'Review the changes from the last 24 hours (git log), run the tests and write a summary plus a to-do list to reports/.', check: "a report in reports/ with today's commits and a to-do list" },
@@ -120,8 +120,8 @@ saveConfig(mobile, {
 saveConfig(docs, { schedules: [{ id: 'links', name: 'Broken links sweep', schedule: 'every 6h', agent: 'antigravity', prompt: 'Find broken links in docs/ and fix them.' }] });
 for (const d of [web, pipe, mobile, docs]) registerProject(d, { approve: true });
 
-const { Hub } = await import('../src/hub.js');
-const { startServer } = await import('../src/serve.js');
+const { Hub } = await import('../src/core/hub.js');
+const { startServer } = await import('../src/server/serve.js');
 const hub = new Hub({ mode: 'serve' }).start();
 const srv = await startServer({ hub, host: '127.0.0.1', port: 0, noToken: true, localSocket: false });
 const keep = setInterval(() => {}, 1000);

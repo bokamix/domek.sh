@@ -431,9 +431,10 @@
    * @param {string} id
    * @param {string} d
    * @param {string | null} [key]
-   * @returns {Promise<{ ok: boolean, offline?: boolean, timeout?: boolean, unconfirmed?: boolean, duplicate?: boolean, error?: string }>}
+   * @param {Record<string, unknown> | null} [msg] the message it belongs to (id, piece i of n, text) – the server's message log
+   * @returns {Promise<{ ok: boolean, again?: boolean, done?: boolean, offline?: boolean, timeout?: boolean, unconfirmed?: boolean, duplicate?: boolean, error?: string }>}
    */
-  async function writeAck(id, d, key = null) {
+  async function writeAck(id, d, key = null, msg = null) {
     const s = String(d ?? '');
     const CHUNK = 65536;
     for (let i = 0; i < s.length || i === 0; ) {
@@ -445,7 +446,8 @@
       }
       let end = Math.min(i + CHUNK, s.length);
       if (end < s.length && /[\uD800-\uDBFF]/.test(s[end - 1])) end--;
-      const r = await request('pty:write', [], { id, d: s.slice(i, end), ...(typeof key === 'string' && key ? { key: `${key}:${i}` } : {}) }, WRITE_WAIT_MS);
+      const r = await request('pty:write', [], { id, d: s.slice(i, end), ...(typeof key === 'string' && key ? { key: `${key}:${i}` } : {}), ...(msg ? { msg: end < s.length ? { ...msg, more: true } : msg } : {}) }, WRITE_WAIT_MS);
+      if (r?.done) return r; // the conversation has the whole message already
       if (!r?.ok) return r || { ok: false, error: 'not sent' };
       if (end >= s.length) break;
       i = end;
@@ -487,6 +489,7 @@
     project: api('project'),
     run: api('run'),
     runNow: api('runNow'),
+    prReviews: api('prReviews'),
     journalUpdate: api('journalUpdate'),
     journalTimeline: api('journalTimeline'),
     journalTimelineAll: api('journalTimelineAll'),
@@ -625,6 +628,14 @@
     assistantDraftApprove: api('assistantDraftApprove'),
     assistantDraftEdit: api('assistantDraftEdit'),
     assistantDraftReject: api('assistantDraftReject'),
+    // 210: the Assistant's panel – pings, quick replies
+    assistantPings: api('assistantPings'),
+    assistantPingReply: api('assistantPingReply'),
+    assistantPingDismiss: api('assistantPingDismiss'),
+    // the log of messages sent to agents: list, dismiss one, report what never reached the server
+    messageLog: api('messageLog'),
+    messageLogRemove: api('messageLogRemove'),
+    messageReport: api('messageReport'),
     externalSession: api('externalSession'),
     subagentThread: api('subagentThread'),
     externalContinue: api('externalContinue'),
@@ -664,13 +675,13 @@
     ptyResize: (id, cols, rows) => send({ t: 'pty:resize', id, cols, rows }),
     // 146: a reply that never comes (a dead socket) must not stop the Messages poll for good
     // 153: without the socket the conversation kept on this device answers at once (no 20 s wait)
-    ptyMessages: async (id, since) => {
+    ptyMessages: async (id, since, sent) => {
       const up = !!(ws && ws.readyState === 1);
       if (!up) {
         const c = await cachedRead('ptyMessages', [id]);
         if (c) return c;
       }
-      const r = await request('pty:messages', [], { id, since }, 20000);
+      const r = await request('pty:messages', [], { id, since, ...(sent ? { sent } : {}) }, 20000);
       if (r?.ok) keepRead('ptyMessages', [id], r);
       else if (r?.timeout || /no connection/i.test(r?.error || '')) return (await cachedRead('ptyMessages', [id])) || r;
       return r;
@@ -678,7 +689,8 @@
     ptySubagent: (id, agentId) => request('pty:subagent', [], { id, agentId }),
     // this page shows the terminal now; the Inbox answers a live session (a reply, a question's options)
     ptyWatch: (id) => send({ t: 'pty:watch', id }),
-    ptyReply: (id, text) => request('pty:reply', [id, text]),
+    // only over an open connection: queued, it would go out later although the page said "not sent"
+    ptyReply: async (id, text, opts) => (ws?.readyState === 1 ? request('pty:reply', [id, text, opts || null], {}, WRITE_WAIT_MS) : { ok: false, offline: true, error: 'No connection to the server' }),
     ptyAnswer: (id, qid, answers) => request('pty:answer', [id, qid, answers]),
     ptyKill: (id) => send({ t: 'pty:kill', id }),
     onPtyData: on('pty:data'),

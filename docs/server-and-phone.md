@@ -157,6 +157,12 @@ details: from anywhere on them), with Android's / the browser's back and with Es
 goes to the program). Back on a terminal only hides it – the session keeps running (● live); the ■ button ends it.
 A swipe to the right on the project page opens the project list.
 
+**Switching sessions on a phone.** With two or more sessions in a project, the header of a session has **‹ 2/5 ›**:
+the previous / next session of the same project, in the order of the project list (round the ends). Tap the number for
+the list with each session's agent and state. An amber dot on it means another session of the project is waiting for
+you. Drafts and the Terminal / Messages view stay with each session, and **‹ Back** goes to where you were before, not
+through every session. The Assistant's conversations work the same way within the Inbox.
+
 **⚠ Terminal · shell from a phone = full access to this account.** The shell runs as the user that runs `domek serve`,
 with everything that user can read, change or delete – anyone holding the token (or a phone with the token cookie)
 has it. Keep the token private, serve it only on a private network (Tailscale) or behind HTTPS. A device is lost:

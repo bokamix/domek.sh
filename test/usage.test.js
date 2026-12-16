@@ -9,8 +9,8 @@ import path from 'node:path';
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ccs-usage-')));
 process.env.CCS_HOME = path.join(tmp, 'home');
 process.env.CCS_NO_DISCOVERY = '1';
-const { normalizeTokens, billingClass, runUsage, aggregate, summarize, usageView, startOfDay, _resetUsageCache } = await import('../src/usage.js');
-const { applyResult } = await import('../src/store.js');
+const { normalizeTokens, billingClass, runUsage, aggregate, summarize, usageView, startOfDay, _resetUsageCache } = await import('../src/core/usage.js');
+const { applyResult } = await import('../src/core/store.js');
 
 const NOW = new Date(2026, 11, 13, 15, 0, 0); // local 15:00
 const ago = (h) => new Date(NOW.getTime() - h * 3600e3).toISOString();

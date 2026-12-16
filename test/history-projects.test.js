@@ -19,12 +19,12 @@ process.env.HERMES_HOME = path.join(HOME, '.hermes');
 process.env.ZENOBLUE_AGY_HOME = path.join(HOME, '.gemini', 'antigravity-cli');
 delete process.env.CLAUDE_CONFIG_DIR;
 
-const { discoverProjects } = await import('../src/discover.js');
-const { folderSkipReason, historyLastMs, projectRootOf } = await import('../src/history-folders.js');
-const registry = await import('../src/registry.js');
-const { externalProjectDir, externalConfigPath } = await import('../src/migrate.js');
-const { upsertSchedule, saveConfig } = await import('../src/config.js');
-const { Hub, projectStats } = await import('../src/hub.js');
+const { discoverProjects } = await import('../src/core/discover.js');
+const { folderSkipReason, historyLastMs, projectRootOf } = await import('../src/sessions/history-folders.js');
+const registry = await import('../src/core/registry.js');
+const { externalProjectDir, externalConfigPath } = await import('../src/core/migrate.js');
+const { upsertSchedule, saveConfig } = await import('../src/core/config.js');
+const { Hub, projectStats } = await import('../src/core/hub.js');
 await import('../desktop/renderer/project-split.js');
 
 const claudeRoot = path.join(HOME, '.claude', 'projects');
@@ -151,7 +151,7 @@ test('a project without a file: engine without lock / data, stays after discover
   assert.equal(e.pending, null);
   assert.ok(!fs.existsSync(externalProjectDir(alpha)), 'an idle project writes nothing (no lock, no state, no log)');
   const appdata = await import('../src/appdata.js');
-  const { overviewView } = await import('../src/overview.js');
+  const { overviewView } = await import('../src/core/overview.js');
   assert.ok(appdata.snapshot(hub).projects.some((p) => p.dir === alpha && p.exists && p.hasConfig === false && !p.pending));
   await appdata.projectView(hub, alpha);
   overviewView(hub, {});

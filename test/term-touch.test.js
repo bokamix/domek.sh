@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
+import { readRendererApp, readRendererCss } from './_renderer-src.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ccs-term-touch-'));
@@ -15,8 +16,8 @@ process.env.CCS_HOME = path.join(tmp, 'home');
 process.env.CCS_NO_DISCOVERY = '1';
 process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude'); // never the real ~/.claude
 
-const { sessionMessages } = await import('../src/chat.js');
-const { messagesSource } = await import('../src/terminal.js');
+const { sessionMessages } = await import('../src/sessions/chat.js');
+const { messagesSource } = await import('../src/sessions/terminal.js');
 
 function loadKit() {
   const ctx = { window: {} };
@@ -81,7 +82,7 @@ test('060: dictated text → one paste for the PTY, never an Enter, no smuggled 
   assert.doesNotMatch(kit.pasteText('x\ny\r', false), /[\r\n]/);
   assert.equal(kit.pasteText('  \n ', true), '');
   // the shortcut is caught in xterm's key handler (never to the PTY) and the head has its mic
-  const app = fs.readFileSync(path.join(root, 'desktop/renderer/app.js'), 'utf8');
+  const app = readRendererApp(root);
   assert.match(app, /isShortcut\(e\)\) \{\n\s+if \(e\.type === 'keydown'[^]*?return false;/);
   assert.match(app, /kit\.pasteText\(text, !!inst\.t\?\.modes\?\.bracketedPasteMode\)/);
   // the mic floats in the terminal area (not in the head), next to where the text goes
@@ -91,10 +92,10 @@ test('060: dictated text → one paste for the PTY, never an Enter, no smuggled 
 });
 
 test('101: Ctrl+` switches Terminal ⇄ Messages – caught in xterm (never to the PTY), listed in the shortcuts', () => {
-  const app = fs.readFileSync(path.join(root, 'desktop/renderer/app.js'), 'utf8');
-  assert.match(app, /if \(isModeKey\(e\)\) \{\n\s+if \(e\.type === 'keydown' && inst === term\)[^\n]*\n\s+return false;/);
-  assert.match(app, /row\(modeKeyLabel\(\), /);
-  const css = fs.readFileSync(path.join(root, 'desktop/renderer/style.css'), 'utf8');
+  const app = readRendererApp(root);
+  assert.match(app, /if \((?:ctx\.)?isModeKey\(e\)\) \{\n\s+if \(e\.type === 'keydown' && inst === term\)[^\n]*\n\s+return false;/);
+  assert.match(app, /row\((?:ctx\.)?modeKeyLabel\(\), /);
+  const css = readRendererCss(root);
   // the toggle's .slider must not style xterm's scrollbar thumb (also a div.slider)
   assert.doesNotMatch(css, /^\s*\.slider(::before)?\s*[{,]/m);
 });
@@ -197,7 +198,7 @@ test('sessionMessages reads Claude’s transcript by the session id kept on the 
 
 // Messages needs no terminal key row; the bottom of the bar pads the home-indicator area once
 test('Messages hides the key row; the phone bar counts the safe area once; End is not a second stop', () => {
-  const css = fs.readFileSync(path.join(root, 'desktop/renderer/style.css'), 'utf8');
+  const css = readRendererCss(root);
   const html = fs.readFileSync(path.join(root, 'desktop/renderer/index.html'), 'utf8');
   assert.match(html, /<form id="termBar"[^>]*>\s*<div class="term-keys">/);
   assert.match(css, /#term\.msgs \.term-keys \{ display: none; \}/);
@@ -210,15 +211,15 @@ test('Messages hides the key row; the phone bar counts the safe area once; End i
   assert.doesNotMatch(html, /id="termEnd"|id="termClose"|id="chatClose"|id="chatEnd"/);
   assert.match(html, /<button id="termMore"[^>]*aria-haspopup="menu"/);
   assert.match(html, /<button id="chatMore"[^>]*aria-haspopup="menu"/);
-  const app = fs.readFileSync(path.join(root, 'desktop/renderer/app.js'), 'utf8');
+  const app = readRendererApp(root);
   assert.match(app, /function termMenuItems\(\)[\s\S]*?'End session'/);
   assert.doesNotMatch(app, /back in the open session/);
 });
 
 // the head shows a resumed terminal's title without the server's "(continued)"
 test('plainTitle drops "(continued)" from a title', () => {
-  const app = fs.readFileSync(path.join(root, 'desktop/renderer/app.js'), 'utf8');
-  const src = app.match(/const plainTitle = [^\n]*/)[0].replace('const plainTitle = ', 'return ');
+  const app = readRendererApp(root);
+  const src = app.match(/(?:export )?const plainTitle = [^\n]*/)[0].replace(/^(?:export )?const plainTitle = /, 'return ');
   const plainTitle = new Function(src.replace(/;$/, ''))();
   assert.equal(plainTitle('Fix login (continued)'), 'Fix login');
   assert.equal(plainTitle('Fix (continued) login'), 'Fix (continued) login');

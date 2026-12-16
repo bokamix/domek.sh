@@ -38,13 +38,13 @@ process.env.CCS_NO_AUTO_DAEMON = '1';
 process.env.CCS_NO_PTY = '1';
 process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude');
 
-const chat = await import('../src/chat.js');
+const chat = await import('../src/sessions/chat.js');
 const data = await import('../src/appdata.js');
-const { Engine } = await import('../src/engine.js');
-const { listRuns, readJson, runFile, saveRun } = await import('../src/store.js');
-const { saveConfig, chatActiveMinutes, chatAutoEndHours } = await import('../src/config.js');
-const registry = await import('../src/registry.js');
-const approve = await import('../src/approve.js');
+const { Engine } = await import('../src/core/engine.js');
+const { listRuns, readJson, runFile, saveRun } = await import('../src/core/store.js');
+const { saveConfig, chatActiveMinutes, chatAutoEndHours } = await import('../src/core/config.js');
+const registry = await import('../src/core/registry.js');
+const approve = await import('../src/guards/approve.js');
 const updateGlobalConfig = (o) => registry.updateGlobalConfig((cfg) => Object.assign(cfg, o));
 
 const keep = setInterval(() => {}, 1000); // fake claude is unref'd – hold the event loop

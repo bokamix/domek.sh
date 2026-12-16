@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
+import { readRendererApp } from './_renderer-src.js';
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ccs-autotabs-')));
 process.env.CCS_HOME = path.join(tmp, 'home');
@@ -27,7 +28,7 @@ const ago = (h) => new Date(NOW - h * 3600e3).toISOString();
 const term = (id, extra = {}) => ({ type: 'term', pty: id, runId: `r-${id}`, dir: '/p/a', agent: 'claude', title: id, state: 'idle', startedAt: ago(5), ...extra });
 const keys = (r) => J(r.add.map((a) => T.tabKeyOf(a)));
 
-test('autoTabs: working, waiting and used in the last 2 h get a tab; older idle ones do not', () => {
+test('autoTabs: every live session in Active gets a tab (including idle > 2 h and sleeping — 1:1 with sidebar)', () => {
   const active = [
     term('w', { state: 'working', lastAt: ago(0) }),
     term('n', { state: 'waiting', lastAt: ago(3) }),
@@ -37,12 +38,14 @@ test('autoTabs: working, waiting and used in the last 2 h get a tab; older idle 
     term('old3', { state: 'sleeping', lastAt: ago(4) }),
   ];
   const r = T.autoTabs(active, { now: NOW });
-  assert.deepEqual(keys(r).sort(), ['term:i30', 'term:n', 'term:w']);
+  assert.deepEqual(keys(r).sort(), ['term:i30', 'term:n', 'term:old1', 'term:old2', 'term:old3', 'term:w']);
   assert.deepEqual(J(r.dismissed), {});
-  // started yesterday, used a minute ago: lastAt decides, not startedAt
-  assert.equal(T.wantsTab(term('x', { startedAt: ago(24), lastAt: ago(0.02) }), NOW), true);
-  assert.equal(T.wantsTab(term('x', { startedAt: ago(24) }), NOW), false, 'no timestamps of the last 2 h – no tab');
-  assert.equal(T.wantsTab(term('x', { startedAt: null }), NOW), false, 'no timestamp at all – no tab');
+  // every live session with a tab key gets a tab regardless of age or timestamps; automation runs do not
+  assert.equal(T.wantsTab(term('x', { startedAt: ago(24), lastAt: ago(0.02) })), true);
+  assert.equal(T.wantsTab(term('x', { startedAt: ago(24) })), true);
+  assert.equal(T.wantsTab(term('x', { startedAt: null })), true);
+  assert.equal(T.wantsTab({ type: 'run', dir: '/p/a', runId: 'run1', state: 'working' }), false);
+  assert.equal(T.wantsTab({ type: 'term', pty: null, dir: '/p/a', state: 'idle' }), false);
 });
 
 test('autoTabs: already open tabs are not added; kinds: chat / detached session yes, automation run no', () => {
@@ -88,10 +91,10 @@ test('autoTabs: tabs open again leave the dismissed map; gone ones without a clo
   assert.deepEqual(J(r.dismissed), {});
 });
 
-test('autoTabs: an automatic tab nobody opened leaves when its session ends or goes 2 h+ idle', () => {
+test('autoTabs: an automatic tab nobody opened leaves when its session ends (stays while live even if 2 h+ idle)', () => {
   const active = [term('fresh', { lastAt: ago(0.5) }), term('old', { lastAt: ago(3) }), term('mine', { lastAt: ago(3) })];
   const r = T.autoTabs(active, { now: NOW, open: ['term:fresh', 'term:old', 'term:mine', 'term:gone'], auto: ['term:fresh', 'term:old', 'term:gone'] });
-  assert.deepEqual(J(r.drop).sort(), ['term:gone', 'term:old'], 'term:mine is not automatic (the user opened it) – stays');
+  assert.deepEqual(J(r.drop).sort(), ['term:gone'], 'live sessions keep their tab regardless of idle age; ended ones leave');
   assert.deepEqual(keys(r), []);
 });
 
@@ -125,10 +128,10 @@ test('activeView: a live idle terminal carries lastAt (its last output), not onl
 });
 
 test('app.js wiring: auto tabs after a fresh Active list, × remembers, a click forgets', () => {
-  const src = fs.readFileSync(new URL('../desktop/renderer/app.js', import.meta.url), 'utf8');
-  assert.match(src, /state\.act = a;\s*actFresh = true;\s*syncAutoTabs\(\);/);
-  assert.match(src, /openTab\(tabForActive\(a\), \{ activate: false, auto: true \}\)/);
-  assert.match(src, /dismissTab\(t\);/);
+  const src = readRendererApp();
+  assert.match(src, /(?:ctx\.)?state\.act = a;\s*actFresh = true;\s*(?:ctx\.)?syncAutoTabs\(\);/);
+  assert.match(src, /(?:ctx\.)?openTab\(tabForActive\(a\), \{ activate: false, auto: true \}\)/);
+  assert.match(src, /(?:ctx\.)?dismissTab\(t\);/);
   assert.match(src, /'zb\.tabs\.dismissed'/);
   assert.match(src, /t\.type === 'chat' && t\.id && !t\.auto/, 'an automatic chat tab does not keep its chat open');
   assert.match(src, /delete next\.auto;/, 'looking at a tab makes it the user\'s');

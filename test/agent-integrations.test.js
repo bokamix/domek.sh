@@ -9,7 +9,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const am = await import('../src/agent-mcp.js');
+const am = await import('../src/agents/agent-mcp.js');
 const BIN = fileURLToPath(new URL('../bin/domek.js', import.meta.url));
 const SKILL = fs.readFileSync(fileURLToPath(new URL('../skill/SKILL.md', import.meta.url)), 'utf8');
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zb-integr-')));
@@ -169,7 +169,7 @@ test('mcp install --agent all: Claude project .mcp.json + Hermes + agy; a missin
 });
 
 test('agentsStatus: skill and MCP state per agent (file reads only)', async () => {
-  const code = `const { agentsStatus } = await import(${JSON.stringify(new URL('../src/agents.js', import.meta.url).href)});
+  const code = `const { agentsStatus } = await import(${JSON.stringify(new URL('../src/agents/agents.js', import.meta.url).href)});
 const list = await agentsStatus();
 console.log(JSON.stringify(list.map((a) => [a.id, a.zeno])));`;
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', env, cwd: tmp });

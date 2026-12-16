@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { projectDataPath } from '../src/migrate.js';
+import { projectDataPath } from '../src/core/migrate.js';
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ccs-timeline-')));
 const log = path.join(tmp, 'argv.log');
@@ -54,12 +54,12 @@ process.env.CCS_NO_PTY = '1';
 process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude');
 process.env.HERMES_HOME = path.join(tmp, 'hermes');
 
-const J = await import('../src/journal.js');
-const { saveConfig, journalModel } = await import('../src/config.js');
-const { saveRun, dataDir } = await import('../src/store.js');
-const { updateGlobalConfig, registerProject } = await import('../src/registry.js');
-const { Hub } = await import('../src/hub.js');
-const { startServer } = await import('../src/serve.js');
+const J = await import('../src/sessions/journal.js');
+const { saveConfig, journalModel } = await import('../src/core/config.js');
+const { saveRun, dataDir } = await import('../src/core/store.js');
+const { updateGlobalConfig, registerProject } = await import('../src/core/registry.js');
+const { Hub } = await import('../src/core/hub.js');
+const { startServer } = await import('../src/server/serve.js');
 
 const keep = setInterval(() => {}, 1000); // the fakes are detached (unref) – hold the event loop
 after(() => clearInterval(keep));
@@ -212,6 +212,25 @@ test('journalTimeline: pages by `to` (before / limit / next), sources spelled ou
   assert.equal(c[0].added, 3);
   assert.equal(c[0].files, 1);
   assert.equal(c[1].added, undefined, 'a commit that is gone has no stats');
+});
+
+test('218: Now lists a live session and a run that waits for you first, before its cut to 8 – also over all projects', () => {
+  J._resetJournalThrottle();
+  const dir = project();
+  const s = (id, min, o = {}) => saveRun(dir, { id, kind: 'session', trigger: 'custom', agent: 'claude', name: id, prompt: id, startedAt: ago(min), finishedAt: ago(min), status: 'success', ...o });
+  for (let i = 0; i < 10; i++) s(`20261211-0900${10 + i}-s-c${i}`, 10 + i);
+  s('20261211-080000-s-live', 50, { finishedAt: null, status: 'running', asleep: { at: ago(50), host: { pid: process.pid } } });
+  for (let i = 0; i < 10; i++) saveRun(dir, { id: `20261211-0900${10 + i}-n-r${i}`, scheduleId: 'n', name: `r${i}`, trigger: 'schedule', startedAt: ago(10 + i), finishedAt: ago(10 + i), status: 'success' });
+  saveRun(dir, { id: '20261211-080000-n-wait', scheduleId: 'n', name: 'wait', trigger: 'schedule', startedAt: ago(50), finishedAt: null, status: 'waiting_input' });
+  const check = (d) => {
+    assert.equal(d.sessions.length, 8);
+    assert.equal(d.sessions[0].ref, '20261211-080000-s-live');
+    assert.equal(d.sessions[1].live, false);
+    assert.equal(d.runs.length, 8);
+    assert.equal(d.runs[0].name, 'wait');
+  };
+  check(J.journalNow(dir).detail);
+  check(J.journalNowAll([{ dir, name: 'p' }]).detail);
 });
 
 test('API: journalTimeline over serve (who writes next = the main agent)', async () => {

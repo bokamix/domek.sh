@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { projectDataPath as dataPathOf } from '../src/migrate.js'; // the data folder may be in ~/.domek/projects/
+import { projectDataPath as dataPathOf } from '../src/core/migrate.js'; // the data folder may be in ~/.domek/projects/
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ccs-chat-hermes-')));
 const argvLog = path.join(tmp, 'argv.log');
@@ -108,9 +108,9 @@ process.env.HERMES_HOME = path.join(tmp, 'hermes-home'); // never the real ~/.he
 process.env.CCS_NO_PTY = '1';
 process.env.CCS_SKILLS_DIR = path.join(tmp, 'skills');
 
-const chat = await import('../src/chat.js');
-const { listRuns } = await import('../src/store.js');
-const { saveConfig } = await import('../src/config.js');
+const chat = await import('../src/sessions/chat.js');
+const { listRuns } = await import('../src/core/store.js');
+const { saveConfig } = await import('../src/core/config.js');
 const { runView } = await import('../src/appdata.js');
 
 const keep = setInterval(() => {}, 1000); // the fake hermes is unref'd – hold the event loop
@@ -412,9 +412,9 @@ test('turnInProgress: user message or tool call last → working', () => {
 });
 
 test('zenobot serve API: Hermes chat and the agent picker behind token, Origin and registered projects', async () => {
-  const { Hub } = await import('../src/hub.js');
-  const { registerProject } = await import('../src/registry.js');
-  const { startServer } = await import('../src/serve.js');
+  const { Hub } = await import('../src/core/hub.js');
+  const { registerProject } = await import('../src/core/registry.js');
+  const { startServer } = await import('../src/server/serve.js');
   const dir = project();
   registerProject(dir, { approve: true });
   const hub = new Hub({ mode: 'serve' }).start();

@@ -4,9 +4,9 @@
 import './_agy-home.js'; // a temporary Antigravity folder, never the real ~/.gemini
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
+import { readRendererCss } from './_renderer-src.js';
 
-const css = fs.readFileSync(new URL('../desktop/renderer/style.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+const css = readRendererCss().replace(/\/\*[\s\S]*?\*\//g, '');
 
 /** Every rule: its selector and the at-rule preludes around it. */
 function rules(src) {

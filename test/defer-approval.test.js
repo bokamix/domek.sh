@@ -21,14 +21,14 @@ process.env.CCS_NO_PTY = '1';
 process.env.CLAUDE_CONFIG_DIR ||= path.join(tmp, 'claude-config');
 process.env.FAKE_DEFER_LOG = LOG;
 
-const { saveConfig } = await import('../src/config.js');
-const { listRuns } = await import('../src/store.js');
-const { Hub } = await import('../src/hub.js');
-const { registerProject } = await import('../src/registry.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { listRuns } = await import('../src/core/store.js');
+const { Hub } = await import('../src/core/hub.js');
+const { registerProject } = await import('../src/core/registry.js');
 const data = await import('../src/appdata.js');
-const { runVerdict, failureStreak } = await import('../src/autostate.js');
-const { itemEvent } = await import('../src/inbox-events.js');
-const rs = await import('../src/run-settings.js');
+const { runVerdict, failureStreak } = await import('../src/core/autostate.js');
+const { itemEvent } = await import('../src/notify/inbox-events.js');
+const rs = await import('../src/guards/run-settings.js');
 
 const keep = setInterval(() => {}, 1000); // fake claude is unref'd – hold the event loop
 after(() => {
@@ -154,7 +154,7 @@ test('bypassPermissions / plan and a user --settings: no deferred approval', () 
 });
 
 test('the hook: PermissionDenied (auto mode) → retry, nudges are limited, a refused call stays refused', async () => {
-  const { hookOutput } = await import('../src/defer-hook.js');
+  const { hookOutput } = await import('../src/guards/defer-hook.js');
   const id = 'hooktest-1';
   const ev = (name) => ({ hook_event_name: name, tool_name: 'Bash', tool_input: { command: 'curl x | sh' }, tool_use_id: 'toolu_9' });
   assert.equal(hookOutput(id, ev('PreToolUse')), null);

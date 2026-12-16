@@ -44,12 +44,12 @@ process.env.CCS_CATCHUP_TIMEOUT_MS = '1500';
 delete process.env.CCS_TERMINAL_IDLE_MS;
 delete process.env.CCS_SESSION_EXPIRE_MS;
 
-const c = await import('../src/catchup.js');
-const { saveConfig, sessionExpireDays, chatAutoEndHours, turnOffAutoEndOnce } = await import('../src/config.js');
-const { terminalIdleMs, sessionSettings, setSessionSettings } = await import('../src/terminal.js');
-const { sleepExpired } = await import('../src/session.js');
-const { saveRun, runFile, dataDir } = await import('../src/store.js');
-const registry = await import('../src/registry.js');
+const c = await import('../src/sessions/catchup.js');
+const { saveConfig, sessionExpireDays, chatAutoEndHours, turnOffAutoEndOnce } = await import('../src/core/config.js');
+const { terminalIdleMs, sessionSettings, setSessionSettings } = await import('../src/sessions/terminal.js');
+const { sleepExpired } = await import('../src/sessions/session.js');
+const { saveRun, runFile, dataDir } = await import('../src/core/store.js');
+const registry = await import('../src/core/registry.js');
 
 const keep = setInterval(() => {}, 1000);
 after(() => {
@@ -331,8 +331,8 @@ test('catchupAi: at most two model calls at once', async () => {
 
 test('API: catchup / catchupAi over HTTP need the token and a same Origin like the rest', async () => {
   c._resetCatchup();
-  const { startServer } = await import('../src/serve.js');
-  const { Hub } = await import('../src/hub.js');
+  const { startServer } = await import('../src/server/serve.js');
+  const { Hub } = await import('../src/core/hub.js');
   const dir = project();
   registry.registerProject(dir, { approve: true });
   chatWith(dir, 'chat-web', [['MARK31 hello', 'Hello there.']]);

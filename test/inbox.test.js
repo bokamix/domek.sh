@@ -23,14 +23,14 @@ process.env.CCS_NO_PTY = '1';
 process.env.CCS_SKILLS_DIR = path.join(tmp, 'skills');
 delete process.env.ZENOBLUE_INPUT_WAIT_MS;
 
-const { saveConfig, loadConfig } = await import('../src/config.js');
-const io = await import('../src/io.js');
-const { saveRun, listRuns } = await import('../src/store.js');
-const { Hub } = await import('../src/hub.js');
-const { registerProject } = await import('../src/registry.js');
-const { startServer } = await import('../src/serve.js');
+const { saveConfig, loadConfig } = await import('../src/core/config.js');
+const io = await import('../src/mcp/io.js');
+const { saveRun, listRuns } = await import('../src/core/store.js');
+const { Hub } = await import('../src/core/hub.js');
+const { registerProject } = await import('../src/core/registry.js');
+const { startServer } = await import('../src/server/serve.js');
 const data = await import('../src/appdata.js');
-const approve = await import('../src/approve.js');
+const approve = await import('../src/guards/approve.js');
 
 const keep = setInterval(() => {}, 1000); // fake claude is unref'd – hold the event loop
 after(() => {

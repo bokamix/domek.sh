@@ -12,7 +12,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'zb-recipes-'));
 process.env.CCS_HOME = HOME;
 process.env.CCS_NO_DISCOVERY = '1';
-const { loadConfig, DEFAULTS } = await import('../src/config.js');
+const { loadConfig, DEFAULTS } = await import('../src/core/config.js');
 
 const TOP_KEYS = ['$comment', 'command', 'defaults', 'schedules', 'journal', 'mainAgent', 'allowPaidApi'];
 const TASK_KEYS = [

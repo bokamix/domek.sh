@@ -40,8 +40,8 @@ process.env.CCS_AGY_BIN = bin(
   `if (a[0] === 'mcp' && a[1] === 'add') { const f = path.join(process.env.HOME, '.gemini', 'config', 'mcp_config.json'); fs.mkdirSync(path.dirname(f), { recursive: true }); let d = {}; try { d = JSON.parse(fs.readFileSync(f, 'utf8')); } catch {} d.mcpServers = d.mcpServers || {}; const k = a.indexOf('--'); d.mcpServers[a[2]] = { command: a[k + 1], args: a.slice(k + 2) }; fs.writeFileSync(f, JSON.stringify(d, null, 2)); } else process.exit(2);`,
 );
 
-const ca = await import('../src/context-apply.js');
-const { scanContext } = await import('../src/context.js');
+const ca = await import('../src/guards/context-apply.js');
+const { scanContext } = await import('../src/guards/context.js');
 
 const w = (p, t = '') => (fs.mkdirSync(path.dirname(p), { recursive: true }), fs.writeFileSync(p, t));
 let n = 0;

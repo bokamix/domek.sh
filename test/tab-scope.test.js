@@ -150,9 +150,11 @@ test('Inbox scope: closing a conversation and Cmd/Ctrl+1..9 stay on the Inbox’
   assert.equal(z.neighbour(one, `chat:${H}:a1`), null);
 });
 
-test('the page loads the helper before app.js and serve / the PWA ship it', () => {
+test('the page loads the helper via app.js ESM and serve / the PWA ship it', () => {
   const html = fs.readFileSync(new URL('../desktop/renderer/index.html', import.meta.url), 'utf8');
-  assert.ok(html.indexOf('tab-scope.js') > 0 && html.indexOf('tab-scope.js') < html.indexOf('app.js'));
-  assert.match(fs.readFileSync(new URL('../src/serve.js', import.meta.url), 'utf8'), /'\/tab-scope\.js'/);
+  assert.match(html, /<script\s+type="module"\s+src="app\.js"><\/script>/);
+  const app = fs.readFileSync(new URL('../desktop/renderer/app.js', import.meta.url), 'utf8');
+  assert.ok(app.includes("import './tab-scope.js';"));
+  assert.match(fs.readFileSync(new URL('../src/server/serve.js', import.meta.url), 'utf8'), /'\/tab-scope\.js'/);
   assert.match(fs.readFileSync(new URL('../desktop/renderer/pwa/sw.js', import.meta.url), 'utf8'), /'tab-scope\.js'/);
 });

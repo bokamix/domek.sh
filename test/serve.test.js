@@ -7,8 +7,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import WebSocket from 'ws';
-import { projectConfigPath as cfgPathOf } from '../src/migrate.js'; // the config may be in ~/.domek/projects/
-import { projectDataPath as dataPathOf } from '../src/migrate.js'; // the data folder may be in ~/.domek/projects/
+import { readRendererApp } from './_renderer-src.js';
+import { projectConfigPath as cfgPathOf } from '../src/core/migrate.js'; // the config may be in ~/.domek/projects/
+import { projectDataPath as dataPathOf } from '../src/core/migrate.js'; // the data folder may be in ~/.domek/projects/
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ccs-serve-')));
 const fake = path.join(tmp, 'fake-claude.mjs');
@@ -46,11 +47,11 @@ process.env.HERMES_HOME = path.join(tmp, 'hermes-home'); // never the real ~/.he
 process.env.CCS_NO_PTY = '1';
 process.env.CCS_SKILLS_DIR = path.join(tmp, 'skills');
 
-const { Hub } = await import('../src/hub.js');
-const { saveConfig, loadConfig } = await import('../src/config.js');
-const { registerProject, globalConfig, updateGlobalConfig } = await import('../src/registry.js');
-const { listRuns } = await import('../src/store.js');
-const { startServer, checkAuth, isLoopback, hostName, tokenMatches, serveToken, originOk, parseCookies } = await import('../src/serve.js');
+const { Hub } = await import('../src/core/hub.js');
+const { saveConfig, loadConfig } = await import('../src/core/config.js');
+const { registerProject, globalConfig, updateGlobalConfig } = await import('../src/core/registry.js');
+const { listRuns } = await import('../src/core/store.js');
+const { startServer, checkAuth, isLoopback, hostName, tokenMatches, serveToken, originOk, parseCookies } = await import('../src/server/serve.js');
 
 const proj = path.join(tmp, 'proj');
 fs.mkdirSync(proj);
@@ -82,7 +83,7 @@ const api = async (name, args = [], { url = base, headers = AUTH, raw } = {}) =>
   return { status: r.status, body: await r.json().catch(() => null) };
 };
 test('055: API calls are timed, the page reports errors, Diagnostics reads them (token required)', async () => {
-  const diag = await import('../src/diag.js');
+  const diag = await import('../src/server/diag.js');
   diag.initDiag({ proc: 'serve' });
   try {
     assert.equal((await api('snapshot')).status, 200);
@@ -111,7 +112,7 @@ test('approveProject from a phone / proxy: 403 with the message the Approve dial
   const r = await api('approveProject', [proj, 'sig'], { headers: { ...AUTH, 'X-Forwarded-For': '10.0.0.9' } });
   assert.equal(r.status, 403);
   assert.match(r.body.error, /only from a browser on the server machine/);
-  const src = fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'desktop/renderer/app.js'), 'utf8');
+  const src = readRendererApp();
   assert.match(src, /only from a browser on the server machine/); // the dialog's check follows the server's words
 });
 
@@ -230,11 +231,17 @@ test('page and static files are served with the CSP; unknown paths 404', async (
   assert.match(r.headers.get('content-security-policy'), /connect-src 'self'/);
   assert.equal(r.headers.get('x-frame-options'), 'DENY');
   const html = await r.text();
-  assert.match(html, /web-api\.js/);
+  assert.match(html, /<script\s+type="module"\s+src="app\.js"><\/script>/);
   assert.equal((await fetch(`${base}/web-api.js`, { headers: AUTH })).status, 200);
   assert.equal((await fetch(`${base}/app.js`, { headers: AUTH })).status, 200);
+  const ctxRes = await fetch(`${base}/app/ctx.js`, { headers: AUTH });
+  assert.equal(ctxRes.status, 200);
+  assert.match(ctxRes.headers.get('content-type') || '', /text\/javascript/);
+  const helpersRes = await fetch(`${base}/app/helpers.js`, { headers: AUTH });
+  assert.equal(helpersRes.status, 200);
+  assert.match(helpersRes.headers.get('content-type') || '', /text\/javascript/);
   assert.equal((await fetch(`${base}/../package.json`, { headers: AUTH })).status, 404);
-  assert.equal((await fetch(`${base}/src/serve.js`, { headers: AUTH })).status, 404);
+  assert.equal((await fetch(`${base}/src/server/serve.js`, { headers: AUTH })).status, 404);
 });
 
 test('API: snapshot, project, initial (terminal off), unknown method, bad origin, form CSRF', async () => {
@@ -286,7 +293,7 @@ test('API: methods on a folder that is not a project are refused (no engine is c
 });
 
 test('API: run ids are validated before they reach a path; the body is decoded as a whole', async () => {
-  const { saveRun } = await import('../src/store.js');
+  const { saveRun } = await import('../src/core/store.js');
   const t0 = new Date().toISOString();
   // a run file whose content claims another id must not select / delete that other path
   saveRun(proj, { id: 'r-ok', scheduleId: 'a', name: 'Task A', prompt: 'p', startedAt: t0, finishedAt: t0, status: 'success' });
@@ -493,7 +500,7 @@ test('token: 401 page and API, ?token= sets an HttpOnly cookie and moves on to /
 });
 
 test('external sessions over HTTP: token needed, only a registered project, the id validated', async () => {
-  const { encodeClaudeDir, clearExternalCache } = await import('../src/external.js');
+  const { encodeClaudeDir, clearExternalCache } = await import('../src/sessions/external.js');
   clearExternalCache(); // the folder listing is cached for a few seconds (an earlier test listed this project)
   const id = '0b7e3c1a-1111-4222-8333-444455556666';
   const folder = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', encodeClaudeDir(proj));
@@ -514,7 +521,7 @@ test('external sessions over HTTP: token needed, only a registered project, the 
 });
 
 test('047: a sub-agent of an external session over HTTP and of a terminal over the WebSocket – checked like Messages', async () => {
-  const { encodeClaudeDir } = await import('../src/external.js');
+  const { encodeClaudeDir } = await import('../src/sessions/external.js');
   const id = '0b7e3c1a-1111-4222-8333-777788889999';
   const agentId = 'a5555555555555555';
   const folder = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', encodeClaudeDir(proj));

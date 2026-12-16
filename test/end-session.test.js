@@ -47,13 +47,13 @@ process.env.CCS_TERMINAL_IDLE_MS = '0';
 delete process.env.CCS_NO_PTY;
 const SLOW = 45000;
 
-const { loadPty } = await import('../src/terminal.js');
-const { saveConfig } = await import('../src/config.js');
-const { listRuns } = await import('../src/store.js');
-const { Hub } = await import('../src/hub.js');
-const { registerProject } = await import('../src/registry.js');
-const { startServer } = await import('../src/serve.js');
-const { createRemoteTerms } = await import('../src/remote-terms.js');
+const { loadPty } = await import('../src/sessions/terminal.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { listRuns } = await import('../src/core/store.js');
+const { Hub } = await import('../src/core/hub.js');
+const { registerProject } = await import('../src/core/registry.js');
+const { startServer } = await import('../src/server/serve.js');
+const { createRemoteTerms } = await import('../src/sessions/remote-terms.js');
 const data = await import('../src/appdata.js');
 
 const keep = setInterval(() => {}, 1000);

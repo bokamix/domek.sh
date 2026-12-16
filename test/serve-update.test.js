@@ -38,9 +38,9 @@ const archive = path.join(tmp, 'app.tar.gz');
 assert.equal(spawnSync('tar', ['-czf', archive, '-C', path.join(tmp, 'src'), 'cc-scheduler-main']).status, 0);
 fs.writeFileSync(path.join(app, '.zenobot-install.json'), JSON.stringify({ source: archive }));
 
-const { Hub } = await import('../src/hub.js');
-const { startServer } = await import('../src/serve.js');
-const { updateActions } = await import('../src/update-actions.js');
+const { Hub } = await import('../src/core/hub.js');
+const { startServer } = await import('../src/server/serve.js');
+const { updateActions } = await import('../src/server/update-actions.js');
 
 let restarted = 0;
 const TOKEN = 'test-token-update-1234567890';

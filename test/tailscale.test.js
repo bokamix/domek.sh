@@ -57,7 +57,7 @@ const reset = ({ status = RUNNING, serve = {}, mode = '' } = {}) => {
 };
 process.env.CCS_TAILSCALE_BIN = FAKE;
 
-const ts = await import('../src/tailscale.js');
+const ts = await import('../src/server/tailscale.js');
 const PORT = 2137;
 const serveOf = (port, hp = 'box.tail1234.ts.net:443') => ({ TCP: { [hp.split(':')[1]]: { HTTPS: true } }, Web: { [hp]: { Handlers: { '/': { Proxy: `http://127.0.0.1:${port}` } } } } });
 
@@ -170,8 +170,8 @@ test('enableTailscaleServe: Serve off on the tailnet → the admin address, the 
 });
 
 test('HTTP: pairingInfo through zenoblue serve on 127.0.0.1; enableTailscaleServe only from this machine', async () => {
-  const { Hub } = await import('../src/hub.js');
-  const { startServer } = await import('../src/serve.js');
+  const { Hub } = await import('../src/core/hub.js');
+  const { startServer } = await import('../src/server/serve.js');
   const hub = new Hub({ mode: 'serve' }).start();
   const TOKEN = 'tailscale-token-1234567890';
   const srv = await startServer({ hub, host: '127.0.0.1', port: 0, token: TOKEN, localSocket: false });

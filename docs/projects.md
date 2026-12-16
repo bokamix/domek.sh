@@ -127,6 +127,19 @@ default language `auto`.
 
 Set `DOMEK_NO_DISCOVERY=1` to turn discovery off (it also turns off the daily new-version check in the background).
 
+### Pull requests waiting for your review
+
+A project whose folder has a GitHub repository shows a card **Needs your review** while open pull requests ask you (or a
+team you are in) for a review: title, number, author, when it was opened, a link to GitHub and **Review**. The list comes
+from the GitHub CLI on the computer that runs domek.sh (`gh`, signed in with `gh auth login`; found on PATH or in
+Homebrew's folders, `DOMEK_GH_BIN` points to another one) – domek.sh does not read or keep its token. Only the project on
+screen is asked about, at most every 5 minutes; **Refresh** on the card or ⋯ → **Check pull requests** asks now. Nothing
+waiting, no `gh`, not signed in, no GitHub repository or no network: no card (the reason is in the diagnostic log).
+
+**Review** starts a new session of the project's default agent, with the same permissions as any new session. Its first
+message has the pull request's number and address and asks the agent to read it with `gh pr view` / `gh pr diff`, not to
+switch branches in your folder, to tell you its remarks in the conversation and to publish nothing on GitHub until you ask.
+
 ### Project journal
 
 Every project keeps a journal: at most every 3 hours (`journalHours`), and only when something happened since the
@@ -138,7 +151,8 @@ terminals are listed only as a fact: their content is never sent to a model. Ent
 (`.domek/journal.jsonl`); a failed call writes nothing and is retried after the interval. Written by the process
 that runs the project's schedules (`domek serve`, the daemon, the app), never twice. All projects shows the newest
 entry's headline on the project's card. The project's Overview shows the journal as its **Timeline**, under the
-automations and sessions (⋯ → Timeline scrolls to it): days with sticky headers, a *Now* node with what happened since the last entry (and **Update now**), every entry opened to its sources (sessions with one line of their summary – a click opens them –, automation runs with their status, commits with +/− lines), filters (Conversations / Automations / Commits) and older entries loading as you scroll.
+automations and sessions (⋯ → Timeline scrolls to it): days with sticky headers, a *Now* node with what happened since the last entry (and **Update now**), every entry opened to its sources (sessions with one line of their summary – a click opens them –, automation runs with their status, commits with +/− lines), filters (Active / Conversations / Automations / Commits) and older entries loading as you scroll. **Active** shows only what lives now, the same as the left column's list: open
+sessions (also idle and sleeping ones, however long ago they started) and automation runs in progress or waiting for you.
 
 **Build history** (at the end of a short or empty timeline) writes entries for the days before the journal: at most
 the last 30 days, only days with conversations, runs or commits, one model call per day, newest day first, with a

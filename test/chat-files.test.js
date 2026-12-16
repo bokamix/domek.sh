@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { projectDataPath as dataPathOf, projectOutboxPath, projectAbsPath } from '../src/migrate.js'; // the data folder may be in ~/.domek/projects/
+import { projectDataPath as dataPathOf, projectOutboxPath, projectAbsPath } from '../src/core/migrate.js'; // the data folder may be in ~/.domek/projects/
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ccs-chatfiles-')));
 const argvLog = path.join(tmp, 'argv.log');
@@ -86,13 +86,13 @@ process.env.HERMES_HOME = path.join(tmp, 'hermes-home');
 process.env.CCS_NO_PTY = '1';
 process.env.CCS_SKILLS_DIR = path.join(tmp, 'skills');
 
-const chat = await import('../src/chat.js');
-const up = await import('../src/uploads.js');
-const { saveConfig } = await import('../src/config.js');
-const { registerProject } = await import('../src/registry.js');
-const { deleteRun } = await import('../src/store.js');
-const { Hub } = await import('../src/hub.js');
-const { startServer } = await import('../src/serve.js');
+const chat = await import('../src/sessions/chat.js');
+const up = await import('../src/files/uploads.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { registerProject } = await import('../src/core/registry.js');
+const { deleteRun } = await import('../src/core/store.js');
+const { Hub } = await import('../src/core/hub.js');
+const { startServer } = await import('../src/server/serve.js');
 
 const proj = path.join(tmp, 'proj');
 fs.mkdirSync(proj);

@@ -27,9 +27,9 @@ delete process.env.CCS_NO_PTY;
 delete process.env.CCS_SQLITE3_BIN;
 delete process.env.ZENOBLUE_SQLITE3_BIN;
 
-const { breadcrumbName, liveHermesSession, hermesEntries, clarifyQuestions, hermesSessionMessages } = await import('../src/hermes-live.js');
-const { sessionMessages } = await import('../src/chat.js');
-const { loadPty, messagesSource } = await import('../src/terminal.js');
+const { breadcrumbName, liveHermesSession, hermesEntries, clarifyQuestions, hermesSessionMessages } = await import('../src/agents/hermes-live.js');
+const { sessionMessages } = await import('../src/sessions/chat.js');
+const { loadPty, messagesSource } = await import('../src/sessions/terminal.js');
 
 let hasSqlite = false;
 try {
@@ -203,10 +203,10 @@ test('serve: Messages of a live Hermes PTY = its state.db rows with the clarify 
   fs.rmSync(path.join(home, 'state.db-wal'), { force: true });
   fs.rmSync(path.join(home, 'state.db-shm'), { force: true });
   makeDb(ROWS.slice(0, 5)); // the conversation so far; Hermes asks only after the PTY started (below)
-  const { saveConfig } = await import('../src/config.js');
-  const { registerProject } = await import('../src/registry.js');
-  const { Hub } = await import('../src/hub.js');
-  const { startServer } = await import('../src/serve.js');
+  const { saveConfig } = await import('../src/core/config.js');
+  const { registerProject } = await import('../src/core/registry.js');
+  const { Hub } = await import('../src/core/hub.js');
+  const { startServer } = await import('../src/server/serve.js');
   const dir = fs.mkdtempSync(path.join(tmp, 'p-'));
   saveConfig(dir, { schedules: [] });
   registerProject(dir, { approve: true });

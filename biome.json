@@ -1,0 +1,76 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
+  "files": {
+    "ignoreUnknown": true,
+    "includes": [
+      "bin/**",
+      "src/**",
+      "desktop/**",
+      "scripts/**",
+      "test/**",
+      "types/**",
+      "!!**/node_modules",
+      "!!desktop/node_modules",
+      "!!marketing",
+      "!!site",
+      "!!topics",
+      "!!**/.domek",
+      "!!**/.zenoblue",
+      "!!**/.zenobot",
+      "!!**/.cc-scheduler"
+    ]
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 140
+  },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "single",
+      "semicolons": "always"
+    }
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended",
+      "a11y": "off",
+      "style": "off",
+      "complexity": {
+        "noAdjacentSpacesInRegex": "off",
+        "noCommaOperator": "off",
+        "noExtraBooleanCast": "off",
+        "noImportantStyles": "off",
+        "noUselessEscapeInRegex": "off",
+        "noUselessLoneBlockStatements": "off",
+        "noUselessTernary": "off",
+        "useArrowFunction": "off",
+        "useMathMinMax": "off",
+        "useOptionalChain": "off"
+      },
+      "performance": {
+        "useDomNodeTextContent": "off"
+      },
+      "correctness": {
+        "noComponentHookFactories": "off",
+        "noEmptyCharacterClassInRegex": "off",
+        "noUnusedFunctionParameters": "off",
+        "useExhaustiveDependencies": "off",
+        "useHookAtTopLevel": "off"
+      },
+      "suspicious": {
+        "noAssignInExpressions": "off",
+        "noControlCharactersInRegex": "off",
+        "noDuplicateProperties": "off",
+        "noGlobalIsNan": "off",
+        "noMisleadingCharacterClass": "off",
+        "noPrototypeBuiltins": "off",
+        "noRedundantUseStrict": "off",
+        "noTemplateCurlyInString": "off",
+        "useIterableCallbackReturn": "off"
+      }
+    }
+  }
+}

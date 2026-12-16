@@ -47,12 +47,12 @@ process.env.PS1 = '$ ';
 delete process.env.CCS_NO_PTY;
 delete process.env.CCS_TERMINAL_IDLE_MS;
 
-const { loadPty, idleMinutes, trimOutput, createTerminals } = await import('../src/terminal.js');
-const { saveConfig } = await import('../src/config.js');
-const { listRuns, runFile } = await import('../src/store.js');
-const { Hub } = await import('../src/hub.js');
-const { registerProject } = await import('../src/registry.js');
-const { startServer } = await import('../src/serve.js');
+const { loadPty, idleMinutes, trimOutput, createTerminals } = await import('../src/sessions/terminal.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { listRuns, runFile } = await import('../src/core/store.js');
+const { Hub } = await import('../src/core/hub.js');
+const { registerProject } = await import('../src/core/registry.js');
+const { startServer } = await import('../src/server/serve.js');
 
 const keep = setInterval(() => {}, 1000);
 const servers = [];

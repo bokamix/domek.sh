@@ -159,8 +159,9 @@ answer files: `.domek/inputs/<runId>/`.
 with options), *Needs your answer* (questions of runs – a text field, one button per option, or a file from your
 phone/computer, uploaded up to 25 MB), *Approvals*, *Asks you* (a live Claude / Hermes session finished its turn ~2 min
 ago, nobody looked, and its last message asks you something – a question, "which option…", "please confirm…"; a plain
-report like "Done, the tests pass." stays only a "waiting for you" state in Active) and *Missing outputs* (Run again /
-Dismiss). New outputs are not in the Inbox – the run's window shows them. The counter (left column, ☰, the tab title
+report like "Done, the tests pass." stays only a "waiting for you" state in Active) *Missing outputs* (Run again /
+Dismiss) and *Not delivered* (a message of yours that did not reach its agent: Send again to the same conversation, Open
+conversation, Copy, Dismiss – see [Messages sent to agents](data-and-logs.md#messages-sent-to-agents)). New outputs are not in the Inbox – the run's window shows them. The counter (left column, ☰, the tab title
 `(N)`, the PWA badge) counts every item. A run waiting for you is amber ("waiting for you", not an error) in Active, the history and its window,
 which also lists its **Outputs** (delivered ✓ / missing ✗) and **Inputs** (your answers). Outputs and inputs are edited
 in the task editor ("Outputs & inputs"). From a terminal: `domek inbox` lists the items, `domek answer <runId>

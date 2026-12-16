@@ -80,11 +80,11 @@ process.env.HERMES_HOME = path.join(tmp, 'hermes-home');
 process.env.CCS_NO_PTY = '1';
 process.env.CCS_SKILLS_DIR = path.join(tmp, 'skills');
 
-const chat = await import('../src/chat.js');
-const ap = await import('../src/approve.js');
-const { serveApprove } = await import('../src/approve-mcp.js');
-const { saveConfig } = await import('../src/config.js');
-const { deleteRun } = await import('../src/store.js');
+const chat = await import('../src/sessions/chat.js');
+const ap = await import('../src/guards/approve.js');
+const { serveApprove } = await import('../src/mcp/approve-mcp.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { deleteRun } = await import('../src/core/store.js');
 
 const keep = setInterval(() => {}, 1000); // fake claude is unref'd – hold the event loop
 after(async () => {
@@ -283,7 +283,7 @@ test('argv in mode ask: --permission-prompt-tool, --mcp-config (rewritten), --al
   const cfg = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
   assert.equal(cfg.mcpServers.domek.command, process.execPath);
   assert.deepEqual(cfg.mcpServers.domek.args.slice(1), ['--chat', r.chatId]);
-  assert.ok(cfg.mcpServers.domek.args[0].endsWith(path.join('src', 'approve-mcp.js')));
+  assert.ok(cfg.mcpServers.domek.args[0].endsWith(path.join('src', 'mcp', 'approve-mcp.js')));
   // tampered with between messages → rewritten
   fs.writeFileSync(cfgFile, '{"mcpServers":{"domek":{"command":"/bin/evil"}}}');
   assert.equal(chat.chatSend(dir, r.chatId, 'again').ok, true);
@@ -305,9 +305,9 @@ test('argv in mode ask: --permission-prompt-tool, --mcp-config (rewritten), --al
 });
 
 test('full cycle through the domek serve API: chat waits → allow / deny / always → answer; 401/403/foreign chat/bad id', async () => {
-  const { Hub } = await import('../src/hub.js');
-  const { registerProject } = await import('../src/registry.js');
-  const { startServer } = await import('../src/serve.js');
+  const { Hub } = await import('../src/core/hub.js');
+  const { registerProject } = await import('../src/core/registry.js');
+  const { startServer } = await import('../src/server/serve.js');
   const dir = project();
   const other = project();
   registerProject(dir, { approve: true });

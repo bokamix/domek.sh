@@ -26,9 +26,9 @@ fs.writeFileSync(path.join(code, 'package.json'), JSON.stringify({ name: 'zenobl
 fs.writeFileSync(path.join(code, 'src', 'a.js'), 'export const a = 1;\n');
 process.env.CCS_CODE_DIR = code;
 
-const cs = await import('../src/codestamp.js');
-const registry = await import('../src/registry.js');
-const { updateActions } = await import('../src/update-actions.js');
+const cs = await import('../src/server/codestamp.js');
+const registry = await import('../src/core/registry.js');
+const { updateActions } = await import('../src/server/update-actions.js');
 const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'domek.js');
 const kids = new Set();
 after(() => {

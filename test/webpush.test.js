@@ -8,8 +8,8 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { encrypt, vapidAuthorization, generateVapidKeys, pushPayload, createWebPush, b64u, unb64u, subscriptionId } from '../src/webpush.js';
-import { createInboxEvents } from '../src/inbox-events.js';
+import { encrypt, vapidAuthorization, generateVapidKeys, pushPayload, createWebPush, b64u, unb64u, subscriptionId } from '../src/notify/webpush.js';
+import { createInboxEvents } from '../src/notify/inbox-events.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zb-webpush-'));
 
@@ -85,6 +85,10 @@ test('pushPayload: Declarative Web Push (web_push 8030, absolute navigate, app_b
   assert.equal(p.zb.href, ev.href);
   assert.ok(pushPayload(ev, { base: 'https://a.b/', badge: 1 }).length < 3000);
   assert.equal(JSON.parse(pushPayload(ev, {})).app_badge, undefined);
+  // 210 e3: an item with an Assistant ping – the click opens the ping (its #open/ link carries the id)
+  const pinged = JSON.parse(pushPayload({ ...ev, pingHref: '#open/%7B%22ping%22%3A%22p-1%22%7D' }, { base: 'https://a.b/' }));
+  assert.equal(pinged.zb.href, '#open/%7B%22ping%22%3A%22p-1%22%7D');
+  assert.equal(pinged.notification.navigate, 'https://a.b/#open/%7B%22ping%22%3A%22p-1%22%7D');
 });
 
 /** A push service on 127.0.0.1: records requests, answers with the status of `answer(endpointPath)`. */

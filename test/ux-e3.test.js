@@ -16,12 +16,12 @@ process.env.CCS_NO_DISCOVERY = '1';
 process.env.CCS_NO_AUTO_DAEMON = '1';
 after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
 
-const { sessionDisplayName, sessionTitleOf, newSessionTitle } = await import('../src/session.js');
+const { sessionDisplayName, sessionTitleOf, newSessionTitle } = await import('../src/sessions/session.js');
 const { runSummary, liveSessionPrompt } = await import('../src/appdata.js');
-const { projectStats } = await import('../src/hub.js');
-const { saveRun, runFile } = await import('../src/store.js');
-const { saveConfig } = await import('../src/config.js');
-const { buildVerifyInput } = await import('../src/verify.js');
+const { projectStats } = await import('../src/core/hub.js');
+const { saveRun, runFile } = await import('../src/core/store.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { buildVerifyInput } = await import('../src/sessions/verify.js');
 
 const ago = (h) => new Date(Date.now() - h * 3600e3).toISOString();
 

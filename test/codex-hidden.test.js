@@ -14,9 +14,9 @@ process.env.ZENOBLUE_NO_DISCOVERY = '1';
 process.env.ZENOBLUE_CLAUDE_BIN = '/bin/true';
 
 const { ADAPTERS, ADAPTER_IDS, agentList, idList, agentId, isAgentId } = await import('../src/agents/index.js');
-const { normalize, TASK_AGENTS } = await import('../src/config.js');
+const { normalize, TASK_AGENTS } = await import('../src/core/config.js');
 const { FORM_OPTIONS } = await import('../src/appdata.js');
-const { experimentalCodex } = await import('../src/brand.js');
+const { experimentalCodex } = await import('../src/core/brand.js');
 
 test('without the flag Codex is not an agent: registry, lists, form', () => {
   assert.equal(experimentalCodex(), false);

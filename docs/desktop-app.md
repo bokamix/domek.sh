@@ -3,7 +3,7 @@
 The desktop app (`domek app`) and the web UI (`domek serve`) share one layout – a workspace:
 
 - **Left column:** **Inbox** (only what needs you, from all projects: sessions that ask you
-  something, approvals, questions of automation runs, missing outputs – see
+  something, approvals, questions of automation runs, missing outputs, messages that did not arrive – see
   [Outputs, inputs and the Inbox](configuration.md#outputs-inputs-and-the-inbox)), **Needs you**, your projects with
   their live sessions under them (what lives right now in every project: terminals, runs in progress and chats that
   are working, waiting for you, open in a tab here or active in the last `chatActiveMinutes` – with the agent, the
@@ -18,19 +18,73 @@ The desktop app (`domek app`) and the web UI (`domek serve`) share one layout �
 - **Assistant** (168): one chat over all projects and their
   sessions – it lists, searches and summarises them and the projects' journals, and prepares messages to sessions as
   **drafts** you send (or edit, or cancel) with a click; nothing goes to a session by itself. A pinned **Assistant**
-  card sits on top of the Inbox (desktop and phone) and opens its chat (the ordinary chat view, titled *Assistant*,
-  with a strip: what it is, **New conversation**, and a note when it runs on Claude Code instead of your main agent).
+  card sits on top of the Inbox (desktop and phone) and opens its conversation, titled *Assistant*,
+  with a strip: what it is, **New conversation**, and a note when it runs on another agent than the one it should (with the reason).
+  **Which agent** (223 e2): *New conversation* and *What next?* run on the agent picked last – kept by the server
+  (`assistant-agent.json` in the Assistant's data folder), so the Mac and the phone share it; before the first pick the
+  global main agent, else Claude Code. The arrow next to *New conversation* (the strip, the + at the Inbox, the panel's
+  empty conversation, the ⋯ menu) opens the list: an agent that is not installed leads to *Install…*, one that cannot be
+  the Assistant here is grey with the reason ([which and why](mcp.md#agents-driving-domeksh-domek-mcp)). The agent of a
+  conversation does not change, and the daily reset keeps it. Its name shows in the head and its letter in the list under
+  the Inbox as soon as one of the conversations is not Claude's.
+  Since 223 a conversation is a **live session** in the Assistant's folder, with the same **Terminal | Messages** switch as
+  a project's session: it opens in Messages (with the strip and the drafts; the view picked is kept per window), and in
+  Terminal a line *N drafts wait for your OK – Review* leads back to them. Permission questions, the agent's questions,
+  messages sent while it works, *Not delivered*, sleep after `terminalIdleMinutes` and waking work as in a project. The
+  panel and the phone read and write the same live session; with `domek serve` running the desktop app opens it there.
+  After the app or the server stopped under it the conversation resumes; one closed with × stays closed. The first
+  start may show the agent's question whether you trust this folder (Claude Code, Antigravity): Messages says so, only Terminal answers it, and a
+  message is not sent meanwhile (its Enter would answer "Yes"). Conversations from before 223 and a server without
+  `node-pty` keep the chat view (one `claude -p` per message).
   Its drafts are cards in the Inbox (*From the Assistant*) and above the Assistant's field: where it goes (project ›
   session, or a new session), the text, **Send** / **Edit** (in place; Cmd/Ctrl+Enter sends, Esc drops the edit) /
   **Cancel**, and the state – sending, sent (Open session), cancelled, not sent (the error + Retry), interrupted.
   Waiting drafts count in the Inbox counter (left column, the phone's tab bar, the window title). A message sent from
   a draft is marked *from Assistant* in its session's chat (a live terminal cannot carry the mark). New drafts show at
   once: the app and `domek serve` watch the drafts folder (`src/assistant-watch.js`) and refresh the page. Attachments
-  are off in the Assistant's chat for now. The number of waiting
-  drafts is `assistantDrafts` next to the Inbox counter. API (desktop IPC and `domek serve`): `assistantOpen({ fresh? })`
-  → `{ dir, chatId }` for the chat view, `assistantDrafts({ all? })` (also `dir` / `chatId` of the current
-  conversation, without starting one), `assistantDraftApprove(id, { text | answers }?)`,
+  are off in the Assistant's conversation for now. The number of waiting
+  drafts is `assistantDrafts` next to the Inbox counter. API (desktop IPC and `domek serve`): `assistantOpen({ fresh?, agent? })`
+  → `{ dir, chatId, agent, pty? }` (`pty`: its terminal – without it the chat view), `assistantDrafts({ all? })` (also `dir` / `chatId` of the current
+  conversation, without starting one, and with terminals `agents` / `agent` – the list and the next one), `assistantDraftApprove(id, { text | answers }?)`,
   `assistantDraftEdit(id, …)`, `assistantDraftReject(id)`. Details: [the Assistant](mcp.md#agents-driving-domeksh-domek-mcp).
+- **Assistant pings and quick replies** (210, backend): every Inbox item
+  that needs you (an approval, a question, an automation's request, a session whose last message asks something – not
+  a plain "done", not "signed out", not paid API) becomes one **ping** for the Assistant: project, session, agent,
+  kind, a 1–2 sentence summary (written once by the small model – the journal's `journalModel`, haiku by default;
+  without Claude Code the question's own text), quick replies (Approve / Deny, the question's options, or up to 3
+  answers the model proposes for a session that waits) and a state (open · answered · dismissed). Pings live in
+  `~/.domek/assistant/` (the Assistant's data folder, `pings/<id>.json`, one per Inbox item – the app and `domek serve`
+  never make two); a ping closes by itself when its item leaves the Inbox (answered in the terminal, session ended).
+  A quick reply is your click, so it goes straight to the session with the Inbox's own calls – no draft.
+  The panel's conversation is reset at its first open after 4:00 of a new day or after 40 of your messages: the old
+  conversation is ended and stays in the history; the new one starts fresh – nothing is carried over (the short memory
+  of the first version was removed, 2026-12-15; an old `~/.domek/assistant/memory.md` is no longer read). API (desktop IPC and `domek serve`): `assistantPings({ limit?, openOnly? })`,
+  `assistantPingReply({ pingId, choice | text })`, `assistantPingDismiss(pingId)`;
+  `assistantOpen()` answers `reset` / `previousChatId` when it reset the conversation.
+- **Assistant panel** (210 e2): a column on the right of the window, in every view (projects, sessions, Inbox),
+  toggled with the ✨ button at the right end of the tab bar or **⌘J** (Ctrl+J); its width is dragged on its left edge
+  (double click: default), open / width remembered per browser (`zb.ap`, `zb.apW`). From the top: the **pings** (open
+  ones first: kind, time, "*project · session* wants something from you", the summary, quick-reply buttons – a click
+  sends at once –, *Your own answer…* when the item takes text, **Go to chat** – the same window a click in the Inbox
+  opens – and **Dismiss**; answered / dismissed ones folded under *Earlier*, greyed, with *answered*, *answered
+  elsewhere* or *dismissed*), then the **conversation** with the Assistant (the same conversation as its chat tab,
+  drawn with the chat's renderer; its drafts Send / Edit / Cancel above the field; ↗ opens it in a tab). Opening the
+  panel calls `assistantOpen()`; after a reset a thin *New day – fresh conversation* line shows.
+  Closed panel: a dot with the
+  number of open pings on its button and, for a new ping, a quiet toast at the right edge (one line; a click opens
+  the panel; no sound). With the Files panel open, opening one of them in a window where the main area would drop below
+  ~480 px hides the other (a toast says so; the one opened last stays). Also in the ⌘K palette: *Toggle Assistant panel*.
+  **Phones and windows ≤ 900 px** (210 e3): a round ✨ bubble at the bottom right with the number of open pings – above
+  the tab bar (085) or a session's field, hidden while the keyboard, a dialog, the drawer or the Files view is up. A tap
+  opens the same panel as a **sheet from the bottom** (almost the full height; it shrinks with the keyboard): the same
+  pings, quick replies, Go to chat, Dismiss, Earlier and conversation. It closes with ×, a tap above it, a drag
+  down on its handle / header, Esc, and the phone's Back (one entry of the back stack, 017/074; not in an iPhone
+  home-screen app, which has no Back). A new ping while it is closed: a one-line speech bubble by the ✨ for ~5 s (a tap
+  opens the sheet at that ping). **Notifications** (091 in the page / the desktop app's, 092 Web Push) of an item that
+  has a ping open the panel / sheet with that ping highlighted (`#open/{…target, "ping": id}`); a ping already answered
+  or dismissed – or no Assistant on that device – opens the item's window as before. Offline (153): the last pings stay
+  readable (kept on the device with `assistantPings`), their buttons are off with "Offline".
+  Code: `desktop/renderer/app/assistant-panel.js`, `styles/09-assistant-panel.css`.
 - **Inbox automations** (173 e2): the Inbox has its own **Automations** card (under the Assistant's card, above the
   timeline) – the same card as a project's Overview: New automation (the form), the switch, ▶, the last runs, the
   automation's window and its runs. They run in the Assistant's folder (`~/.domek/assistant`, never listed under
@@ -55,13 +109,22 @@ The desktop app (`domek app`) and the web UI (`domek serve`) share one layout �
   On a phone the tab bar has **Projects** (its start: Needs you · Working now · Done recently), **Inbox** and **New**.
 - **Windows in tabs:** the first tab is the **Overview** of the selected project; every chat, terminal (Claude Code,
   Hermes Agent or a shell), run and the Inbox opens as a full window in its own tab – never twice. A tab keeps its
-  state while you switch (the terminal is not redrawn, the chat keeps its scroll and draft). × closes the window
-  only: a chat or a terminal keeps running and stays in Active (End session ends it). The open tabs come back after
-  a reload. `Cmd/Ctrl+1…9` switch tabs, `Cmd/Ctrl+W` closes one (in a browser tab the browser may keep these keys),
+  state while you switch (the terminal is not redrawn, the chat keeps its scroll and draft). A live session's tab
+  is the session: × on the tab (or in the left column) ends it – right away when it is idle, with a choice (Keep in
+  background / End session) while the agent works or waits; it stays in the history with Continue. `Cmd/Ctrl+W` and
+  the middle click only hide a live session's tab (as Keep in background) and close any other tab. The open tabs
+  come back after a reload. `Cmd/Ctrl+1…9` switch tabs (in a browser tab the browser may keep these keys),
   `+` starts a New session. A window whose agent is working glows blue; one waiting for you glows amber.
+- **No automations yet** (217): the Automations card is one sentence and up to 4 examples (`src/appdata/examples.js`; some
+  come from [recipes/](../recipes/README.md)), and on a project's Overview it sits under Sessions. A click on an example
+  opens the New automation form filled in – nothing is saved or run until **Save**. *Review open pull requests* is
+  offered only in a repository with a github.com remote and the `gh` command installed; a folder without git gets examples
+  about files. **With Claude** in the form of a new automation hands what is filled in to a session that finishes it with
+  you (not in the Inbox). After the first automation is added the card stays in place and moves above Sessions the next
+  time you open the project.
 - **Overview:** **Automations** (each with its schedule, agent, next run, the last runs as dots – click one to open
   that run – and Run now / ✎ / ⧉ / 🗑 / the switch), **Sessions** (chats, terminals and sessions started outside
-  domek.sh; live ones on top) and a folded **All activity** (the full timeline with a filter).
+  domek.sh; live ones on top – also a `claude` open in another terminal, see [install.md](install.md)) and a folded **All activity** (the full timeline with a filter).
 - **Side panel** (▥ at the right of the tab bar; the project of the active tab): **Files** – the project's folder
   tree (folders open on a click, `node_modules` only on a click, hidden files dimmed, git marks `M A D R U ?` next to a
   file and a dot on a folder with changes inside; right click / ⋯: Reveal in Finder (a folder: Open in Finder) in the
@@ -77,6 +140,11 @@ The desktop app (`domek app`) and the web UI (`domek serve`) share one layout �
   top bar lists the open windows; a window is full screen and ‹ Back / a swipe from the left edge returns to the
   Overview (the window stays open). **Files** in the top bar opens the side panel as a full-screen view; a file's
   preview opens over it and ‹ Back returns to the tree.
+- **Links from an agent** (Terminal and Messages): a web address opens in the default browser; the path of an existing
+  file (`/…`, `~/…`, `src/…`, also with `:12`) opens its preview, a folder opens in Finder (desktop app). A file outside
+  the project opens only when this session named or printed its path, and never when it looks like a secret (`.ssh`,
+  `.env`, `*key*`…). In the desktop app **Open in default app** hands documents, pictures and media to the system;
+  scripts, programs, HTML and SVG can only be revealed in Finder.
 - **+ Add folder** (`a`) is a folder search: with an empty field it lists **Recent** projects and **Suggested
   projects** (folders in your home folder with `.git`, `package.json`, `CLAUDE.md` or `domek.json`, not added yet);
   typing a name searches all folders of `$HOME` (matching letters highlighted, tags *project* / *domek.json* /

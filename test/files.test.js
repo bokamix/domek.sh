@@ -21,11 +21,11 @@ process.env.CCS_SKILLS_DIR = path.join(tmp, 'skills');
 process.env.GIT_CONFIG_GLOBAL = '/dev/null';
 process.env.GIT_CONFIG_NOSYSTEM = '1';
 
-const files = await import('../src/files.js');
-const { saveConfig } = await import('../src/config.js');
-const { registerProject } = await import('../src/registry.js');
-const { Hub } = await import('../src/hub.js');
-const { startServer } = await import('../src/serve.js');
+const files = await import('../src/files/files.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { registerProject } = await import('../src/core/registry.js');
+const { Hub } = await import('../src/core/hub.js');
+const { startServer } = await import('../src/server/serve.js');
 
 const repo = path.join(tmp, 'repo');
 const proj = path.join(repo, 'app'); // the project is a subfolder of the repo

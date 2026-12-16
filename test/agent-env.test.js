@@ -46,10 +46,10 @@ const PARENT = {
 };
 Object.assign(process.env, PARENT, { ANTHROPIC_BASE_URL: 'http://127.0.0.1:1/test' });
 
-const { cleanAgentEnv, parentSessionVar } = await import('../src/agent-env.js');
-const { Engine } = await import('../src/engine.js');
-const { saveConfig } = await import('../src/config.js');
-const { createTerminals, loadPty } = await import('../src/terminal.js');
+const { cleanAgentEnv, parentSessionVar } = await import('../src/agents/agent-env.js');
+const { Engine } = await import('../src/core/engine.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { createTerminals, loadPty } = await import('../src/sessions/terminal.js');
 
 const keep = setInterval(() => {}, 1000); // claude is unref'd: keep the event loop alive while waiting for it
 after(() => clearInterval(keep));

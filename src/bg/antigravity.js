@@ -21,7 +21,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { envVar } from '../brand.js';
+import { envVar } from '../core/brand.js';
 import { fold, settle } from './core.js';
 
 /** agy's folder – the same as antigravity-live.js agyHome (not imported: that module imports the chat, which imports this). */

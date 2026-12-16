@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { projectConfigPath as cfgPathOf } from '../src/migrate.js'; // the config may be in ~/.domek/projects/
+import { projectConfigPath as cfgPathOf } from '../src/core/migrate.js'; // the config may be in ~/.domek/projects/
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ccs-billing-')));
 const mode = path.join(tmp, 'fake-mode');
@@ -57,12 +57,12 @@ delete process.env.CLAUDE_CODE_USE_BEDROCK;
 delete process.env.CLAUDE_CODE_USE_VERTEX;
 delete process.env.CLAUDE_CODE_USE_FOUNDRY;
 
-const B = await import('../src/billing.js');
-const { Engine } = await import('../src/engine.js');
-const { saveConfig, loadConfig } = await import('../src/config.js');
-const { listRuns } = await import('../src/store.js');
-const { runVerdict, failureStreak, NOT_COUNTED, transientClass } = await import('../src/autostate.js');
-const registry = await import('../src/registry.js');
+const B = await import('../src/core/billing.js');
+const { Engine } = await import('../src/core/engine.js');
+const { saveConfig, loadConfig } = await import('../src/core/config.js');
+const { listRuns } = await import('../src/core/store.js');
+const { runVerdict, failureStreak, NOT_COUNTED, transientClass } = await import('../src/core/autostate.js');
+const registry = await import('../src/core/registry.js');
 const { runSummary } = await import('../src/appdata.js');
 
 function project(extra = {}) {

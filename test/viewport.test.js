@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
+import { readRendererCss } from './_renderer-src.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ctx = {};
@@ -51,7 +52,7 @@ const { uaInfo } = ctx.zbViewport;
 test('086: page 100vh in standalone only, the e1/e2 switches gone', () => {
   const api = ctx.zbViewport;
   for (const k of ['pwaGap', 'EXPERIMENTS', 'expOf', 'setExperiment', 'setGapFix', 'gap', 'experiment']) assert.equal(api[k], undefined, k);
-  const css = fs.readFileSync(path.join(root, 'desktop/renderer/style.css'), 'utf8');
+  const css = readRendererCss(root);
   assert.match(css, /html\.pwa-full, html\.pwa-full body \{ height: 100vh; \}/);
   assert.match(css, /html\.pwa-full body \{ padding-bottom: max\(0px, calc\(100vh - 100dvh\)\); \}/);
   assert.doesNotMatch(css, /pwa-gap|pwa-exp/);
@@ -94,7 +95,7 @@ test('145 scrollLine: time, what, from→to, height, who, finger – numbers and
   assert.equal(scrollLine({ at, what: 'main-render', from: 500, to: 500, h0: 2500, h: 2575 }), '12:03:04.512 main-render 500→500 h 2500→2575');
 });
 test('145 CSS: #main and #detail keep their scroll to themselves, the standalone page has no rubber band', () => {
-  const css = fs.readFileSync(path.join(root, 'desktop/renderer/style.css'), 'utf8');
+  const css = readRendererCss(root);
   assert.match(css, /#main, #detail \{ overscroll-behavior-y: contain; \}/);
   assert.match(css, /html\.pwa-full, html\.pwa-full body \{ overscroll-behavior-y: none; \}/);
   const js = fs.readFileSync(path.join(root, 'desktop/renderer/viewport.js'), 'utf8');

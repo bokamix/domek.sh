@@ -1,3 +1,4 @@
+// @ts-check
 // background work of an agent session – one model of a task and one state machine for every harness.
 // Pure functions, no files: an adapter (src/bg/claude.js, later Hermes / Antigravity) turns what its harness writes into
 // events, `fold` replays them in source order (seq) and `settle` decides what a task without an end is.
@@ -74,10 +75,10 @@ export function reduce(task, ev, harness = null) {
     if (ev.alias) task.aliases.push(ev.alias);
     return task;
   }
-  const why = `${ev.type}${ev.status ? `:${ev.status}` : ''}@${ev.seq ?? '?'}`;
+  const why = `${ev.type}${/** @type {{ status?: string }} */ (ev).status ? `:${/** @type {{ status?: string }} */ (ev).status}` : ''}@${ev.seq ?? '?'}`;
   if (ev.alias && !task.aliases.includes(ev.alias)) task.aliases.push(ev.alias);
   if (ev.at) task.lastSignalAt = ev.at;
-  if (ev.outputFile) task.outputFile = ev.outputFile;
+  if (/** @type {{ outputFile?: string | null }} */ (ev).outputFile) task.outputFile = /** @type {{ outputFile?: string | null }} */ (ev).outputFile;
   switch (ev.type) {
     case 'start':
       return task; // a second start of the same task: only its alias
@@ -121,7 +122,8 @@ export function reduce(task, ev, harness = null) {
  * @returns {Map<string, BgTask>}
  */
 export function fold(events, harness = null) {
-  const list = (events || []).map((e, i) => [e, i]).sort((a, b) => (a[0].seq ?? 0) - (b[0].seq ?? 0) || a[1] - b[1]);
+  /** @type {Array<[BgEvent, number]>} */
+  const list = (events || []).map((e, i) => /** @type {[BgEvent, number]} */ ([e, i])).sort((a, b) => (a[0].seq ?? 0) - (b[0].seq ?? 0) || a[1] - b[1]);
   const tasks = new Map();
   for (const [ev] of list) {
     if (!ev || ev.taskId == null) continue;

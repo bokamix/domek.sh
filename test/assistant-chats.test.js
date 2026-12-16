@@ -40,11 +40,11 @@ Object.assign(process.env, {
 });
 for (const k of ['CCS_MCP_DEPTH', 'DOMEK_MCP_DEPTH', 'ZENOBLUE_MCP_DEPTH', 'DOMEK_ASSISTANT', 'CCS_ASSISTANT', 'ZENOBLUE_ASSISTANT', 'ZENOBOT_ASSISTANT']) delete process.env[k];
 
-const { saveConfig } = await import('../src/config.js');
-const { registerProject } = await import('../src/registry.js');
-const { readRun, saveRun } = await import('../src/store.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { registerProject } = await import('../src/core/registry.js');
+const { readRun, saveRun } = await import('../src/core/store.js');
 const data = await import('../src/appdata.js');
-const A = await import('../src/assistant.js');
+const A = await import('../src/sessions/assistant.js');
 
 const keep = setInterval(() => {}, 1000);
 const closers = [];
@@ -159,7 +159,7 @@ test('177: an ended conversation leaves the list (even in a tab, even with Show 
 });
 
 test('activeView: the Assistant has its own list – never in Active or Recent', async () => {
-  const { Hub } = await import('../src/hub.js');
+  const { Hub } = await import('../src/core/hub.js');
   const hub = new Hub({ mode: 'serve' }).start();
   closers.push(async () => hub.stop());
   const v = data.activeView(hub, [], new Date(), {});
@@ -196,8 +196,8 @@ test('177: ending the current conversation → the Inbox card takes the newest o
 });
 
 test('serve API: assistantChats lists them, assistantOpen({ chatId }) opens one', async () => {
-  const { Hub } = await import('../src/hub.js');
-  const { startServer } = await import('../src/serve.js');
+  const { Hub } = await import('../src/core/hub.js');
+  const { startServer } = await import('../src/server/serve.js');
   const hub = new Hub({ mode: 'serve' }).start();
   const TOKEN = 'assistant-chats-token-1234567890';
   const srv = await startServer({ hub, host: '127.0.0.1', port: 0, token: TOKEN });

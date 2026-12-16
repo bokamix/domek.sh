@@ -45,9 +45,9 @@ process.env.CCS_SKILLS_DIR = path.join(tmp, 'skills');
 process.env.SHELL = '/bin/sh';
 delete process.env.CCS_NO_PTY;
 
-const { loadPty } = await import('../src/terminal.js');
-const { saveConfig } = await import('../src/config.js');
-const { listRuns } = await import('../src/store.js');
+const { loadPty } = await import('../src/sessions/terminal.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { listRuns } = await import('../src/core/store.js');
 
 const keep = setInterval(() => {}, 1000);
 after(() => {
@@ -56,9 +56,9 @@ after(() => {
 });
 
 test('zenobot serve: New session → Terminal runs in a PTY, lands in the history and gets its summary', { skip: loadPty() ? false : 'node-pty not available' }, async () => {
-  const { Hub } = await import('../src/hub.js');
-  const { registerProject } = await import('../src/registry.js');
-  const { startServer } = await import('../src/serve.js');
+  const { Hub } = await import('../src/core/hub.js');
+  const { registerProject } = await import('../src/core/registry.js');
+  const { startServer } = await import('../src/server/serve.js');
   const dir = fs.mkdtempSync(path.join(tmp, 'p-'));
   saveConfig(dir, { schedules: [] });
   registerProject(dir, { approve: true });

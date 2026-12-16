@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { projectConfigPath as cfgPathOf } from '../src/migrate.js'; // the config may be in ~/.domek/projects/
+import { projectConfigPath as cfgPathOf } from '../src/core/migrate.js'; // the config may be in ~/.domek/projects/
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zb-sec-agent-')));
 const argvLog = path.join(tmp, 'argv.log');
@@ -28,11 +28,11 @@ const env = {
 Object.assign(process.env, env);
 fs.mkdirSync(env.CLAUDE_CONFIG_DIR, { recursive: true });
 
-const registry = await import('../src/registry.js');
-const config = await import('../src/config.js');
-const { Engine } = await import('../src/engine.js');
-const { approvalView, approvalLines } = await import('../src/approval-view.js');
-const { installProject } = await import('../src/control-mcp.js');
+const registry = await import('../src/core/registry.js');
+const config = await import('../src/core/config.js');
+const { Engine } = await import('../src/core/engine.js');
+const { approvalView, approvalLines } = await import('../src/guards/approval-view.js');
+const { installProject } = await import('../src/mcp/control-mcp.js');
 
 const keep = setInterval(() => {}, 1000);
 after(() => {
@@ -168,7 +168,7 @@ test('the window shows a hook value whole (no cut before the signed part); a sho
 });
 
 test('Add folder in the app: a folder with only hooks gets an empty domek.json and waits; after approval it runs', async () => {
-  const { Hub } = await import('../src/hub.js');
+  const { Hub } = await import('../src/core/hub.js');
   const appdata = await import('../src/appdata.js');
   const hub = new Hub({ mode: 'serve' });
   const P = mkProject(null);

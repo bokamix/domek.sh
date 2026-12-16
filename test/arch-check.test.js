@@ -8,11 +8,13 @@ import { spawnSync } from 'node:child_process';
 
 import {
   DEFAULT_MAX_LINES,
+  MAX_SRC_ROOT_FILES,
   REPO_ROOT,
   checkCycles,
   checkElectronSecurity,
   checkFileSizes,
   checkIndexHtmlScripts,
+  checkSrcLayout,
   checkStaticHygiene,
   checkSyntax,
   checkWindowCcsParity,
@@ -89,15 +91,21 @@ function makeFixture(overrides = {}) {
     'desktop/renderer/index.html': [
       '<!doctype html>',
       '<html>',
+      '  <head>',
+      '    <link rel="stylesheet" href="style.css" />',
+      '  </head>',
       '  <body>',
       '    <script src="../node_modules/@xterm/xterm/lib/xterm.js"></script>',
-      '    <script src="web-api.js"></script>',
-      '    <script src="app.js"></script>',
+      '    <script type="module" src="app.js"></script>',
       '  </body>',
       '</html>',
       '',
     ].join('\n'),
-    'desktop/renderer/app.js': 'window.appReady = true;\n',
+    'desktop/renderer/style.css': "@import url('./styles/01-base.css');\n",
+    'desktop/renderer/styles/01-base.css': 'body { margin: 0; }\n',
+    'desktop/renderer/app.js': "import './web-api.js';\nimport './app/ctx.js';\nwindow.appReady = true;\n",
+    'desktop/renderer/app/ctx.js': 'export const ctx = {};\n',
+    'desktop/renderer/pwa/sw.js': "const SHELL = new Set(['', 'index.html', 'app.js', 'web-api.js', 'app/ctx.js']);\n",
   };
 
   const files = { ...defaults, ...overrides };
@@ -120,14 +128,14 @@ const FIXTURE_OPTS = {
 };
 
 describe('scripts/arch-check.mjs', () => {
-  test('passes on the real repository with 0 errors across all 7 checks', async () => {
+  test('passes on the real repository with 0 errors across all 8 checks', async () => {
     const report = await runArchCheck({ root: REPO_ROOT });
     assert.equal(report.ok, true, JSON.stringify(report.checks.filter((c) => !c.ok), null, 2));
     assert.equal(report.errorCount, 0);
-    assert.equal(report.checks.length, 7);
+    assert.equal(report.checks.length, 8);
     assert.deepEqual(
       report.checks.map((c) => c.id),
-      ['syntax', 'cycles', 'file-size', 'window-ccs', 'index-scripts', 'electron-security', 'hygiene'],
+      ['syntax', 'cycles', 'file-size', 'src-layout', 'window-ccs', 'index-scripts', 'electron-security', 'hygiene'],
     );
   });
 
@@ -189,6 +197,32 @@ describe('scripts/arch-check.mjs', () => {
     assert.equal(allowed.ok, true);
   });
 
+  test('detects too many top-level files in src/ root (MAX_SRC_ROOT_FILES)', () => {
+    const okDir = makeFixture({
+      'src/core/x.js': 'export const x = 1;\n',
+      'src/core/y.js': 'export const y = 2;\n',
+    });
+    const okRes = checkSrcLayout(okDir);
+    assert.equal(okRes.ok, true);
+    assert.equal(okRes.meta.rootFilesCount, 2);
+
+    const extra = {};
+    for (let i = 0; i < MAX_SRC_ROOT_FILES + 1; i++) {
+      extra[`src/flat-${i}.js`] = `export const f${i} = ${i};\n`;
+    }
+    const flatDir = makeFixture(extra);
+    const failRes = checkSrcLayout(flatDir);
+    assert.equal(failRes.ok, false);
+    assert.equal(failRes.errors.length, 1);
+    assert.match(failRes.errors[0], /top-level files in src\/ \(cap: 5\)/);
+
+    // 224: the named 0.3.0 stubs do not count – as long as they stay stubs
+    const stub = checkSrcLayout(makeFixture({ 'src/io-mcp.js': 'export {};\n' }));
+    assert.deepEqual([stub.ok, stub.meta.rootFilesCount], [true, okRes.meta.rootFilesCount]);
+    const grown = checkSrcLayout(makeFixture({ 'src/io-mcp.js': 'export {};\n'.repeat(40) }));
+    assert.match(grown.errors[0], /src\/io-mcp\.js: 40 lines/);
+  });
+
   test('detects window.ccs drift between preload.cjs, web-api.js, and types/window-ccs.d.ts', () => {
     // 1. Undocumented method added only to preload.cjs and missing from types
     const dir1 = makeFixture({
@@ -235,7 +269,7 @@ describe('scripts/arch-check.mjs', () => {
     assert.ok(res2.errors.some((e) => e.includes('deadMethod')));
   });
 
-  test('detects missing or duplicate <script src> in desktop/renderer/index.html', () => {
+  test('detects missing or duplicate <script src> and non-module app.js in desktop/renderer/index.html', () => {
     const dir = makeFixture({
       'desktop/renderer/index.html': [
         '<!doctype html>',
@@ -251,9 +285,38 @@ describe('scripts/arch-check.mjs', () => {
     });
     const res = checkIndexHtmlScripts(dir);
     assert.equal(res.ok, false);
-    assert.equal(res.errors.length, 2);
+    assert.equal(res.errors.length, 3);
     assert.ok(res.errors.some((e) => e.includes('Duplicate') && e.includes('web-api.js')));
     assert.ok(res.errors.some((e) => e.includes('Missing') && e.includes('does-not-exist.js')));
+    assert.ok(res.errors.some((e) => e.includes('type="module"') && e.includes('app.js')));
+  });
+
+  test('detects missing ESM imports and imports omitted from sw.js SHELL', () => {
+    const dir = makeFixture({
+      'desktop/renderer/app.js': "import './web-api.js';\nimport './app/ctx.js';\nimport './app/missing.js';\n",
+      'desktop/renderer/pwa/sw.js': "const SHELL = new Set(['', 'index.html', 'app.js', 'web-api.js']);\n",
+    });
+    const res = checkIndexHtmlScripts(dir);
+    assert.equal(res.ok, false);
+    assert.ok(res.errors.some((e) => e.includes('Missing ESM import') && e.includes('./app/missing.js')));
+    assert.ok(res.errors.some((e) => e.includes('app/ctx.js') && e.includes('sw.js')));
+  });
+
+  test('detects missing or duplicate CSS @import in desktop/renderer/style.css', () => {
+    const dir = makeFixture({
+      'desktop/renderer/style.css': [
+        "/* @import url('./styles/commented-out.css'); */",
+        "@import url('./styles/01-base.css');",
+        "@import url('./styles/01-base.css');",
+        "@import url('./styles/missing.css');",
+        '',
+      ].join('\n'),
+    });
+    const res = checkIndexHtmlScripts(dir);
+    assert.equal(res.ok, false);
+    assert.equal(res.errors.length, 2);
+    assert.ok(res.errors.some((e) => e.includes('Duplicate') && e.includes('01-base.css')));
+    assert.ok(res.errors.some((e) => e.includes('Missing') && e.includes('missing.css')));
   });
 
   test('detects weakened Electron webPreferences security invariants', () => {
@@ -294,7 +357,7 @@ describe('scripts/arch-check.mjs', () => {
     assert.equal(okJson.status, 0, okJson.stderr);
     const parsed = JSON.parse(okJson.stdout);
     assert.equal(parsed.ok, true);
-    assert.equal(parsed.checks.length, 7);
+    assert.equal(parsed.checks.length, 8);
 
     const help = spawnSync(process.execPath, [SCRIPT, '--help'], { encoding: 'utf8' });
     assert.equal(help.status, 0);

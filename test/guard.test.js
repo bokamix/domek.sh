@@ -20,14 +20,14 @@ process.env.CCS_NO_PTY = '1';
 process.env.CLAUDE_CONFIG_DIR ||= path.join(tmp, 'claude-config');
 process.env.FAKE_DEFER_LOG = path.join(tmp, 'fake.log');
 
-const { checkCommand, guardToolCall } = await import('../src/guard-commands.js');
-const { snapshotAgentFiles, restoreAgentFiles, guardAfter } = await import('../src/guard-files.js');
-const rs = await import('../src/run-settings.js');
-const { hookOutput } = await import('../src/defer-hook.js');
-const { saveConfig, loadConfig } = await import('../src/config.js');
-const { registerProject, commandSignature, homeDir } = await import('../src/registry.js');
-const { listRuns } = await import('../src/store.js');
-const { Hub } = await import('../src/hub.js');
+const { checkCommand, guardToolCall } = await import('../src/guards/guard-commands.js');
+const { snapshotAgentFiles, restoreAgentFiles, guardAfter } = await import('../src/guards/guard-files.js');
+const rs = await import('../src/guards/run-settings.js');
+const { hookOutput } = await import('../src/guards/defer-hook.js');
+const { saveConfig, loadConfig } = await import('../src/core/config.js');
+const { registerProject, commandSignature, homeDir } = await import('../src/core/registry.js');
+const { listRuns } = await import('../src/core/store.js');
+const { Hub } = await import('../src/core/hub.js');
 
 const keep = setInterval(() => {}, 1000);
 after(() => {

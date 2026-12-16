@@ -198,6 +198,7 @@
       case 'formOptions':
       case 'sessionAgents':
       case 'chatOptions':
+      case 'assistantPings': // 210 e3: the Assistant's last pings (offline: readable, not answerable)
         return `c:${name}`;
       case 'project':
         return `c:project:${args[0]}`;

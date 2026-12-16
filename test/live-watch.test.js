@@ -1,7 +1,7 @@
 // 151: the server's cheap watch over what no engine event tells (terminal states, the Inbox's items)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { termsSig, inboxSig, startLiveWatch, WORKING_MS } from '../src/live-watch.js';
+import { termsSig, inboxSig, startLiveWatch, WORKING_MS } from '../src/sessions/live-watch.js';
 
 test('termsSig: working turns into idle after the quiet time; clocks alone change nothing', () => {
   const t = 1_000_000;

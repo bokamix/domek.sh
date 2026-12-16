@@ -12,10 +12,10 @@ process.env.CCS_HOME = path.join(tmp, 'home');
 process.env.CCS_NO_DISCOVERY = '1';
 process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude');
 
-const { fromClaudeTranscript } = await import('../src/session.js');
-const { chatEntries } = await import('../src/chat.js');
-const { transcriptLines } = await import('../src/transcript.js');
-const { plainEntries } = await import('../src/session-mcp.js');
+const { fromClaudeTranscript } = await import('../src/sessions/session.js');
+const { chatEntries } = await import('../src/sessions/chat.js');
+const { transcriptLines } = await import('../src/sessions/transcript.js');
+const { plainEntries } = await import('../src/mcp/session-mcp.js');
 
 const SUMMARY = 'This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.\n\nSummary:\n1. Primary Request: fix the bug';
 const lines = [

@@ -11,7 +11,7 @@ process.env.CCS_HOME = path.join(tmp, 'home');
 process.env.CCS_NO_DISCOVERY = '1';
 process.env.CCS_SKILLS_DIR = path.join(tmp, 'skills'); // never the real ~/.claude/skills
 for (const p of ['DOMEK_', 'ZENOBLUE_', 'ZENOBOT_']) delete process.env[`${p}SKILLS_DIR`];
-const { ensureCommandLinks } = await import('../src/update.js');
+const { ensureCommandLinks } = await import('../src/server/update.js');
 
 let n = 0;
 function setup() {
@@ -111,7 +111,7 @@ test('npm link folder (symlinks into node_modules) is skipped', () => {
 });
 
 test('142: ensureCommandLinksOnce – after a bridged update (old zenoblue / zb links only) adds domek once, archive installs only, off with NO_DISCOVERY', async () => {
-  const { ensureCommandLinksOnce } = await import('../src/update.js');
+  const { ensureCommandLinksOnce } = await import('../src/server/update.js');
   const { app, bin } = setup();
   fs.writeFileSync(path.join(app, '.zenoblue-install.json'), JSON.stringify({ source: 'https://x/zenoblue-2.0.0.tar.gz', release: true }));
   for (const c of ['zenoblue', 'zb']) fs.symlinkSync(path.join(app, 'bin', 'zenoblue.js'), path.join(bin, c));

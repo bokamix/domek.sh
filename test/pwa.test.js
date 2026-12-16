@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import WebSocket from 'ws';
+import { readRendererCss } from './_renderer-src.js';
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ccs-pwa-')));
 process.env.CCS_CLAUDE_BIN = path.join(tmp, 'no-claude');
@@ -20,10 +21,10 @@ process.env.CCS_NO_PTY = '1';
 process.env.CCS_NO_UPDATE_CHECK = '1';
 process.env.CCS_SKILLS_DIR = path.join(tmp, 'skills');
 
-const { Hub } = await import('../src/hub.js');
-const { saveConfig } = await import('../src/config.js');
-const { registerProject } = await import('../src/registry.js');
-const { startServer, originOk, CSP, PUBLIC_FILES } = await import('../src/serve.js');
+const { Hub } = await import('../src/core/hub.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { registerProject } = await import('../src/core/registry.js');
+const { startServer, originOk, CSP, PUBLIC_FILES } = await import('../src/server/serve.js');
 
 const proj = path.join(tmp, 'secret-project-name');
 fs.mkdirSync(proj);
@@ -148,7 +149,7 @@ test('no zoom on a phone (038): viewport without scaling on every page, no pinch
   noScale(signedHtml);
   noScale(fs.readFileSync(new URL('../desktop/renderer/index.html', import.meta.url), 'utf8'));
 
-  const css = fs.readFileSync(new URL('../desktop/renderer/style.css', import.meta.url), 'utf8');
+  const css = readRendererCss();
   assert.doesNotMatch(css, /pinch-zoom/);
   assert.match(css, /html, body \{ touch-action: pan-x pan-y; \}/);
 

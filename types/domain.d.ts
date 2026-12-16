@@ -426,6 +426,7 @@ export type InboxItemType =
   | 'waiting'
   | 'agent'
   | 'paid_api'
+  | 'not_delivered'
   | 'output';
 
 /** Source descriptor for an Inbox item. */
@@ -481,6 +482,8 @@ export interface InboxItem {
   text?: string;
   approval?: InboxApproval;
   question?: InboxQuestion;
+  /** not_delivered: the message (a long text cut – `more`) */
+  message?: LoggedMessage;
   [key: string]: unknown;
 }
 
@@ -757,6 +760,70 @@ export interface AgentListItem {
   messagesSource: string;
 }
 
+/** One write of a message from a send field (`text` with the first piece of every attempt; `more`: the piece goes on). */
+export interface MessagePiece {
+  id: string;
+  i: number;
+  of: number;
+  text?: string;
+  sent?: string;
+  at?: number;
+  via?: string;
+  more?: boolean;
+}
+
+/** A pull request that waits for the user's review (`src/files/pulls.js`); title and author are other people's text. */
+export interface PullRequest {
+  number: number;
+  url: string;
+  repo: string;
+  title: string;
+  author: string;
+  createdAt: string | null;
+  draft: boolean;
+  /** the fixed prompt of "Review" – the number and the address only */
+  prompt?: string;
+}
+
+/** The "Needs your review" card (`src/sessions/pr-review.js`). */
+export type PrReviews =
+  | { ok: true; prs: PullRequest[]; more: boolean; agent: AgentId; at: number }
+  | { ok: false; reason: string; error?: string; at?: number };
+
+/** An entry of the log of messages sent to agents (`src/sessions/message-log.js`). */
+export interface LoggedMessage {
+  id: string;
+  at: string;
+  updatedAt: string;
+  state: 'pending' | 'arrived' | 'failed' | 'unconfirmed';
+  reason: string | null;
+  text: string;
+  kind: 'session' | 'chat' | 'assistant';
+  via: string | null;
+  dir: string | null;
+  runId: string | null;
+  sessionId: string | null;
+  agent: string | null;
+  title: string | null;
+  attempts: number;
+  sent: boolean;
+  /** names of attached files (not kept – sent again, they are attached again) */
+  files?: string[];
+  /** the app's views: its conversation is not in domek.sh any more / was never known */
+  gone?: boolean;
+  /** the text is cut (the Inbox) – messageLog({ ids }) has all of it */
+  more?: boolean;
+}
+
+export interface MessageLogQuery {
+  ids?: string[];
+  states?: LoggedMessage['state'][];
+  dir?: string;
+  runId?: string;
+  since?: number;
+  limit?: number;
+}
+
 /** WebSocket protocol message exchanged between `src/serve.js` and `desktop/renderer/web-api.js`. */
 export type WsEvent =
   | { t: 'shell'; args: [string]; caps?: string[] }
@@ -769,12 +836,12 @@ export type WsEvent =
   | { t: 'pty:open'; req?: number; args: [string | null, string, unknown, { cols: number; rows: number } | null] }
   | { t: 'pty:attach'; req?: number; args: [string, { cols: number; rows: number } | null, number | null] }
   | { t: 'pty:detach'; id: string }
-  | { t: 'pty:write'; id: string; d: string; req?: number; key?: string }
+  | { t: 'pty:write'; id: string; d: string; req?: number; key?: string; msg?: MessagePiece }
   | { t: 'pty:resize'; id: string; cols: number; rows: number }
-  | { t: 'pty:messages'; req?: number; id: string; since?: number }
+  | { t: 'pty:messages'; req?: number; id: string; since?: number; sent?: string[] }
   | { t: 'pty:subagent'; req?: number; id: string; agentId: string }
   | { t: 'pty:watch'; id: string }
-  | { t: 'pty:reply'; req?: number; args: [string, string] }
+  | { t: 'pty:reply'; req?: number; args: [string, string, { mid?: string; via?: string } | null] }
   | { t: 'pty:answer'; req?: number; args: [string, string, unknown] }
   | { t: 'pty:kill'; id: string }
   | { t: 'pty:start'; req?: number; args: [Record<string, unknown>] }

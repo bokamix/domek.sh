@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { readRendererApp, readRendererCss } from './_renderer-src.js';
 
 const ctx = { window: {} };
 vm.runInNewContext(fs.readFileSync(new URL('../desktop/renderer/project-split.js', import.meta.url), 'utf8'), ctx);
@@ -47,9 +48,9 @@ test('sessions that open elsewhere only when nothing opens here; then Recent; el
 test('wiring: a hidden section on top of the left column, filled by renderLive on a phone only', () => {
   const html = fs.readFileSync(new URL('../desktop/renderer/index.html', import.meta.url), 'utf8');
   assert.ok(html.indexOf('id="continueSec"') > 0 && html.indexOf('id="continueSec"') < html.indexOf('id="inboxRow"'));
-  const app = fs.readFileSync(new URL('../desktop/renderer/app.js', import.meta.url), 'utf8');
-  assert.match(app, /isPhone\(\) && !state\.screenshot && T\?\.continuePick/);
+  const app = readRendererApp();
+  assert.match(app, /(?:ctx\.)?isPhone\(\) && !(?:ctx\.)?state\.screenshot && T\?\.continuePick/);
   assert.match(app, /function renderContinue\(pick\)/);
-  const css = fs.readFileSync(new URL('../desktop/renderer/style.css', import.meta.url), 'utf8');
+  const css = readRendererCss();
   assert.match(css, /@media \(min-width: 601px\) \{ #sidebar \.side-continue \{ display: none !important; \} \}/);
 });

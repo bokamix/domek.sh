@@ -4,11 +4,12 @@ import './_agy-home.js'; // a temporary Antigravity folder, never the real ~/.ge
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { readRendererApp, readRendererCss } from './_renderer-src.js';
 
 const read = (p) => fs.readFileSync(new URL(`../desktop/${p}`, import.meta.url), 'utf8');
-const app = read('renderer/app.js');
+const app = readRendererApp();
 const html = read('renderer/index.html');
-const css = read('renderer/style.css');
+const css = readRendererCss();
 const scope = read('renderer/tab-scope.js');
 const gestures = read('renderer/gestures.js');
 
@@ -31,5 +32,5 @@ test('194: a saved catchup tab from before the update is dropped on restore, not
 });
 
 test('194: the "N active" bar of All projects goes to the Inbox (or a new session when nothing is active)', () => {
-  assert.match(app, /class: 'all-bar', type: 'button', title: c\.active \? 'Open the Inbox[^']*' : 'Start a new session', onclick: \(\) => \(c\.active \? openTab\(\{ type: 'inbox', title: 'Inbox' \}\) : sessionDlg\(\)\)/);
+  assert.match(app, /class: 'all-bar', type: 'button', title: c\.active \? 'Open the Inbox[^']*' : 'Start a new session', onclick: \(\) => \(c\.active \? (?:ctx\.)?openTab\(\{ type: 'inbox', title: 'Inbox' \}\) : (?:ctx\.)?sessionDlg\(\)\)/);
 });

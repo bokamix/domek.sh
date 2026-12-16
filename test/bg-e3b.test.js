@@ -17,9 +17,9 @@ process.env.CCS_NO_PTY = '1';
 process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude');
 process.env.HERMES_HOME = path.join(tmp, 'hermes');
 
-const { fromClaudeTranscript, monitorOf, cronOf } = await import('../src/session.js');
-const chat = await import('../src/chat.js');
-const sh = await import('../src/shells.js');
+const { fromClaudeTranscript, monitorOf, cronOf } = await import('../src/sessions/session.js');
+const chat = await import('../src/sessions/chat.js');
+const sh = await import('../src/sessions/shells.js');
 const { claudeSessionBg } = await import('../src/bg/index.js');
 const { ADAPTERS } = await import('../src/agents/index.js');
 

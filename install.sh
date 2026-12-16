@@ -10,20 +10,20 @@
 # What it does when something is missing:
 #   - no Node.js 18+ (or no npm)  → downloads the official Node.js LTS build from nodejs.org, checks its SHA-256 and
 #                                   keeps it in ~/.domek/node (no root, no apt); `domek` then runs on it
-#   - no git                      → downloads the code as a .tar.gz from GitHub (`domek update` downloads it again)
 #   - no `claude`                 → runs the official Claude Code installer (https://claude.ai/install.sh)
 #
 # Where the code comes from:
 #   - npm (once the domek.sh package is published from bokamix/domek.sh): `npm install -g` into ~/.domek/npm – no sudo,
 #     the same place `domek update` installs new versions to
-#   - otherwise the newest release vX.Y.Z of bokamix/domek.sh (GitHub Releases): its domek.sh-X.Y.Z.tar.gz, checked
-#     against the SHA256SUMS of the release (a mismatch stops the install), or – with git and no earlier archive
-#     install – a clone of the tag. `domek update` follows the releases the same way.
-#   - a branch (as before) only when you ask for it: DOMEK_REPO / DOMEK_REF / DOMEK_TARBALL set, a local
-#     checkout (bash ./install.sh), or an earlier git install cloned from another repo
+#   - otherwise the newest release vX.Y.Z of bokamix/domek.sh (GitHub Releases): always its domek.sh-X.Y.Z.tar.gz,
+#     checked against the SHA256SUMS of the release (no git needed; a mismatch stops the install). Earlier git
+#     installs of the public repo migrate to the release archive automatically (unless they have local changes
+#     outside lockfiles). `domek update` follows the releases the same way.
+#   - git / a branch only when you ask for it: DOMEK_INSTALL_METHOD=git, DOMEK_REPO / DOMEK_REF / DOMEK_TARBALL set,
+#     a local checkout (bash ./install.sh), or an earlier git install cloned from another repo
 #
 # Options (environment variables):
-#   DOMEK_INSTALL_METHOD  npm | git | auto         (default: auto – npm once the package is published, else git)
+#   DOMEK_INSTALL_METHOD  npm | archive | git | auto  (default: auto – npm once published, else release archive)
 #   DOMEK_NPM_SPEC  what npm installs               (default: domek.sh; a version, tag or .tgz file works too)
 #   DOMEK_UPDATE_CHANNEL  stable | beta            (default: stable – the newest release; beta: pre-releases too)
 #   DOMEK_RELEASES_URL    the releases list         (default: the GitHub API of bokamix/domek.sh; a mirror / tests)
@@ -504,6 +504,38 @@ restore_lockfiles() {
   done
   return 0
 }
+# 208: before replacing an old public git checkout with the release archive, make sure there are no local changes
+# outside lockfiles. Ignored files count too (a .env or a domek.json is the user's), except node_modules and
+# desktop/node_modules (moved into the new version), .DS_Store and *.log. Same list as src/server/update.js.
+git_has_non_lock_changes() {
+  local status_out line p
+  status_out="$(git -C "$APP_DIR" -c core.fileMode=false status --porcelain --untracked-files=normal --ignored </dev/null 2>>"$LOG")" || return 2
+  # commits that exist only here (on no remote branch, under no tag) and a stash would go with .git
+  local ahead
+  ahead="$(git -C "$APP_DIR" rev-list --count HEAD --not --remotes --tags </dev/null 2>>"$LOG")" || return 2
+  [ "$ahead" = 0 ] || return 0
+  if git -C "$APP_DIR" rev-parse -q --verify refs/stash >/dev/null 2>&1 </dev/null; then return 0; fi
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    p="${line#???}"
+    case "$p" in
+      package-lock.json|desktop/package-lock.json|node_modules/|desktop/node_modules/|.DS_Store|*/.DS_Store|*.log) ;;
+      *) return 0 ;;
+    esac
+  done <<EOF
+$status_out
+EOF
+  return 1
+}
+check_git_clean_for_migration() {
+  local rc=0
+  git_has_non_lock_changes || rc=$?
+  if [ "$rc" = 0 ]; then
+    die "cannot update $APP_DIR to $REF: it has local changes (see: git -C \"$APP_DIR\" status, git log --branches --not --remotes --tags, git stash list) and the installer replaces the git copy with the release archive – nothing was changed. Move your changes out of $APP_DIR (or drop them) and run this installer again; or keep git with DOMEK_INSTALL_METHOD=git"
+  elif [ "$rc" != 1 ]; then
+    die "could not check local changes in $APP_DIR (see: git -C \"$APP_DIR\" status) – nothing was changed"
+  fi
+}
 clone_failed() {
   detail "to install your own fork over SSH: … | DOMEK_REPO=git@github.com:<you>/zenoblue.git bash"
   die "$1 – check your network and that $REPO ($REF) exists"
@@ -547,20 +579,43 @@ install_tarball() {   # (re)places $APP_DIR with the archive, keeping node_modul
     SUM_OK="$(sha256 "$TMPD/app.tar.gz")"
     detail "SHA-256 verified: $SUM_OK"
   fi
+  rm -rf "$TMPD/app" "$TMPD/old"
   mkdir "$TMPD/app"
   tar -xzf "$TMPD/app.tar.gz" -C "$TMPD/app" --strip-components=1 || die "could not unpack $src"
   grep -q -E '"name": "(domek\.sh|domek|zenoblue|zenobot|cc-scheduler)"' "$TMPD/app/package.json" 2>/dev/null || die "$src is not a domek.sh archive"
   if [ -n "$RELEASE" ]; then
-    # `domek update` follows the releases too (src/update.js releaseMode)
+    # `domek update` follows the releases too (src/server/update.js releaseMode)
     printf '{ "source": "%s", "ref": "%s", "release": true, "sha256": "%s" }\n' "$src" "$REF" "$SUM_OK" > "$TMPD/app/.domek-install.json"
   else
     printf '{ "source": "%s", "ref": "%s" }\n' "$src" "$REF" > "$TMPD/app/.domek-install.json"
   fi
   rm -f "$TMPD/app/.zenoblue-install.json" "$TMPD/app/.zenobot-install.json" "$TMPD/app/.ccs-install.json"
-  if [ -d "$APP_DIR/node_modules" ]; then mv "$APP_DIR/node_modules" "$TMPD/app/node_modules"; fi
-  rm -rf "$APP_DIR"
+  local moved_nm="" moved_desk_nm="" had_old=""
   mkdir -p "$(dirname "$APP_DIR")"
-  mv "$TMPD/app" "$APP_DIR"
+  if [ -e "$APP_DIR" ]; then
+    mv "$APP_DIR" "$TMPD/old" || die "could not back up $APP_DIR before replacing it"
+    had_old=1
+    if [ -d "$TMPD/old/node_modules" ] && mv "$TMPD/old/node_modules" "$TMPD/app/node_modules"; then moved_nm=1; fi
+    if [ -d "$TMPD/old/desktop/node_modules" ] && [ -d "$TMPD/app/desktop" ] && mv "$TMPD/old/desktop/node_modules" "$TMPD/app/desktop/node_modules"; then moved_desk_nm=1; fi
+  fi
+  if ! mv "$TMPD/app" "$APP_DIR" 2>>"$LOG"; then
+    if [ -n "$had_old" ]; then
+      if [ -n "$moved_desk_nm" ] && [ -d "$TMPD/app/desktop/node_modules" ]; then
+        mv "$TMPD/app/desktop/node_modules" "$TMPD/old/desktop/node_modules" 2>/dev/null || true
+      fi
+      if [ -n "$moved_nm" ] && [ -d "$TMPD/app/node_modules" ]; then
+        mv "$TMPD/app/node_modules" "$TMPD/old/node_modules" 2>/dev/null || true
+      fi
+      if [ -e "$APP_DIR" ] || ! mv "$TMPD/old" "$APP_DIR" 2>/dev/null; then
+        # never let the exit trap delete the only copy of the previous version
+        local keep="$TMPD"
+        TMPD=""
+        die "could not move the new version into $APP_DIR, nor put the previous one back – it is kept in $keep/old"
+      fi
+    fi
+    die "could not move the new version into $APP_DIR – the previous version is kept"
+  fi
+  if [ -n "$had_old" ]; then rm -rf "$TMPD/old"; fi
 }
 
 SCRIPT_DIR=""
@@ -570,16 +625,16 @@ if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/package.json" ] && grep -q -E '"nam
 # an earlier install without git (install.sh wrote one of these next to the code; the newest name first)
 has_install_file() { [ -f "$APP_DIR/.domek-install.json" ] || [ -f "$APP_DIR/.zenoblue-install.json" ] || [ -f "$APP_DIR/.zenobot-install.json" ] || [ -f "$APP_DIR/.ccs-install.json" ]; }
 
-# npm or git? (npm only for a package published from our repo – the name alone could belong to anyone)
+# npm, archive or git? (npm only for a package published from our repo – the name alone could belong to anyone)
 METHOD="${DOMEK_INSTALL_METHOD:-auto}"
-NPM_READY=0   # 1 from the release that first publishes domek.sh to npm; until then auto = git
+NPM_READY=0   # 1 from the release that first publishes domek.sh to npm; until then auto = release archive
 NPM_SPEC="${DOMEK_NPM_SPEC:-domek.sh}"
 want_npm() {
   case "$METHOD" in
     npm) return 0 ;;
-    git) return 1 ;;
+    archive|git) return 1 ;;
     auto) ;;
-    *) die "DOMEK_INSTALL_METHOD must be npm, git or auto (got: $METHOD)" ;;
+    *) die "DOMEK_INSTALL_METHOD must be npm, archive, git or auto (got: $METHOD)" ;;
   esac
   [ -z "$LOCAL_COPY" ] || return 1
   [ -z "${DOMEK_REPO:-}${DOMEK_REF:-}${DOMEK_TARBALL:-}" ] || return 1
@@ -676,7 +731,7 @@ if want_npm; then
   elif [ "$METHOD" = npm ]; then
     die "npm install -g $NPM_SPEC failed"
   else
-    detail "npm install failed – installing from git instead"
+    detail "npm install failed – installing from release archive instead"
   fi
 fi
 
@@ -692,7 +747,7 @@ if [ -n "$VIA_NPM" ]; then
 elif [ -n "$LOCAL_COPY" ]; then
   APP_DIR="$SCRIPT_DIR"
   HOW="local copy"
-elif [ -d "$APP_DIR/.git" ] && [ -z "${DOMEK_TARBALL:-}" ]; then
+elif [ -d "$APP_DIR/.git" ] && [ -z "${DOMEK_TARBALL:-}" ] && [ "$METHOD" != archive ] && { [ -z "$RELEASE" ] || [ "$METHOD" = git ]; }; then
   command -v git >/dev/null 2>&1 || die "git is required to update the checkout in $APP_DIR"
   export GIT_TERMINAL_PROMPT=0   # fail with a clear message instead of waiting for a password
   ORIGIN="$(git -C "$APP_DIR" remote get-url origin 2>/dev/null || true)"
@@ -716,13 +771,25 @@ elif [ -d "$APP_DIR/.git" ] && [ -z "${DOMEK_TARBALL:-}" ]; then
     git -C "$APP_DIR" config --local "branch.$REF.merge" "refs/heads/$REF"
     HOW="git, updated"
   fi
-elif [ -e "$APP_DIR" ] && ! has_install_file; then
+elif [ -e "$APP_DIR" ] && [ ! -d "$APP_DIR/.git" ] && ! has_install_file; then
   die "$APP_DIR exists and is not a domek.sh install – remove it or set DOMEK_DIR"
-elif has_install_file || [ -n "${DOMEK_TARBALL:-}" ] || ! command -v git >/dev/null 2>&1; then
+elif [ -n "$RELEASE" ] && [ "$METHOD" != git ]; then
+  if [ -d "$APP_DIR/.git" ]; then
+    command -v git >/dev/null 2>&1 || die "git is required to check local changes in $APP_DIR"
+    check_git_clean_for_migration
+    detail "migrating git install in $APP_DIR to release archive ($REL_TAG)"
+  fi
+  install_tarball
+  HOW="$REL_TAG, SHA-256 verified"
+elif [ "$METHOD" = archive ] || [ -n "${DOMEK_TARBALL:-}" ] || { [ "$METHOD" != git ] && { has_install_file || ! command -v git >/dev/null 2>&1; }; }; then
+  if [ -d "$APP_DIR/.git" ]; then
+    command -v git >/dev/null 2>&1 || die "git is required to check local changes in $APP_DIR"
+    check_git_clean_for_migration
+  fi
   install_tarball
   HOW="archive"
-  if [ -n "$RELEASE" ]; then HOW="$REL_TAG, SHA-256 verified"; fi
 else
+  command -v git >/dev/null 2>&1 || die "git is required when DOMEK_INSTALL_METHOD=git"
   export GIT_TERMINAL_PROMPT=0
   detail "cloning $REPO ($REF)"
   mkdir -p "$(dirname "$APP_DIR")"

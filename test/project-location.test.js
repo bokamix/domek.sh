@@ -36,12 +36,12 @@ process.env.CCS_HOME = HOME;
 process.env.CCS_NO_DISCOVERY = '1';
 process.env.CCS_NO_AUTO_DAEMON = '1';
 
-const config = await import('../src/config.js');
-const registry = await import('../src/registry.js');
-const store = await import('../src/store.js');
-const migrate = await import('../src/migrate.js');
-const { Engine } = await import('../src/engine.js');
-const { Hub } = await import('../src/hub.js');
+const config = await import('../src/core/config.js');
+const registry = await import('../src/core/registry.js');
+const store = await import('../src/core/store.js');
+const migrate = await import('../src/core/migrate.js');
+const { Engine } = await import('../src/core/engine.js');
+const { Hub } = await import('../src/core/hub.js');
 const appdata = await import('../src/appdata.js');
 
 const newDir = (name = 'p-') => fs.mkdtempSync(path.join(tmp, name));
@@ -198,9 +198,9 @@ test('an old project (domek.json and .domek/ in the folder, or the old names) wo
 test('uploads in an outside data folder: ".domek/…" names in the API, absolute paths for the agent', async () => {
   const dir = newDir();
   config.saveConfig(dir, config.emptyConfig());
-  const up = await import('../src/uploads.js');
-  const chat = await import('../src/chat.js');
-  const files = await import('../src/files.js');
+  const up = await import('../src/files/uploads.js');
+  const chat = await import('../src/sessions/chat.js');
+  const files = await import('../src/files/files.js');
   const { chatId } = chat.chatStart(dir, {});
   const a = await up.saveUpload(dir, chatId, 'shot.png', { data: Buffer.from('png') });
   assert.equal(a.ok, true, a.error);

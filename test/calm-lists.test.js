@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { readRendererApp, readRendererCss } from './_renderer-src.js';
 
 const ctx = { window: {} };
 vm.createContext(ctx);
@@ -68,11 +69,11 @@ test('one session state: working · waiting for you · done (unread) · sleeping
 });
 
 test('wiring: the lists ask calmRows, the state mark and the connection marker are in the page', () => {
-  const app = fs.readFileSync(new URL('../desktop/renderer/app.js', import.meta.url), 'utf8');
+  const app = readRendererApp();
   for (const id of ['main:sessions', 'main:hist', 'all:recent', 'all:tiles', 'side:active', 'side:needs', 'side:projects', 'side:recent']) assert.ok(app.includes(`'${id}'`), id);
   assert.match(app, /function stateMark\(/);
   assert.match(app, /Offline · as of/); // 153: the marker says from when the data on screen is
   assert.match(fs.readFileSync(new URL('../desktop/renderer/index.html', import.meta.url), 'utf8'), /id="connMark"/);
-  const css = fs.readFileSync(new URL('../desktop/renderer/style.css', import.meta.url), 'utf8');
+  const css = readRendererCss();
   for (const sel of ['.calm-pill', '.ss-dot.ss-working', '.ss-dot.ss-waiting', '.ss-dot.ss-done.ss-unread', '.ss-dot.ss-sleeping', '.conn-mark']) assert.ok(css.includes(sel), sel);
 });

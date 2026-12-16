@@ -4,13 +4,13 @@
 import './_agy-home.js'; // a temporary Antigravity folder, never the real ~/.gemini
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readRendererApp, readRendererCss } from './_renderer-src.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const app = fs.readFileSync(path.join(root, 'desktop/renderer/app.js'), 'utf8');
-const css = fs.readFileSync(path.join(root, 'desktop/renderer/style.css'), 'utf8');
+const app = readRendererApp(root);
+const css = readRendererCss(root);
 const fnBody = (name) => {
   const i = app.indexOf(`function ${name}(`);
   assert.ok(i >= 0, `${name} exists`);
@@ -19,7 +19,8 @@ const fnBody = (name) => {
 
 test('renderMain patches #main instead of replacing it, the Sessions card is patched inside', () => {
   const main = fnBody('renderMain');
-  assert.match(main, /patchKids\(main, \[head, banner, (learnHint\(\), )?tasks/); // "Next to learn" between
+  assert.match(main, /patchKids\(main, \[head, banner, ((?:ctx\.)?learnHint\(\), )?prs, runA, /); // "Next to learn" between; 217: runA / runB = Automations and Sessions
+  assert.match(main, /autosPlace\.first \? \[tasks, sessions\] : \[sessions, tasks\]/);
   assert.doesNotMatch(main, /fill\(main, head, banner, tasks/);
   assert.match(main, /class: 'card sessions', 'data-patch': 'sessions'/);
 });
@@ -27,8 +28,8 @@ test('renderMain patches #main instead of replacing it, the Sessions card is pat
 test('a session row carries a build signature with the data its handlers use', () => {
   const row = fnBody('sessionRow');
   // 151: its time ("5 min ago") is filled after withSig (tickTimes) – a minute passing does not change the signature
-  assert.match(row, /return tickTimes\(withSig\(h\(/);
-  assert.match(row, /\), state\.dir, sigData, live, st, unread\)\);/); // 151 e2: + its unread "done"
+  assert.match(row, /return (?:ctx\.)?tickTimes\(withSig\(h\(/);
+  assert.match(row, /\), (?:ctx\.)?state\.dir, sigData, live, st, unread\)\);/); // 151 e2: + its unread "done"
   assert.match(row, /'data-rel': at/);
   assert.match(row, /kbRow\(`sess:\$\{r\.id\}`\)/, 'a key to find it again');
 });

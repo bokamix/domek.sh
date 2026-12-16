@@ -76,14 +76,14 @@ process.env.CCS_NO_UPDATE_CHECK = '1';
 process.env.HERMES_HOME = path.join(tmp, 'hermes-home');
 process.env.CLAUDE_CONFIG_DIR ||= path.join(tmp, 'claude-config');
 
-const hc = await import('../src/hermes-config.js');
-const { Engine } = await import('../src/engine.js');
-const { saveConfig } = await import('../src/config.js');
-const { listRuns, readStream } = await import('../src/store.js');
-const { chatEntries } = await import('../src/chat.js');
+const hc = await import('../src/agents/hermes-config.js');
+const { Engine } = await import('../src/core/engine.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { listRuns, readStream } = await import('../src/core/store.js');
+const { chatEntries } = await import('../src/sessions/chat.js');
 const { runView } = await import('../src/appdata.js');
-const { Hub } = await import('../src/hub.js');
-const { startServer } = await import('../src/serve.js');
+const { Hub } = await import('../src/core/hub.js');
+const { startServer } = await import('../src/server/serve.js');
 
 const bin = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'domek.js');
 const KEY = 'delegation.oneshot_max_children';

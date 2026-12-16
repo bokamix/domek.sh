@@ -19,8 +19,8 @@ process.env.HERMES_HOME ||= path.join(tmp, 'no-hermes');
 const proj = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', 'p');
 fs.mkdirSync(proj, { recursive: true });
 
-const { claudeSessionMessages, claudeSessionSubagentThread } = await import('../src/chat.js');
-const { branchInfo } = await import('../src/terminal.js');
+const { claudeSessionMessages, claudeSessionSubagentThread } = await import('../src/sessions/chat.js');
+const { branchInfo } = await import('../src/sessions/terminal.js');
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 const T0 = Date.parse('2026-12-13T10:00:00Z');

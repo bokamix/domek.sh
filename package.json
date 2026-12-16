@@ -1,6 +1,6 @@
 {
   "name": "domek.sh",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "domek.sh – scheduled prompts for Claude Code (terminal UI, desktop app, web UI)",
   "keywords": [
     "claude-code",
@@ -28,7 +28,11 @@
     "start": "node bin/domek.js",
     "app": "npm --prefix desktop start",
     "test": "node --test test/*.test.js",
+    "test:electron": "node scripts/electron-smoke.mjs",
     "check:arch": "node scripts/arch-check.mjs",
+    "typecheck": "tsc -p jsconfig.json --noEmit",
+    "lint": "biome lint",
+    "format:check": "biome format",
     "release:export": "node scripts/export-release.mjs",
     "release:check": "node scripts/pack-check.mjs",
     "release:bump": "node scripts/bump-version.mjs",
@@ -38,6 +42,7 @@
     "bin/",
     "src/",
     "desktop/main.js",
+    "desktop/smoke.js",
     "desktop/preload.cjs",
     "desktop/data.js",
     "desktop/terminal.js",
@@ -47,6 +52,7 @@
     "desktop/build/",
     "desktop/scripts/postinstall.cjs",
     "skill/",
+    "recipes/",
     "install.sh",
     "CHANGELOG.md"
   ],
@@ -68,5 +74,9 @@
   },
   "engines": {
     "node": ">=18"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
+    "typescript": "^7.0.2"
   }
 }

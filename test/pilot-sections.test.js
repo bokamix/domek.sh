@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { readRendererApp, readRendererCss } from './_renderer-src.js';
 
 const ctx = { window: {} };
 vm.createContext(ctx);
@@ -97,12 +98,20 @@ test('empty input: empty sections', () => {
 });
 
 test('wiring: the phone start and Overview build the three sections, More remembered, desktop untouched', () => {
-  const app = fs.readFileSync(new URL('../desktop/renderer/app.js', import.meta.url), 'utf8');
+  const app = readRendererApp();
   assert.match(app, /zbPilot\.sections\(/);
   assert.match(app, /'Needs you'/);
   assert.match(app, /'Working now'/);
   assert.match(app, /'Done recently'/);
   assert.match(app, /PILOT_MORE_KEY/);
-  const css = fs.readFileSync(new URL('../desktop/renderer/style.css', import.meta.url), 'utf8');
+  const css = readRendererCss();
   assert.match(css, /\.pilot-sec/);
+});
+
+test('219: an outside session open in a terminal is a live row – working, or done while idle; a closed one as before', () => {
+  const x = (id, extra) => ({ id, kind: 'external', dir: '/a', name: id, sessionId: id, agent: 'claude', startedAt: ago(5000), lastAt: ago(30), ...extra });
+  const s = sections({ runs: [x('busy', { active: true, open: true, working: true }), x('idle', { active: true, open: true, working: false }), x('moved', { active: true }), x('closed', {})], now: NOW });
+  assert.deepEqual([titles(s.needs), titles(s.working), titles(s.done)], ['', 'busy', 'idle,closed']);
+  const row = s.done.find((r) => r.item.title === 'idle');
+  assert.deepEqual([row.kind, row.item.type, row.item.state], ['live', 'ext', 'idle']);
 });

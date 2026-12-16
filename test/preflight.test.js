@@ -50,11 +50,11 @@ process.env.CCS_NO_DISCOVERY = '1';
 process.env.CCS_NO_AUTO_DAEMON = '1';
 after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
 
-const pf = await import('../src/preflight.js');
-const { Engine } = await import('../src/engine.js');
-const { saveConfig } = await import('../src/config.js');
-const { listRuns } = await import('../src/store.js');
-const { taskState, failureStreak, runVerdict, NOT_COUNTED } = await import('../src/autostate.js');
+const pf = await import('../src/guards/preflight.js');
+const { Engine } = await import('../src/core/engine.js');
+const { saveConfig } = await import('../src/core/config.js');
+const { listRuns } = await import('../src/core/store.js');
+const { taskState, failureStreak, runVerdict, NOT_COUNTED } = await import('../src/core/autostate.js');
 
 function project(schedules, mcp = null) {
   const dir = fs.mkdtempSync(path.join(tmp, 'p-'));
@@ -192,9 +192,9 @@ test('a cold cache never blocks; manual runs are not gated', async () => {
 
 test('signed out: one Inbox card for the agent (not per automation), gone after signing in; the token var reaches runs', async () => {
   pf.forgetPreflight();
-  const { Hub } = await import('../src/hub.js');
+  const { Hub } = await import('../src/core/hub.js');
   const { inboxView, INBOX_ACTION } = await import('../src/appdata.js');
-  const { agentsStatus } = await import('../src/agents.js');
+  const { agentsStatus } = await import('../src/agents/agents.js');
   const hub = new Hub({ dirs: [] });
   mode({ login: 'out' });
   await pf.checkLogin({ force: true });
@@ -204,7 +204,7 @@ test('signed out: one Inbox card for the agent (not per automation), gone after 
   assert.equal(cards[0].key, 'agent:claude:logged-out');
   assert.ok(INBOX_ACTION.has('agent'));
   assert.ok(box.count >= 1);
-  const { itemEvent } = await import('../src/inbox-events.js');
+  const { itemEvent } = await import('../src/notify/inbox-events.js');
   const ev = itemEvent(cards[0]);
   assert.equal(ev.kind, 'agent');
   assert.match(ev.title, /signed out/);
@@ -214,7 +214,7 @@ test('signed out: one Inbox card for the agent (not per automation), gone after 
   await pf.checkLogin({ force: true });
   box = inboxView(hub);
   assert.equal(box.items.filter((i) => i.type === 'agent').length, 0);
-  const { cleanAgentEnv } = await import('../src/agent-env.js');
+  const { cleanAgentEnv } = await import('../src/agents/agent-env.js');
   const env = cleanAgentEnv({ CLAUDE_CODE_OAUTH_TOKEN: 't', CLAUDE_CODE_SESSION_ID: 's' });
   assert.equal(env.CLAUDE_CODE_OAUTH_TOKEN, 't');
   assert.equal(env.CLAUDE_CODE_SESSION_ID, undefined);
@@ -261,7 +261,7 @@ test('checkTonight: sign-in and the MCP servers of every project, asked now', as
   mode({ login: 'in', mcp: { linear: '✗ Failed to connect' } });
   const a = project([{ id: 'x', name: 'X', schedule: 'daily 9:00', prompt: 'hi' }], ['linear']);
   const b = project([{ id: 'y', name: 'Y', schedule: 'daily 9:00', prompt: 'hi' }]);
-  const { loadConfig } = await import('../src/config.js');
+  const { loadConfig } = await import('../src/core/config.js');
   const r = await pf.checkTonight({ dirs: [a, b], schedulesOf: (d) => loadConfig(d).schedules });
   assert.deepEqual(r.agents.map((x) => [x.id, x.ok]), [['claude', true]]);
   assert.equal(r.projects.length, 1);

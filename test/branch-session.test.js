@@ -41,12 +41,12 @@ process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude-config'); // never the re
 process.env.HERMES_HOME = path.join(tmp, 'hermes-home');
 process.env.CCS_NO_PTY = '1';
 
-const chat = await import('../src/chat.js');
+const chat = await import('../src/sessions/chat.js');
 const data = await import('../src/appdata.js');
-const session = await import('../src/session.js');
+const session = await import('../src/sessions/session.js');
 const { ADAPTERS } = await import('../src/agents/index.js');
-const { saveRun, readRun, readStream, listRuns } = await import('../src/store.js');
-const { saveConfig } = await import('../src/config.js');
+const { saveRun, readRun, readStream, listRuns } = await import('../src/core/store.js');
+const { saveConfig } = await import('../src/core/config.js');
 
 const keep = setInterval(() => {}, 1000); // the fake claude is unref'd – hold the event loop
 after(() => {

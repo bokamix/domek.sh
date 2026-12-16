@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { screenOf, questionOf, agyQuestion, agyAnswerKeys, agyQuestionView } from '../src/agy-screen.js';
+import { screenOf, questionOf, agyQuestion, agyAnswerKeys, agyQuestionView } from '../src/agents/agy-screen.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const raw = fs.readFileSync(path.join(here, 'fixtures', 'agy-permission.raw'), 'utf8');

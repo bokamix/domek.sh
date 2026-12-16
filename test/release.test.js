@@ -30,15 +30,15 @@ function repo(name, files) {
 }
 
 test('allowlist: code, docs for users and CI go out; dev notes, agent files, data and config never', () => {
-  for (const f of ['bin/zenoblue.js', 'src/serve.js', 'desktop/renderer/app.js', 'skill/SKILL.md', 'test/cli.test.js', '.github/workflows/test.yml', 'package.json', 'README.md', 'LICENSE', 'CHANGELOG.md', 'SECURITY.md', 'CONTRIBUTING.md', 'install.sh', 'docs/configuration.md', 'docs/img/app.png', 'recipes/README.md', 'recipes/nightly-tests.json']) assert.equal(allowed(f), true, f);
-  for (const f of ['topics/board.md', 'CLAUDE.md', 'ROADMAP.md', '.claude/agents/dev.md', 'drafts/a.md', 'marketing/brand.md', 'example/domek.json', 'domek.json', 'src/.domek/x', 'example/zenoblue.json', 'src/.zenoblue/x', 'docs/migrating-from-cc-scheduler.md', 'test/manual/102-landing-check.mjs', 'test/manual/130-learn.mjs', 'desktop/node_modules/a.js', 'src/serve.js.#', 'scripts/release-terms.txt', 'test-123/a', '.env']) assert.equal(allowed(f), false, f);
+  for (const f of ['bin/zenoblue.js', 'src/server/serve.js', 'desktop/renderer/app.js', 'skill/SKILL.md', 'test/cli.test.js', '.github/workflows/test.yml', 'package.json', 'README.md', 'LICENSE', 'CHANGELOG.md', 'SECURITY.md', 'CONTRIBUTING.md', 'install.sh', 'docs/configuration.md', 'docs/img/app.png', 'recipes/README.md', 'recipes/nightly-tests.json']) assert.equal(allowed(f), true, f);
+  for (const f of ['topics/board.md', 'CLAUDE.md', 'ROADMAP.md', '.claude/agents/dev.md', 'drafts/a.md', 'marketing/brand.md', 'example/domek.json', 'domek.json', 'src/.domek/x', 'example/zenoblue.json', 'src/.zenoblue/x', 'docs/migrating-from-cc-scheduler.md', 'test/manual/102-landing-check.mjs', 'test/manual/130-learn.mjs', 'desktop/node_modules/a.js', 'src/server/serve.js.#', 'scripts/release-terms.txt', 'test-123/a', '.env']) assert.equal(allowed(f), false, f);
 });
 
 // needs the git repo – skipped in a release export (no .git), where the export is checked by the release itself
 test('export of this repo (HEAD): only allowed files, scan clean', { skip: !fs.existsSync(path.join(root, '.git')) && 'no git repo (a release export)' }, () => {
   const r = exportRelease({ repo: root, ref: 'HEAD', out: path.join(tmp, 'self') });
   assert.equal(r.ok, true, JSON.stringify(r.findings.slice(0, 5)));
-  assert.ok(r.files.includes('src/update.js') && r.files.includes('package.json'));
+  assert.ok(r.files.includes('src/server/update.js') && r.files.includes('package.json'));
   assert.equal(r.files.some((f) => /^(topics|marketing|\.claude)\/|^CLAUDE\.md$|^ROADMAP\.md$|^test\/manual\/|release-terms/.test(f)), false);
 });
 

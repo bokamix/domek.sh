@@ -55,9 +55,9 @@ fs.symlinkSync(path.join(HOME, 'code'), path.join(HOME, 'inlink'));
 setAge('code/alpha-app', 100);
 setAge('docs/alpha-api', 2);
 
-const { registerProject } = await import('../src/registry.js');
+const { registerProject } = await import('../src/core/registry.js');
 registerProject(sched, { approve: true });
-const { createDirSearch, searchDirs: sharedSearch } = await import('../src/dirsearch.js');
+const { createDirSearch, searchDirs: sharedSearch } = await import('../src/files/dirsearch.js');
 const ds = createDirSearch({ home: HOME, spotlight: false, firstWaitMs: 10000 });
 
 after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
@@ -222,8 +222,8 @@ test('suggestedProjects: recently used (registered) + home + not-yet-added proje
 });
 
 test('API: listHomeDirs / searchDirs / suggestedProjects behind the token and the Origin check', async () => {
-  const { Hub } = await import('../src/hub.js');
-  const { startServer } = await import('../src/serve.js');
+  const { Hub } = await import('../src/core/hub.js');
+  const { startServer } = await import('../src/server/serve.js');
   const hub = new Hub({ mode: 'serve' }).start();
   const TOKEN = 'test-token-dirsearch-123456';
   const open = await startServer({ hub, host: '127.0.0.1', port: 0, token: TOKEN });
@@ -376,8 +376,8 @@ test('createFolder: the desktop variant (anywhere) accepts an absolute existing 
 });
 
 test('API: createFolder behind the token, only inside $HOME on the web, in all four places', async () => {
-  const { Hub } = await import('../src/hub.js');
-  const { startServer } = await import('../src/serve.js');
+  const { Hub } = await import('../src/core/hub.js');
+  const { startServer } = await import('../src/server/serve.js');
   const hub = new Hub({ mode: 'serve' }).start();
   const TOKEN = 'test-token-createfolder-123456';
   const open = await startServer({ hub, host: '127.0.0.1', port: 0, token: TOKEN });
@@ -411,5 +411,5 @@ test('API: createFolder behind the token, only inside $HOME on the web, in all f
   assert.match(read('../desktop/preload.cjs'), /createFolder: \(parent, name, opts\) => ipcRenderer\.invoke\('ccs:createFolder', parent, name, opts\)/);
   assert.match(read('../desktop/main.js'), /handle\('ccs:createFolder'/);
   assert.match(read('../desktop/renderer/web-api.js'), /createFolder: api\('createFolder'\)/);
-  assert.match(read('../src/serve.js'), /createFolder: async \(parent, name, opts\)/);
+  assert.match(read('../src/server/serve.js'), /createFolder: async \(parent, name, opts\)/);
 });
