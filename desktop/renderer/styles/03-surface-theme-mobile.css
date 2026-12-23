@@ -19,6 +19,16 @@ a { color: var(--accent-text); }
 @media (hover: hover) { ::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--faint) 60%, transparent); } }
 ::-webkit-scrollbar-thumb:active { background-color: color-mix(in srgb, var(--faint) 72%, transparent); }
 ::-webkit-scrollbar-corner { background: transparent; }
+/* 254: the left column's thumb is not there at rest – a 4 px one while the pointer is over the column (so also while
+   it scrolls) or the keyboard is in it. The 10 px lane stays (05), nothing moves. The colour goes through a variable on
+   the column: Chromium does not repaint a scrollbar when only its ::-webkit-scrollbar-thumb:hover rules change. */
+#sidebar { --side-thumb: transparent; }
+#sidebar:has(:focus-visible) { --side-thumb: color-mix(in srgb, var(--faint) 32%, transparent); }
+@media (hover: hover) { #sidebar:hover { --side-thumb: color-mix(in srgb, var(--faint) 32%, transparent); } }
+#sidebar::-webkit-scrollbar-thumb { background-color: var(--side-thumb); border-width: 3px; }
+@media (hover: hover) { #sidebar::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--faint) 55%, transparent); } }
+#sidebar::-webkit-scrollbar-thumb:active { background-color: color-mix(in srgb, var(--faint) 70%, transparent); }
+@supports not selector(::-webkit-scrollbar) { #sidebar { scrollbar-color: var(--side-thumb) transparent; } }
 :focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent); outline-offset: 1px; }
 /* svg icons (icons.js): thin line icons in the text colour */
 .ico { display: inline-block; flex: none; vertical-align: -3px; stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }

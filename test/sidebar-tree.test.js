@@ -112,6 +112,17 @@ test('needsYou: only urgent sessions, waiting before detached', () => {
   assert.deepEqual(J(T.needsYou(active, NOW).map((x) => x.runId)), ['ask', 'd']);
 });
 
+test('257: only work or a wait lights a project – done, open, asleep or a bare shell do not', () => {
+  const of = (...items) => T.groupByProject(items, { now: NOW, visibleDirs: ['/w/a'] }).byDir.get('/w/a');
+  const quiet = of(S('1', '/w/a'), S('2', '/w/a', { state: 'open' }), S('3', '/w/a', { state: 'sleeping' }), S('4', '/w/a', { agent: 'shell' }));
+  assert.deepEqual([quiet.urgent, quiet.working], [0, 0]);
+  assert.equal(of(S('1', '/w/a', { state: 'working' })).working, 1);
+  assert.equal(of(S('1', '/w/a', { state: 'waiting' })).urgent, 1);
+  const app = readRendererApp();
+  assert.match(app, /const quiet = !urgent && !working;/, 'the square goes by the same numbers as the sign');
+  assert.match(app, /projSignal\(\{ bad, sub, urgent, working,/);
+});
+
 test('wiring: ships inside project-split.js (no serve restart needed), "By project" is the only layout (240 e2)', () => {
   const html = fs.readFileSync(new URL('../desktop/renderer/index.html', import.meta.url), 'utf8');
   assert.match(html, /<script\s+type="module"\s+src="app\.js"><\/script>/);

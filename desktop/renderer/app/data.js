@@ -4,13 +4,45 @@ import { setUnseen } from './briefing.js';
 import { $, OFFLINE_TEXT, act, calmPill, offline, toast } from './helpers.js';
 
 // ---------- data ----------
+/**
+ * 253: the selected project changes only here. state.proj always belongs to state.dir: the last answer about that
+ * project (projCache), else null = on its way (projErr: it could not be read) – never the project left behind.
+ */
+export const projCache = new Map(); // dir → its last answer
+export function setDir(dir) {
+  if (dir === ctx.state.dir) return;
+  ctx.state.dir = dir;
+  ctx.state.proj = projCache.get(dir) || null;
+  ctx.state.projErr = null;
+}
+/** The selected project's name, known from the list before its data comes. */
+export function selName() {
+  const { dir, proj, snap } = ctx.state;
+  return proj?.name || snap?.projects.find((p) => p.dir === dir)?.name || (dir ? dir.split('/').filter(Boolean).pop() : '') || '';
+}
+/** What a refresh reads: the selected project and the run on screen. */
+function selKey() {
+  const t = ctx.curTab();
+  return JSON.stringify([ctx.state.dir, ctx.state.runId || null, (ctx.state.runId && t?.type === 'run' && t.dir) || null]);
+}
+let refreshSeq = 0;
+let refreshSel = ''; // what the refresh on its way reads
 export async function refresh() {
-  if (ctx.state.busy) return void (ctx.state.again = true);
+  // 253: the same view is asked for once at a time; another project / run does not wait for the last one's answer – a
+  // new refresh starts at once and the old one, whenever it comes, changes nothing
+  if (ctx.state.busy && refreshSel === selKey()) return void (ctx.state.again = true);
+  const seq = ++refreshSeq;
+  const sync = () => (refreshSel = selKey());
+  /** after every await: is this still the newest refresh, of what is selected now? */
+  const moved = () => seq !== refreshSeq || (refreshSel !== selKey() && (ctx.state.again = true));
+  sync();
   ctx.state.busy = true;
   ctx.state.again = false;
   try {
     await ctx.loadAgentInfo(); // 108 e2
-    ctx.state.snap = await window.ccs.snapshot();
+    const snap = await window.ccs.snapshot();
+    if (seq !== refreshSeq) return;
+    ctx.state.snap = snap;
     ctx.renderCodeUpdate(); // 120
     ctx.onbSync(); // the intro on the first start
     // Learn – the progress (at most every 30 s; at once when learn.json changed, e.g. a lesson done on the phone)
@@ -19,37 +51,52 @@ export async function refresh() {
     ctx.learnV.mt = learnAt;
     const dirs = ctx.state.snap.projects.filter((p) => !p.pending).map((p) => p.dir);
     if (!dirs.includes(ctx.state.dir)) {
-      ctx.state.dir = dirs[0] || null;
+      setDir(dirs[0] || null);
       ctx.state.task = null;
       ctx.state.runId = null;
     }
+    sync();
     const asked = ctx.state.dir;
     // Skip redundant project() fetch while viewing All projects if we already have it loaded
     const needProj = asked && (ctx.tabs.active !== 'all' || ctx.state.proj?.dir !== asked);
-    const proj = needProj ? await window.ccs.project(asked) : asked ? ctx.state.proj : null;
-    // another project was picked meanwhile (e.g. All projects → Next runs): this answer is stale – read again
-    if (ctx.state.dir !== asked) return void (ctx.state.again = true);
+    let projErr = null;
+    // a project that cannot be read is told on its own page – the rest of the refresh goes on
+    const proj = needProj ? await window.ccs.project(asked).catch((e) => { if (e.offline) throw e; projErr = { text: e.message }; return ctx.state.dir === asked ? ctx.state.proj : null; }) : asked ? ctx.state.proj : null;
+    // another project was picked meanwhile (e.g. All projects → Next runs): this answer is stale
+    if (moved()) return;
     ctx.state.proj = proj;
-    if (ctx.state.task && !ctx.state.proj?.schedules.some((s) => s.id === ctx.state.task)) ctx.state.task = null;
+    ctx.state.projErr = projErr;
+    if (proj && !projErr) projCache.set(asked, proj);
+    if (ctx.state.task && proj && !proj.schedules?.some((s) => s.id === ctx.state.task)) ctx.state.task = null;
     // 173 e2: the Inbox's automations (the Assistant's folder) while one of its windows is shown (174: the Inbox tab
     // itself reads them in inboxPoll, only when its homeSig moved)
     const hd = ctx.state.snap.homeDir;
     const ct0 = ctx.curTab();
     if (hd && ct0?.dir === hd) ctx.state.home = (await window.ccs.project(hd).catch(() => null)) || ctx.state.home;
-    ctx.state.runDir = ct0?.type === 'run' && ct0.dir ? ct0.dir : ctx.state.dir;
-    ctx.state.run = ctx.state.runDir && ctx.state.runId ? await window.ccs.run(ctx.state.runDir, ctx.state.runId) : null;
-    // the run's window (tab) is open but the entry is gone (deleted): back to the Overview
-    if (!ctx.state.run && ctx.state.runId && ctx.curTab().type === 'run') ctx.detachTab(ctx.curTab().key, { record: false });
-    if (!ctx.state.run) ctx.state.runId = null;
+    if (moved()) return;
+    const runDir = ct0?.type === 'run' && ct0.dir ? ct0.dir : ctx.state.dir;
+    let runErr = null;
+    const run = runDir && ctx.state.runId ? await window.ccs.run(runDir, ctx.state.runId).catch((e) => { if (e.offline) throw e; runErr = { text: e.message }; return ctx.state.run; }) : null;
+    if (moved()) return; // 253: another run's window is open by now – this one is not drawn in it, nor closes it
+    Object.assign(ctx.state, { runDir, run, runErr });
+    if (!run && !runErr && ctx.state.runId) {
+      ctx.state.runId = null;
+      sync();
+      // the run's window (tab) is open but the entry is gone (deleted): back to the Overview
+      if (ctx.curTab().type === 'run') ctx.detachTab(ctx.curTab().key, { record: false });
+      if (moved()) return;
+    }
     // 069 J: the automation's window, its automation gone from domek.json
     const tp = ctx.curTab().type === 'task' ? projOf(ctx.curTab().dir) : null;
     if (tp && !tp.missing && !tp.schedules.some((s) => s.id === ctx.curTab().id)) ctx.detachTab(ctx.curTab().key, { record: false });
+    if (moved()) return;
     // the left column: live windows of every project + the Inbox count (one call, 021)
     let actFresh = false;
     try {
       // chats open in a tab here stay "Active" however long they idle (031)
       const actReq = (ctx.state.actReqSeq = (ctx.state.actReqSeq || 0) + 1);
       const a = window.ccs.active ? await window.ccs.active(activeOpts()) : null;
+      if (seq !== refreshSeq) return; // the newer refresh asks for the same events again (inboxSince)
       // no answer (null / an error object) keeps the last one too
       if (a && a.ok !== false) {
         ctx.state.actDoneSeq = actReq;
@@ -62,6 +109,7 @@ export async function refresh() {
       // a failed call keeps the last answer – null would drop the projects only live sessions / the Inbox keep on
       // the short (7 days) list for one refresh (the list blinked); its Inbox events were taken already
     }
+    if (seq !== refreshSeq) return;
     trackBackgroundAttention();
     syncNotch(); // 192
     if (actFresh) takeInboxEvents(ctx.state.act?.inboxEvents);
@@ -74,8 +122,9 @@ export async function refresh() {
       ctx.syncMobNav();
     }
     if (ctx.tabs.active === 'all') ctx.loadAll(); // All projects (026): its own call, renders itself when it comes
+    if (moved()) return;
     // re-render only when something changed – keeps text selection and scroll while nothing happens
-    const sig = JSON.stringify([{ ...ctx.state.snap, now: 0 }, ctx.state.proj, ctx.state.run, ctx.state.dir, ctx.state.task, ctx.state.runId, ctx.state.sessMore, ctx.liveSig(), ctx.state.act?.inboxDirs, ctx.projFilterText, ctx.projCollapsed, ctx.ux.getPref?.('pinnedProjects'), ctx.ux.getPref?.('projShowAll')]);
+    const sig = JSON.stringify([{ ...ctx.state.snap, now: 0 }, ctx.state.proj, ctx.state.projErr, ctx.state.run, ctx.state.runErr, ctx.state.dir, ctx.state.task, ctx.state.runId, ctx.state.sessMore, ctx.liveSig(), ctx.state.act?.inboxDirs, ctx.projFilterText, ctx.projCollapsed, ctx.ux.getPref?.('pinnedProjects'), ctx.ux.getPref?.('projShowAll')]);
     // 151: no unconditional render while something runs – its clocks tick locally (tickTimes), the rest is patched
     if (sig !== ctx.state.sig) {
       // a finger on the page (017 e2): replacing the touched node mid-swipe would cut the gesture off (iOS sends
@@ -87,13 +136,26 @@ export async function refresh() {
       }
     }
   } catch (e) {
+    if (seq !== refreshSeq) return;
+    // 253: what is still waited for says why it does not come
+    const why = { text: e.offline || offline() ? OFFLINE_TEXT : e.message, offline: !!e.offline || offline() };
+    const noProj = !!ctx.state.dir && !ctx.state.proj;
+    const noRun = !!ctx.state.runId && !ctx.state.run;
+    if (noProj) ctx.state.projErr = why;
+    if (noRun) ctx.state.runErr = why;
+    if (ctx.state.snap && (noProj || noRun)) {
+      ctx.state.sig = null;
+      if (!ctx.gestureHeld()) (ctx.renderMain(), ctx.renderDetail());
+    }
     // a lost server is told once, by the offline line – not by a toast every 2 s
     if (!e.offline && !offline()) toast(`✗ ${e.message}`, 'err');
   } finally {
     document.body.classList.remove('booting');
-    ctx.state.busy = false;
-    ctx.state.refreshedAt = Date.now();
-    if (ctx.state.again) setTimeout(refresh, 0);
+    if (seq === refreshSeq) {
+      ctx.state.busy = false;
+      ctx.state.refreshedAt = Date.now();
+      if (ctx.state.again) setTimeout(refresh, 0);
+    }
   }
 }
 /**
@@ -367,12 +429,15 @@ export function selectProject(dir, { jump = false } = {}) {
   const back = inside || ctx.isPhone() ? 'overview' : jump ? window.zbTabs.jumpTab(ctx.tabs.list, ctx.tabs.last, ctx.tabs.mru, dir) : window.zbTabs.lastTab(ctx.tabs.list, ctx.tabs.last, dir);
   if (!same) {
     // the project first: the Overview tab then shows it (and the sidebar marks it) right away
-    ctx.state.dir = dir;
+    setDir(dir);
     ctx.state.task = null;
     ctx.state.runId = null;
   }
   if (ctx.tabs.active !== back) ctx.activateTab(back);
-  else ctx.renderTabbar(); // Overview → another project's Overview: the bar shows its tabs at once
+  else {
+    ctx.renderTabbar(); // Overview → another project's Overview: the bar shows its tabs at once
+    if (!same) (ctx.overviewShown(), ctx.syncSideSel()); // 253: and so does the page
+  }
   if (same) return;
   $('main').scrollTop = 0;
   refresh();

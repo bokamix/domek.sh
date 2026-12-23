@@ -12,15 +12,12 @@ body.side-dragging #work { pointer-events: none; }
 #sidebar .side-projects, #sidebar .side-live { padding-top: 14px; }
 #sidebar .side-title { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px; margin: 0 0 2px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--faint); }
 .side-title .side-count { color: var(--faint); font-weight: 500; letter-spacing: 0; }
-.side-title .side-act { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 6px; border: 0; background: none; color: var(--faint); font-size: 11.5px; font-weight: 500; letter-spacing: 0; text-transform: none; }
-@media (hover: hover) { .side-title .side-act:hover:not(:disabled) { background: var(--hover); color: var(--text); border: 0; } }
 #sidebar .side-recent { margin-top: 14px; }
 #sidebar .side-recent summary { margin: 0 0 2px; }
 
 #sidebar .side-row, #sidebar .proj { position: relative; display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 5px 8px; margin: 0 0 1px; border: 0; border-radius: 6px; box-shadow: none; animation: none; opacity: 1; }
 #sidebar .proj.two, #sidebar .act-row { min-height: 44px; }
 @media (hover: hover) { #sidebar .side-row:hover, #sidebar .proj:hover { background: var(--hover); } }
-#sidebar .side-row.sel, #sidebar .proj.sel { background: var(--sel); }
 #sidebar .side-name, #sidebar .pname { font-size: 13px; font-weight: 500; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #sidebar .proj .sq { width: 20px; height: 20px; border-radius: 6px; font-size: 11px; }
 #sidebar .proj .sq.all-sq { background: none; color: var(--dim); }
@@ -310,6 +307,12 @@ body.with-detail :is(#main, #inbox) .task { grid-template-columns: auto minmax(0
 .tab.tab-pin.on .pin-sq { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--accent); }
 .tab.tab-pin.on .agent-ic { color: var(--text); }
 .tab.tab-pin + .tab:not(.tab-pin) { margin-left: 6px; }
+/* 254: the scrollbar's 10 px lane is always there and is the right margin of the rows – a list that grows past the
+   window does not get narrower (the thumb itself: 03) */
+@media (min-width: 601px) {
+  #sidebar { scrollbar-gutter: stable; padding-right: 0; }
+  .side-brand, #sidebar .side-foot { margin-right: 0; }
+}
 @media (min-width: 601px) {
   /* the tab bar is the top of the window: no bar above it; in the app it moves the window (the tabs and buttons do not) */
   #topbar { display: none; }
@@ -534,10 +537,6 @@ body.offline .chat-log[data-off]::before { content: attr(data-off); position: st
   }
 }
 
-/* P3-5: a narrow left column – "+ Add folder" as "+" alone (its name stays in the tooltip and aria-label) */
-@container side (max-width: 250px) {
-  .side-title .side-act .sa-label { display: none; }
-}
 
 /* P2-12: the phone's project header – no monospace path (it is in Files, the panel's header); the state takes its line, whole */
 @media (max-width: 600px) {
@@ -567,13 +566,9 @@ body.offline .chat-log[data-off]::before { content: attr(data-off); position: st
 @media (hover: hover) { .info-tip:hover { color: var(--text); } }
 .info-pop { padding: 10px 14px; border-top: 1px solid var(--row-line); color: var(--dim); font-size: var(--fs-sm); line-height: 1.5; }
 .card > .card-title + .info-pop { border-top: 0; }
-/* Suggestions folded to one line; "Show" / "Hide" says what a click on it does */
 .card.review > summary { cursor: pointer; list-style: none; }
 .card.review > summary::-webkit-details-marker { display: none; }
 .card.review:not([open]) > summary { border-bottom: 0; }
-.rv-fold { margin-right: 4px; color: var(--dim); font-size: var(--fs-xs); font-weight: 400; }
-@media (hover: hover) { .card.review > summary:hover .rv-fold { color: var(--text); } }
-.card.review[open] .rv-show, .card.review:not([open]) .rv-hide { display: none; }
 .rv-failed { margin-left: 4px; font-size: var(--fs-xs); font-weight: 400; }
 /* a run: "⋯" (Delete) at the end of its actions; the last lines of a failed run's transcript */
 .d-actions .run-more { width: 32px; padding: 0; justify-content: center; }

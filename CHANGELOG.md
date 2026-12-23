@@ -5,6 +5,31 @@ and the project uses [Semantic Versioning](https://semver.org/) (while in 0.x: m
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-23
+
+### Added
+- **Colour themes.** Crimson, High contrast and Slate next to Auto, Dark and Light – in Settings → General or ⌘K.
+  They cover the terminal too.
+
+### Fixed
+- **The open session stands out.** It is violet with a bar on the left, so it no longer blends with sessions that are
+  waiting; the left column's scrollbar shows only under the pointer.
+- **The context meter in a chat is right for 1M-token models.** It could read 83% when the context was 17% full;
+  when a model's window is not known, no percentage is shown.
+- **Switching between projects and windows.** What you click shows at once – its own name, then its content, or why it
+  cannot be read – never the project you left. A slow project no longer holds up the next one.
+- **Back leads to the project.** Back from an open session, run or automation shows that project's Overview, not the
+  list of all projects. A session opened in the Inbox still goes back to the Inbox.
+
+### Changed
+- **A new left column.** A tree with a coloured rail for each project, a clear frame on the open session, and a
+  different shape for every state, so they can be told apart without colour. A project's letter lights up only while
+  something in it works or waits for you.
+- **Smoother movement.** The drawer and the Assistant's sheet follow your finger's speed and can be caught mid-way,
+  screens slide over each other on a phone, and list rows move to their place instead of jumping.
+- **A calmer project Overview.** One flat list instead of cards: sessions first, one line per automation, and
+  Timeline, Suggestions and Stats folded to a single line you can open.
+
 ## [0.5.0] - 2026-12-23
 
 ### Added
@@ -293,7 +318,8 @@ and the project uses [Semantic Versioning](https://semver.org/) (while in 0.x: m
 - **Report a bug** builds a report locally (secrets and paths masked), lets you review it and opens a GitHub issue –
   nothing is sent by the app. Local diagnostic logs in `~/.domek/logs` (no message content).
 
-[Unreleased]: https://github.com/bokamix/domek.sh/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/bokamix/domek.sh/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/bokamix/domek.sh/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/bokamix/domek.sh/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/bokamix/domek.sh/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/bokamix/domek.sh/compare/v0.2.0...v0.3.0

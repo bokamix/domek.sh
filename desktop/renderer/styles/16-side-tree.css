@@ -1,0 +1,137 @@
+/* ---------- 255: the left column as a tree ----------
+   A project = its coloured square (--pc, the swatch of its name: app/sidebar.js) with a trunk of the same colour under
+   it, the sessions hang on the trunk. Only tokens here – every theme (13) colours it. What is open now is violet
+   (--pick, 254): an outlined row and a mark on the trunk; what waits for you is amber.
+   No transform / translate / scale on the rows themselves: app/motion.js moves them. */
+
+/* the top: name · filter (⌘K at its end) · All projects with the actions of the list */
+body.web #sidebar .side-brand { padding-left: 16px; }
+#sidebar .side-brand { height: 48px; gap: 9px; font-size: 15px; }
+#sidebar .side-brand .logo-svg { width: 22px; height: 22px; }
+#sidebar .side-nav { padding: 2px 4px 0; }
+#sidebar .proj-filter-wrap { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 4px 0 6px; border-bottom: 1px solid color-mix(in srgb, var(--line-strong) 60%, var(--border)); color: var(--faint); transition: border-color var(--dur-fast) var(--ease-out); }
+#sidebar .proj-filter-wrap:focus-within { border-color: var(--pick); }
+#sidebar .pf-ic { display: inline-flex; flex: none; }
+#sidebar .proj-filter { flex: 1; min-width: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; outline: none; font-size: 13px; }
+#sidebar .proj-filter::placeholder { color: var(--faint); opacity: 1; }
+#sidebar .cmdk-btn { flex: none; min-height: 0; padding: 0; border: 0; background: none; border-radius: 6px; }
+#sidebar .cmdk-btn > [data-icon] { display: none; }
+#sidebar .cmdk-btn kbd { padding: 1px 6px; border: 1px solid var(--border); border-radius: 6px; background: none; font: 500 11px var(--font); color: var(--faint); }
+@media (hover: hover) { #sidebar .cmdk-btn:hover kbd { color: var(--text); border-color: var(--line-strong); } }
+
+#sidebar .side-all { display: flex; align-items: center; gap: 2px; margin: 12px 0 0; padding: 3px; border-radius: 11px; background: var(--s2); }
+#sidebar .side-all .all-slot { flex: 1; min-width: 0; }
+#sidebar .side-all .proj.all-proj { justify-content: center; gap: 7px; min-height: 28px; margin: 0; padding: 3px 8px; border-radius: 9px; background: var(--s3); }
+@media (hover: hover) { #sidebar .side-all .proj.all-proj:hover { background: linear-gradient(var(--hover) 0 0) var(--s3); } }
+#sidebar .side-all .proj.all-proj.sel { background: linear-gradient(var(--pick-bg) 0 0) var(--s2); box-shadow: inset 0 0 0 1.5px var(--pick); }
+#sidebar .side-all .proj.all-proj .sq { width: 16px; height: 16px; }
+#sidebar .side-all .proj.all-proj.sel .sq { color: var(--text); }
+#sidebar .side-all .proj.all-proj .pmeta { flex: 0 1 auto; }
+#sidebar .side-all .side-act { display: inline-grid; place-items: center; flex: none; width: 26px; min-width: 0; height: 28px; min-height: 0; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--faint); }
+@media (hover: hover) { #sidebar .side-all .side-act:hover:not(:disabled) { background: var(--hover); color: var(--text); border: 0; } }
+#sidebar .side-fold .ico { transition: transform var(--dur-fast) var(--ease-out); }
+#sidebar .side-fold[aria-expanded='false'] .ico { transform: rotate(-90deg); }
+
+/* a group: the square, the name, a line running out to its sign and its arrow */
+#sidebar .side-inbox { padding-top: 12px; }
+#sidebar .side-projects { padding-top: 8px; }
+body.zb-tree #sidebar :is(.proj, .inbox-row) { gap: 10px; min-height: 30px; padding: 4px 6px 4px 8px; border-radius: 9px; }
+body.zb-tree #sidebar :is(#projects .proj, .inbox-row) :is(.pname, .side-name) { font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+#sidebar #projects .proj .pmeta, #sidebar .inbox-row .side-main { flex: 0 1 auto; }
+#sidebar .proj .p-n { letter-spacing: 0; }
+#sidebar .side-line { flex: 1 1 8px; min-width: 0; height: 1px; background: linear-gradient(90deg, var(--line-strong), transparent); }
+#sidebar #projects .proj .sq { box-shadow: 0 0 14px -2px light-dark(color-mix(in srgb, var(--pc, transparent) 45%, transparent), var(--pc, transparent)); }
+#sidebar #projects .proj.is-bad .sq { box-shadow: none; }
+/* 257: nothing works or waits for you in there – the square goes out, a trace of its colour stays (!important: the swatch is inline) */
+#sidebar #projects .proj.quiet .sq { background: color-mix(in srgb, var(--pc, var(--s3)) 14%, var(--s3)) !important; color: var(--dim); box-shadow: none; opacity: 1; }
+#sidebar .inbox-row .side-ic { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; background: var(--s3); color: var(--dim); }
+#sidebar #projects .proj.proj-more-row .pname { font-size: 12.5px; font-weight: 500; letter-spacing: 0; text-transform: none; }
+/* the open session says it already – its project's row stays quiet; folded, or the project itself open: tinted */
+#sidebar #projects .proj.sel:has(+ .proj-tree-kids .tree-sess.sel) { background: none; }
+@media (hover: hover) { #sidebar #projects .proj.sel:has(+ .proj-tree-kids .tree-sess.sel):hover { background: var(--hover); } }
+#sidebar .p-sig .sig-dot { box-shadow: 0 0 8px var(--waiting); }
+/* something works in there: the same open ring as at its sessions, not a second dot in another colour */
+#sidebar .p-sig.sig-run .run-dot { box-sizing: border-box; width: 11px; height: 11px; margin: 0; border: 2px solid color-mix(in srgb, var(--live) 28%, transparent); border-top-color: var(--live); border-right-color: var(--live); border-radius: 50%; background: none; box-shadow: none; opacity: 1; animation: zb-spin 1.4s linear infinite; }
+body.zb-tree #sidebar .tree-chev { margin: 0; }
+#sidebar .side-inbox .inbox-row .asst-add-btn { margin: 0; }
+
+/* the trunk and what hangs on it */
+body.zb-tree #sidebar .proj-tree-kids { display: flex; flex-direction: column; gap: 2px; margin: 2px 0 14px 17px; padding-left: 9px; border-left: 1.5px solid color-mix(in srgb, var(--pc, var(--faint)) 45%, transparent); }
+body.zb-tree #sidebar .proj.quiet + .proj-tree-kids { border-left-color: var(--line-strong); }
+body.zb-tree #sidebar .proj-tree-kids.asst-kids { margin-bottom: 4px; }
+body.zb-tree #sidebar .tree-sess { min-height: 32px; padding: 4px 8px 4px 6px; gap: 8px; margin: 0; border-radius: 9px; }
+body.zb-tree #sidebar .tree-sess.tree-branch { padding-left: calc(6px + (var(--bd, 1) - 1) * 14px); }
+body.zb-tree #sidebar .tree-sess-title { font-size: 13px; font-weight: 500; }
+body.zb-tree #sidebar .tree-sess:is(.st-idle, .st-open, .st-sleeping, .st-ended):not(.sel) .tree-sess-title { color: var(--dim); }
+@media (hover: hover) { body.zb-tree #sidebar .tree-sess:hover .tree-sess-title { color: var(--text); } }
+/* whose it is: the bare sign in the agent's colour */
+body.zb-tree #sidebar .tree-ag { width: 14px; height: 16px; border-radius: 0; background: none; font-size: 11px; }
+body.zb-tree #sidebar .tree-ag:is(.agent-claude, .agent-asst) { color: var(--accent-text); }
+body.zb-tree #sidebar .tree-ag.agent-codex { color: color-mix(in srgb, var(--codex) 80%, var(--text)); }
+body.zb-tree #sidebar .tree-ag.agent-antigravity { color: color-mix(in srgb, var(--agy) 85%, var(--text)); }
+body.zb-tree #sidebar .tree-ag.agent-shell { color: var(--ok); }
+
+body.zb-tree #sidebar .tree-sess.st-waiting { background: linear-gradient(90deg, color-mix(in srgb, var(--waiting) 16%, transparent), color-mix(in srgb, var(--waiting) 5%, transparent)); }
+body.zb-tree #sidebar .tree-sess.st-waiting:not(.sel) .tree-sess-title { font-weight: 550; color: color-mix(in srgb, var(--waiting) 55%, var(--text)); }
+body.zb-tree #sidebar .tree-sess.st-waiting .st-txt { padding: 0 6px; border-radius: 6px; background: var(--waiting); color: var(--on-waiting); font-size: 10.5px; font-weight: 700; line-height: 17px; }
+
+body.zb-tree #sidebar .tree-sess.sel { background: var(--pick-bg); box-shadow: inset 0 0 0 1.5px var(--pick), 0 0 14px -5px light-dark(transparent, var(--pick)); }
+body.zb-tree #sidebar .tree-sess.sel::before { content: ''; position: absolute; left: -12px; top: 6px; bottom: 6px; width: 5px; border-radius: 5px; background: var(--pick); box-shadow: 0 0 12px light-dark(transparent, var(--pick)); pointer-events: none; }
+#sidebar .tree-orphans .tree-sess.sel::before { left: 0; }
+
+/* the state as a shape (its word: the tooltip, a screen reader) – never the colour alone:
+   done ○ · done, not seen ◎ · working ◔ turning · waiting ● with a halo · sleeping ☾ · no terminal ⊘ · in another window ▢ · ended – */
+body.zb-tree #sidebar .tree-sess > .ss-dot { display: grid; place-items: center; width: 14px; height: 14px; border-radius: 0; background: none; box-shadow: none; opacity: 1; animation: none; }
+#sidebar .tree-sess > .ss-dot::before { content: ''; box-sizing: border-box; width: 8px; height: 8px; border: 1.5px solid var(--faint); border-radius: 50%; }
+#sidebar .tree-sess > .ss-dot.ss-unread::before { width: 12px; height: 12px; padding: 2px; border-color: var(--accent); background: var(--accent) content-box; }
+#sidebar .tree-sess > .ss-dot.ss-working::before { width: 12px; height: 12px; border: 2px solid color-mix(in srgb, var(--live) 28%, transparent); border-top-color: var(--live); border-right-color: var(--live); animation: zb-spin 1.4s linear infinite; }
+#sidebar .tree-sess > .ss-dot.ss-waiting::before { width: 9px; height: 9px; border: 0; background: var(--waiting); box-shadow: 0 0 0 3px color-mix(in srgb, var(--waiting) 26%, transparent); }
+#sidebar .tree-sess > .ss-dot.ss-sleeping::before { width: 11px; height: 11px; border: 0; background: var(--faint); -webkit-mask: radial-gradient(circle at 74% 28%, transparent 4.2px, #000 4.8px); mask: radial-gradient(circle at 74% 28%, transparent 4.2px, #000 4.8px); }
+#sidebar .tree-sess > .ss-dot.ss-detached::before { width: 11px; height: 11px; border-color: var(--warn); background: linear-gradient(45deg, transparent 43%, var(--warn) 43% 57%, transparent 57%); }
+#sidebar .tree-sess > .ss-dot.ss-elsewhere::before { width: 10px; height: 9px; border-color: var(--warn); border-top-width: 3px; border-radius: 2px; }
+#sidebar .tree-sess.st-ended > .ss-dot:not(.ss-unread)::before { width: 8px; height: 0; border-width: 1.5px 0 0; border-radius: 0; }
+@media (prefers-reduced-motion: reduce) { #sidebar .tree-sess > .ss-dot.ss-working::before, #sidebar .p-sig.sig-run .run-dot { animation: none; } }
+
+/* the headings under the projects speak like the groups above, quieter */
+#sidebar .side-recent summary.side-title, body.zb-tree #sidebar .tree-subhead { font-size: 11.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+
+/* the foot: set apart by a line */
+#sidebar .side-foot { padding-top: 8px; border-top: 1px solid color-mix(in srgb, var(--line-strong) 60%, var(--border)); }
+#sidebar .usage-bar .ub-label { color: var(--text); }
+
+/* dragged narrow: the names keep the room – "no terminal" is said by its mark ⊘ */
+@container side (max-width: 250px) {
+  #sidebar .side-all .proj.all-proj .sq { display: none; }
+  body.zb-tree #sidebar .tree-sess.st-detached .st-txt { display: none; }
+}
+
+@media (max-width: 600px) {
+  #sidebar .side-brand { height: auto; min-height: 44px; }
+  #sidebar .side-nav { order: -3; padding: 0 2px; }
+  #sidebar .side-inbox { order: -3; padding-top: 12px; }
+  /* the Projects page: "Needs you" stays above the list's filter */
+  body.mob-projects #sidebar .side-nav { order: -2; }
+  body.zb-tree #sidebar .side-projects { padding-top: 6px; }
+  #sidebar .proj-filter-wrap { height: 44px; }
+  #sidebar .proj-filter { height: 100%; font-size: 16px; } /* 16 px: iOS does not zoom in on the focus */
+  #sidebar .pf-ic { display: none; }
+  #sidebar .cmdk-btn { display: inline-grid; place-items: center; width: 44px; height: 44px; }
+  #sidebar .cmdk-btn > [data-icon] { display: inline-flex; }
+  #sidebar .cmdk-btn kbd { display: none; }
+  #sidebar .side-all .proj.all-proj { min-height: 40px; }
+  #sidebar .side-all .side-act { width: 40px; height: 40px; }
+  body.zb-tree #sidebar :is(#projects .proj, .inbox-row) { min-height: 44px; padding: 6px 4px 6px 10px; }
+  body.zb-tree #sidebar :is(#projects .proj, .inbox-row) :is(.pname, .side-name) { font-size: 13px; }
+  #sidebar #projects .proj.proj-more-row .pname { font-size: 14px; }
+  #sidebar .inbox-row .side-ic { width: 26px; height: 26px; border-radius: 7px; }
+  body.zb-tree #sidebar button.tree-chev, #sidebar .side-inbox .inbox-row .asst-add-btn { width: 32px; height: 40px; }
+  #sidebar .side-inbox .inbox-row .asst-pick-btn { margin-left: -14px; } /* one pair with the + before it */
+  body.zb-tree #sidebar .tree-chev.slot { width: 32px; }
+  body.zb-tree #sidebar .proj-tree-kids { margin-left: 22px; padding-left: 10px; }
+  body.zb-tree #sidebar .tree-sess { min-height: 44px; padding: 7px 10px 7px 8px; gap: 10px; }
+  body.zb-tree #sidebar .tree-sess.tree-branch { padding-left: calc(8px + (var(--bd, 1) - 1) * 14px); }
+  body.zb-tree #sidebar .tree-sess-title { font-size: 15px; }
+  body.zb-tree #sidebar .tree-sess.st-waiting .st-txt { font-size: 12px; line-height: 20px; }
+  body.zb-tree #sidebar .tree-ag { font-size: 13px; }
+  body.zb-tree #sidebar .tree-sess.sel::before { left: -13px; }
+}

@@ -426,7 +426,6 @@ button.tl-row { cursor: pointer; }
 #sidebar .side-inbox .tree-chev.slot { cursor: default; }
 @media (hover: hover) { #sidebar .side-inbox .tree-chev:not(.slot):hover { color: var(--text); background: var(--hover); } }
 #sidebar .side-inbox .asst-add-btn { display: none; flex: none; width: 20px; height: 20px; padding: 0; margin: 0 -3px 0 auto; border: 0; border-radius: 5px; color: var(--faint); }
-#sidebar .side-inbox .inbox-count + .asst-add-btn { margin-left: 0; }
 #sidebar .side-inbox .asst-add-btn + .asst-pick-btn { width: 16px; margin-left: -4px; }
 @media (hover: hover) {
   #sidebar .side-inbox .inbox-row:hover .asst-add-btn,
@@ -438,17 +437,6 @@ button.tl-row { cursor: pointer; }
   #sidebar .side-inbox .asst-add-btn + .asst-pick-btn { width: 30px; margin-left: 2px; }
   .at-pick { margin-left: -4px; min-width: 32px; justify-content: center; }
 }
-#sidebar .asst-kids { display: flex; flex-direction: column; gap: 1px; margin: 1px 0 4px 17px; padding-left: 9px; border-left: 1px solid var(--row-line); }
-#sidebar .asst-kids .tree-sess { min-height: 29px; padding: 4px 7px; gap: 7px; margin: 0; border-radius: 6px; }
-#sidebar .asst-kids .tree-ag { display: inline-grid; place-items: center; flex: none; width: 16px; height: 16px; border-radius: 4px; background: var(--s3); color: var(--dim); }
-#sidebar .asst-kids .tree-ag.agent-asst { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
-#sidebar .asst-kids .tree-sess-main { display: flex; flex-direction: row; align-items: center; min-width: 0; flex: 1; gap: 6px; }
-#sidebar .asst-kids .tree-sess-title { flex: 0 1 auto; min-width: 0; font-size: 12.5px; font-weight: 500; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#sidebar .asst-kids .tree-sess-meta { display: flex; flex: none; align-items: center; gap: 5px; font-size: 11px; color: var(--faint); white-space: nowrap; }
-#sidebar .asst-kids .tree-sess.st-waiting { background: color-mix(in srgb, var(--waiting) 8%, transparent); }
-#sidebar .asst-kids .tree-sess.st-waiting .st-txt { color: var(--waiting); }
-#sidebar .asst-kids .tree-sess.st-ended .tree-sess-title { color: var(--dim); }
-#sidebar .asst-kids .tree-sess.st-ended > .ss-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--faint); opacity: 0.8; }
 #sidebar .asst-kids .asst-more { align-self: flex-start; margin: 2px 0 2px 7px; font-size: 11.5px; }
 
 /* ---------- 173: the Inbox – a greeting on top, the timeline of every project under what needs you ---------- */
@@ -722,14 +710,6 @@ button.tl-row { cursor: pointer; }
 .st-click { cursor: pointer; }
 @media (hover: hover) { .st-click:hover td { background: var(--hover); } }
 .st-click:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.stats-card .st-card-body { padding: 2px 14px 12px; }
-.st-card-row { display: flex; flex-wrap: wrap; gap: 8px 22px; }
-.st-kv { display: flex; flex-direction: column; min-width: 0; }
-.st-k { font-size: var(--fs-xs); color: var(--faint); }
-.st-v { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; display: flex; gap: 6px; }
-.st-v .us-api { font-weight: 600; }
-.st-v .us-plan, .st-v .us-none { font-weight: 500; }
-.st-kv.warn .st-v { color: var(--warn); }
 /* e3: rhythm, trend, export */
 .st-wide { grid-column: 1 / -1; }
 .st-rhythm { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); gap: 20px; margin-top: 4px; }
@@ -756,7 +736,6 @@ button.tl-row { cursor: pointer; }
   .st-rhythm { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .st-export-msg:not(:empty) { flex-basis: 100%; }
   .st-close { display: none; } /* the header has Back; the row holds the export */
-  .st-card-row { gap: 8px 16px; }
 }
 
 /* 220: "Needs your review" – pull requests on a project's Overview */

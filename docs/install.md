@@ -192,7 +192,7 @@ shows its conversation (tool calls folded); a message continues it as a domek.sh
 conversation so far copied into the chat) – Claude's and Hermes' own files are never changed.
 
 **Open in another terminal.** A plain `claude` left open in iTerm, Terminal, tmux… counts as live until it is closed:
-it shows in Overview → Sessions → **Live now** (on a phone: in the sections on top of the Overview or, when they leave
+it shows in Overview → Sessions, on top with its state (on a phone: in the sections on top of the Overview or, when they leave
 it out – idle for over a day, too many –, first in the Sessions card), under its project in the left column (a small ↗; no End – domek.sh never
 stops a process it did not start) and as *live* in the Timeline's entries. *done* = open and idle, *working* = a turn runs. It gets
 no tab by itself and is not in the Inbox, the notifications or the notch. Opening it shows the conversation; **Take over

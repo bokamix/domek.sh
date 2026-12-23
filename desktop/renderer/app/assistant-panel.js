@@ -21,7 +21,7 @@
 // rows stay readable, their actions off ("Offline").
 // 230: the rows, their order and their actions come from briefing.js – shared with the ⌘D window (decisions.js).
 import { ctx } from './ctx.js';
-import { $, ctxNode, h, I, IS_MAC, lsGet, lsSet, offline, toast } from './helpers.js';
+import { $, ctxNode, h, I, IS_MAC, lsGet, lsSet, offline, reduceMotion, toast } from './helpers.js';
 import { dragGrip, rpReclamp, rpVisible } from './right-panel.js';
 import { bf, briefItems, briefSupported, goToItem, isHidden, loadBrief, offTitle, onBrief } from './briefing.js';
 import { briefList } from './brief-list.js';
@@ -95,6 +95,7 @@ export function applyAp() {
   const show = apShown();
   const col = show && WIDE.matches;
   const sheet = show && !WIDE.matches;
+  const wasSheet = ap.wasShown && $('asstPanel').classList.contains('ap-sheet');
   $('asstPanel').classList.toggle('hidden', !show);
   $('asstPanel').classList.toggle('ap-sheet', !WIDE.matches);
   $('asstPanel').setAttribute('role', sheet ? 'dialog' : 'complementary');
@@ -106,7 +107,7 @@ export function applyAp() {
   $('apBtn').classList.toggle('on', col);
   $('apBtn').setAttribute('aria-expanded', String(col));
   $('apFab').setAttribute('aria-expanded', String(sheet));
-  $('asstPanel').style.transform = '';
+  if (sheet !== !!wasSheet) sheetMoves(sheet);
   paintBadge();
   rpReclamp(); // the Files panel gives room (or takes it back)
   if (show) {
@@ -599,34 +600,83 @@ function placeFab() {
     document.body.style.setProperty('--ap-fab-b', `${Math.max(0, Math.round(b))}px`);
   });
 }
+// 252: the sheet's place – y px below its open one. Every way to close it (the finger, ×, the scrim, Back) slides it out
+// from where it is; opened or caught again on the way it goes on from there.
+const G = window.ccsGestures;
+const sheetV = { anims: [], vel: 0 };
+const sheetAt = () => {
+  const t = getComputedStyle($('asstPanel')).transform;
+  return t && t !== 'none' ? new DOMMatrix(t).m42 : 0;
+};
+function sheetFree() {
+  for (const a of sheetV.anims.splice(0)) a.cancel();
+  for (const el of [$('asstPanel'), $('apScrim')]) el.classList.remove('pane-keep');
+  $('asstPanel').inert = false;
+}
+function sheetTo(from, to, vel, then) {
+  const P = $('asstPanel');
+  const H = P.offsetHeight || 1;
+  const s = G.spring(from, to, vel, { over: 14 });
+  P.style.transform = '';
+  if (!s.ms || reduceMotion()) return then();
+  const o = { duration: s.ms, easing: 'linear', fill: 'forwards' };
+  const mine = (sheetV.anims = [
+    P.animate({ transform: s.pos.map((y) => `translate3d(0, ${y.toFixed(2)}px, 0)`) }, o),
+    $('apScrim').animate({ opacity: s.pos.map((y) => G.clamp(1 - y / H, 0, 1)) }, o),
+  ]);
+  mine[0].finished.then(() => sheetV.anims === mine && then(), () => {});
+}
+/** The sheet was just shown / hidden (applyAp). */
+function sheetMoves(open) {
+  const P = $('asstPanel');
+  const leaving = P.classList.contains('pane-keep');
+  const vel = sheetV.vel;
+  sheetV.vel = 0;
+  const keep = () => [P, $('apScrim')].forEach((el) => el.classList.add('pane-keep')); // drawn until it is out
+  if (!open) keep();
+  const at = open && !leaving ? P.offsetHeight : sheetAt();
+  sheetFree();
+  P.style.transform = '';
+  if (reduceMotion() || WIDE.matches) return;
+  if (!open) (keep(), (P.inert = true)); // it takes no touches any more
+  sheetTo(at, open ? 0 : P.offsetHeight, vel, sheetFree);
+}
 /** The sheet follows a finger down its handle / header; far or fast enough → closed, else back up. */
 (() => {
   const P = $('asstPanel');
   let y0 = 0;
-  let t0 = 0;
   let dy = 0;
   let id = null;
+  let tr = null;
   const start = (e) => {
     if (!apSheetOpen() || e.button > 0 || e.target.closest('button, input, textarea')) return;
     id = e.pointerId;
-    y0 = e.clientY;
-    t0 = performance.now();
-    dy = 0;
-    P.classList.add('ap-dragging-y');
+    dy = Math.max(0, sheetAt()); // still on its way: caught where it is
+    y0 = e.clientY - dy;
+    sheetFree();
+    P.style.transform = dy ? `translateY(${dy}px)` : '';
+    tr = G.tracker();
+    tr.add(e.clientY, e.timeStamp);
     e.currentTarget.setPointerCapture?.(id);
   };
   const move = (e) => {
     if (e.pointerId !== id) return;
-    dy = Math.max(0, e.clientY - y0);
+    tr.add(e.clientY, e.timeStamp);
+    const raw = e.clientY - y0;
+    dy = raw < 0 ? -G.rubber(-raw, 14) : raw;
     P.style.transform = dy ? `translateY(${dy}px)` : '';
+    $('apScrim').style.opacity = String(G.clamp(1 - dy / P.offsetHeight, 0, 1));
   };
   const end = (e) => {
     if (e.pointerId !== id) return;
     id = null;
-    P.classList.remove('ap-dragging-y');
-    const v = dy / Math.max(1, performance.now() - t0);
-    if (dy > Math.min(140, P.getBoundingClientRect().height * 0.25) || (dy > 30 && v > 0.6)) toggleAp(false);
-    else P.style.transform = '';
+    $('apScrim').style.opacity = '';
+    const v = tr.release(e.timeStamp);
+    const H = P.offsetHeight;
+    if (e.type === 'pointerup' && G.shouldComplete(dy, H, v, { ratio: Math.min(140 / H, 0.25) })) {
+      sheetV.vel = v;
+      toggleAp(false);
+    } else sheetTo(dy, 0, v, sheetFree);
   };
   for (const el of [$('apGrab'), $('apHead')]) {
     el.addEventListener('pointerdown', start);

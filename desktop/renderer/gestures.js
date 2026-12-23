@@ -81,6 +81,8 @@
         while (s.length > 2 && t - s[0].t > win * 2) s.shift();
       },
       velocity: () => velocity(s, win),
+      /** At the moment of letting go: a finger that stood still before it lifted throws nothing. */
+      release: (t) => (s.length && t - s[s.length - 1].t > win ? 0 : velocity(s, win)),
       samples: s,
     };
   }
@@ -131,19 +133,44 @@
     return clamp((dir > 0 ? 0 : width) + dx - from, 0, width);
   }
 
-  /**
-   * How long the drawer takes from where the finger let go to where it settles (063 D tokens): the remaining part
-   * of the slow duration, no longer than the flick would take at its own speed, within [fast, slow] ms.
-   * remaining = px still to go, vel = px/ms towards the target (<= 0: not helping).
-   */
-  function settleMs(remaining, width, vel, fast, slow) {
-    if (!(slow > 0)) return 0;
-    let ms = width > 0 ? (slow * Math.max(0, remaining)) / width : slow;
-    if (vel > 0) ms = Math.min(ms, remaining / vel);
-    return Math.round(clamp(ms, Math.min(fast, slow), slow));
+  /** Dragged `over` px past the end: how far the thing still gives (a rubber band, never more than `max` px). */
+  function rubber(over, max = 28) {
+    return over > 0 ? max * (1 - Math.exp(-over / (max * 2))) : 0;
   }
 
-  const g = { axisLock, edgeLock, isEdge, velocity, shouldComplete, clamp, tracker, swipeKind, drawerPos, settleMs, LAYERS, SLOP, EDGE, RATIO, FLICK };
+  const SPRING_FREQ = 0.022; // rad/ms: about a quarter of a second to the target
+  const SPRING_DAMP = 0.84; // < 1: a light touch past the target and back
+  const SPRING_MS = 460; // never longer than this
+  const SPRING_VEL = 4; // px/ms: a faster flick adds nothing
+  /**
+   * 252: a spring from where the finger let go to where the thing settles, starting at the finger's own speed – the
+   * movement goes on, it does not start again. from / to in px, vel = px/ms (signed, the way `from` grows), step = ms
+   * between two frames, over = px it may go past the target. → { ms, pos: [px, …] }: the position every `step` ms, first
+   * = from, last = to; for element.animate() with even frames.
+   */
+  function spring(from, to, vel = 0, { step = 1000 / 120, over = 24 } = {}) {
+    const x0 = from - to;
+    const v = clamp(Number.isFinite(vel) ? vel : 0, -SPRING_VEL, SPRING_VEL);
+    if (Math.abs(x0) < 0.5 && Math.abs(v) < 0.05) return { ms: 0, pos: [to] };
+    const decay = SPRING_FREQ * SPRING_DAMP;
+    const wd = SPRING_FREQ * Math.sqrt(1 - SPRING_DAMP * SPRING_DAMP);
+    const b = (v + decay * x0) / wd;
+    const side = x0 ? Math.sign(x0) : -Math.sign(v); // the side it comes from; the other one is "past the target"
+    const at = (t) => {
+      const x = Math.exp(-decay * t) * (x0 * Math.cos(wd * t) + b * Math.sin(wd * t));
+      return x * side < 0 ? -side * over * (1 - Math.exp(-Math.abs(x) / over)) : x;
+    };
+    // the end: from here on it stays within half a pixel
+    const n = Math.ceil(SPRING_MS / step);
+    let last = 1;
+    for (let i = 1; i <= n; i++) if (Math.abs(at(i * step)) >= 0.5) last = Math.min(n, i + 1);
+    const pos = [from];
+    for (let i = 1; i < last; i++) pos.push(to + at(i * step));
+    pos.push(to);
+    return { ms: Math.round(last * step), pos };
+  }
+
+  const g = { axisLock, edgeLock, isEdge, velocity, shouldComplete, clamp, tracker, swipeKind, drawerPos, rubber, spring, LAYERS, SLOP, EDGE, RATIO, FLICK };
   if (typeof module === 'object' && module.exports) module.exports = g;
   root.ccsGestures = g;
 })(typeof window !== 'undefined' ? window : globalThis);

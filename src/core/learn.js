@@ -33,7 +33,7 @@ export const LESSONS = [
     group: 'basics',
     title: 'Add a project folder',
     text: 'A project is any folder you work in – a repo, a notes folder, a website. Folders where agents already worked show up by themselves; add others with Add folder. Nothing is written into the folder unless you ask for it.',
-    show: { view: 'drawer', targets: ['#addFolder'], tip: 'Add folder is at the top of the Projects list in the left column.' },
+    show: { view: 'drawer', targets: ['#addFolder'], tip: 'Add folder is the + next to All projects in the left column.' },
     auto: 'project',
   },
   {

@@ -53,7 +53,7 @@ import {
   asstAgentTag,
 } from './app/overview.js';
 import {
-  SESS_KIND, autoStatus, deleteRunDlg, elsewhereGroup, fullDate, histLegend, miniHistory, openTaskView, outsideTip,
+  SESS_KIND, autoLine, autoStatus, deleteRunDlg, elsewhereGroup, fullDate, histLegend, miniHistory, openTaskView, outsideTip,
   oldChatContinue, plainTitle, relTime, renderDetail, rescan, section, sessDisplay, sessTitle, sessionRow, stopRun, takeOver, whenLabel,
 } from './app/automations.js';
 import { openContext, renderContextView } from './app/context-apply.js';
@@ -74,7 +74,7 @@ import { addFolder, approveDlg, hideProjectDlg, projectDialog } from './app/proj
 import {
   assistantLimit, branchItem, branchParentTitle, branchSession, branchTarget, canMarkUnread, curDir, isMarkedUnread,
   markUnreadItem, notchV, openHashTarget, pollInboxHidden, pollTick, projOf, recentLimit, refresh, runKey, runNow,
-  selectProject, selectRun, selectTask, setAssistantLimit, setDrawer, setMarkedUnread, setNotchOn, setRecentLimit,
+  projCache, selName, selectProject, selectRun, selectTask, setAssistantLimit, setDir, setDrawer, setMarkedUnread, setNotchOn, setRecentLimit,
   tickClocks, toggle, unreadOf, unreadSig, openInboxTarget,
 } from './app/data.js';
 import { hopEl, paintHop } from './app/session-hop.js'; // 221
@@ -228,7 +228,7 @@ register({
   activateTab, activeOfTab, addFolder, addTermFiles, afterChatEnd, agentIcon, agentInfo, agentKnown, agentLetter,
   agentMissing, agentOrShell, agentSetup, agentSetupEnded, agentsDlg, agentsInfo, agentsList, ago, allContinueEl,
   answerForm, applyAllTermAppearance, applyUxPrefs, approvalNode, approveDlg, attNodes, attachTerm, autoGrow,
-  autoStatus, automationsCard, backBtn, barTabs, bgActive, bgCard, bgMap, blankAnswers, branchItem,
+  autoLine, autoStatus, automationsCard, backBtn, barTabs, bgActive, bgCard, bgMap, blankAnswers, branchItem,
   branchParentTitle, branchSession, branchTarget, canMarkUnread, canReveal, chatAgent, chatMenuItems, chatPoll,
   chatQScope, chatQStore, chatSendNow, chatSkeleton, chatTextBack, clarifyCard, closeCtxMenu, closeLayer, closeModal,
   closeStatusPop, closeSub, closeTab, closedStack, cmdBox, coarse, confirmDlg, connectPhoneDlg, convEnd, convState, convStop,
@@ -255,6 +255,7 @@ register({
   runAgent, runKey, runNow, saveTabs, schedState, section, selectProject, selectRun, selectTask, sessDisplay,
   sessTitle, sessionDlg, sessionRow, setDismissed, setDrawer, setMarkedUnread, setNotchOn, setPilotMore, setQueued,
   setTermMode, setTermState, settingsDlg, shortcutsDlg, showAll, showChat, showFview, showInbox,
+  projCache, selName, setDir, // 253
   showTerm, showWindow, sideProjSel, sideTreeOpen, since, sinceOf, state, statusSettings, stopRun, subBack, subLabel,
   subV, subsBar, syncAssistantChat, syncAutoTabs, syncGlow, syncMobNav, syncSessionOpen, syncSideSel, syncTabTitles,
   tabDismissed, tabKey, tabLabel, tabOf, tabShortcut, projShortcut, tabs, takeOver, taskDialog, taskMenuItems, telegramSec,

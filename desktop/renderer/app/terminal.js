@@ -63,7 +63,16 @@ const XTERM_THEME_LIGHT = {
   scrollbarSliderHoverBackground: 'rgba(0,0,0,0.3)',
   scrollbarSliderActiveBackground: 'rgba(0,0,0,0.38)',
 };
+// 250: the terminal of a colour preset (styles/13-palettes.css) – background = its --term-bg; the ANSI hues stay, only
+// the dim ones are lifted where the preset asks for it
+const XTERM_PRESETS = {
+  crimson: { ...XTERM_THEME, background: '#0b0304', foreground: '#f4e8e6', cursor: '#ff6166', cursorAccent: '#0b0304', selectionBackground: 'rgba(230,60,75,0.38)', black: '#2a1115', brightBlack: '#a08482' },
+  contrast: { ...XTERM_THEME, background: '#000000', foreground: '#ffffff', cursor: '#ffffff', cursorAccent: '#000000', selectionBackground: 'rgba(120,170,255,0.5)', red: '#ff8f8a', green: '#6fe08c', yellow: '#f5cc5c', blue: '#8fb8ff', magenta: '#e0a6f2', cyan: '#7adbe8', white: '#e6e6e6', brightBlack: '#b0b0b0', brightRed: '#ffa8a3', brightGreen: '#8df0a4', brightYellow: '#ffdf85', brightBlue: '#adcaff', brightMagenta: '#edc2fa', brightCyan: '#9deaf4', scrollbarSliderBackground: 'rgba(255,255,255,0.35)', scrollbarSliderHoverBackground: 'rgba(255,255,255,0.5)', scrollbarSliderActiveBackground: 'rgba(255,255,255,0.6)' },
+  slate: { ...XTERM_THEME, background: '#14171c', foreground: '#e9ecf1', cursorAccent: '#14171c', black: '#303540', brightBlack: '#8c95a4' },
+};
 function currentTermTheme() {
+  const preset = XTERM_PRESETS[window.zbTheme?.get?.()];
+  if (preset) return preset;
   return ctx.ux.getPref?.('termLight') && window.zbTheme?.effective?.() === 'light' ? XTERM_THEME_LIGHT : XTERM_THEME;
 }
 export function applyAllTermAppearance() {
@@ -506,6 +515,10 @@ export async function showTerm(t) {
   inst.draft ||= ctx.draftStore.get(t.key);
   terms.set(t.pty, inst);
   useTerm(inst);
+  // 253: whose session this is, before the server answers
+  const row = ctx.liveRow({ type: 'term', pty: t.pty });
+  const name = ctx.isAsstTerm() ? 'Assistant' : ctx.plainTitle(t.title || row?.title);
+  if (name) ctx.convTitle($('termTitle'), ctx.agentOrShell(t.agent || row?.agent), name);
   ctx.setTermMode('terminal');
   fitInst(inst);
   if (anim) ctx.enterAnim($('term'));

@@ -13,7 +13,7 @@ const ownPage = location.protocol === 'file:' && /\/renderer\/index\.html$/.test
 
 if (ownPage) contextBridge.exposeInMainWorld('ccs', {
   initial: () => ipcRenderer.invoke('ccs:initial'),
-  setTheme: (mode) => ipcRenderer.invoke('ccs:setTheme', mode), // nativeTheme + the window background
+  setTheme: (mode, bg) => ipcRenderer.invoke('ccs:setTheme', mode, bg), // nativeTheme + the window background (bg: a preset's own)
   snapshot: () => ipcRenderer.invoke('ccs:snapshot'),
   startDaemon: () => ipcRenderer.invoke('ccs:startDaemon'), // "Start in background" (desktop only)
   project: (dir) => ipcRenderer.invoke('ccs:project', dir),

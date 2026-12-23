@@ -168,6 +168,30 @@ test('229 e2: Option+N goes to the last tab of a project, a closed one falls bac
   assert.equal(z.touch(Array.from({ length: 300 }, (_, i) => `k${i}`), 'x').length, 200);
 });
 
+test('253: Back of a window leads to its project, not to where all projects are', () => {
+  const task = { key: `task:${A}:t0`, type: 'task', dir: A, id: 't0' };
+  const tabs = [...list, task];
+  const tabOf = (k) => tabs.find((t) => t.key === k) || null;
+  const known = (d) => d === A || d === N;
+  const back = (t) => J(z.backOf(t, tabOf, known));
+  const term = { key: 'term:1', type: 'term', dir: A };
+  // from the list of projects, All projects, a session of another project or of this one, after a reload
+  for (const mobFrom of ['projects', 'all', 'term:2', `chat:${A}:c1`, 'term:gone', undefined]) assert.deepEqual(back({ ...term, mobFrom }), { project: A }, String(mobFrom));
+  assert.deepEqual(back({ ...task, mobFrom: 'all' }), { project: A });
+  // opened in the Inbox: the Inbox
+  assert.equal(back({ ...term, mobFrom: 'inbox' }), 'inbox');
+  // a part of another window of the same project: that window
+  assert.equal(back({ key: 'f', type: 'file', dir: A, mobFrom: 'term:1' }), 'term:1');
+  assert.equal(back({ key: 'r', type: 'run', dir: A, runId: 'r', mobFrom: task.key }), task.key);
+  assert.deepEqual(back({ key: 'f', type: 'file', dir: A, mobFrom: 'term:2' }), { project: A });
+  assert.deepEqual(back({ key: 'r', type: 'run', dir: A, runId: 'r', mobFrom: 'term:1' }), { project: A });
+  // no known project (the Assistant's folder, a file without one): where it was opened from
+  assert.equal(back({ key: 'x', type: 'term', dir: '/u/me/asst', mobFrom: 'projects' }), 'projects');
+  assert.equal(back({ key: 'x', type: 'file', dir: '', mobFrom: 'term:1' }), 'term:1');
+  assert.equal(back({ key: 'x', type: 'term', dir: '/u/me/asst' }), null);
+  assert.equal(z.backOf(null, tabOf, known), null);
+});
+
 test('the page loads the helper via app.js ESM and serve / the PWA ship it', () => {
   const html = fs.readFileSync(new URL('../desktop/renderer/index.html', import.meta.url), 'utf8');
   assert.match(html, /<script\s+type="module"\s+src="app\.js"><\/script>/);

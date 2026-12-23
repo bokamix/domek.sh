@@ -1,5 +1,6 @@
 // Low-level renderer helpers: DOM builders, formatting, keyed patching, calm lists, motion, toasts, and safe actions.
 import { ctx } from './ctx.js';
+import { listMoves, rowsDiffer } from './motion.js';
 
 export const OUT = {
   done: { icon: 'check', label: 'done', cls: 'ok' },
@@ -73,6 +74,14 @@ export const skel = (n = 3, cls = '') =>
     { class: `skel-lines${cls ? ` ${cls}` : ''}`, role: 'status', 'aria-label': 'Loading' },
     Array.from({ length: n }, (_, i) => h('div', { class: `sk${i === n - 1 ? ' short' : ''}` })),
   );
+/** 253: something selected that could not be read – why, and once more (offline: it comes by itself). */
+export const loadError = (err) =>
+  h(
+    'div',
+    { class: `banner ${err.offline ? 'info' : 'err'} load-err`, role: 'alert' },
+    mark(err.offline ? 'info' : 'error', err.offline ? err.text : `Could not load this – ${err.text}`),
+    err.offline ? null : h('div', {}, h('button', { type: 'button', class: 'btn small pv-retry', onclick: () => ctx.refresh() }, 'Try again')),
+  );
 export const fill = (el, ...kids) => {
   // a list row with the focus that a re-render replaces – the focus goes to the new row with the same key
   const a = document.activeElement;
@@ -89,6 +98,15 @@ export const fill = (el, ...kids) => {
  * restart their CSS animations.
  */
 export function patchKids(parent, kids) {
+  const nodes = kids
+    .flat(Infinity)
+    .filter((k) => k != null && k !== false)
+    .map((k) => (k instanceof Node ? k : document.createTextNode(String(k))));
+  // 252: rows that came, went or changed places move there; a refresh with the same rows plays nothing
+  if (rowsDiffer(parent, nodes)) listMoves(parent, () => patchIn(parent, nodes));
+  else patchIn(parent, nodes);
+}
+function patchIn(parent, nodes) {
   const a = document.activeElement;
   const focusKey = a && a !== parent && parent.contains(a) ? a.getAttribute('data-row') : null;
   const keyOf = (el) => (el.zbSig && (el.dataset.row || el.dataset.keep)) || null;
@@ -99,10 +117,6 @@ export function patchKids(parent, kids) {
     if (keyOf(c)) byKey.set(keyOf(c), c);
     else if (c.dataset.patch) byMark.set(`${c.tagName}:${c.dataset.patch}`, c);
   }
-  const nodes = kids
-    .flat(Infinity)
-    .filter((k) => k != null && k !== false)
-    .map((k) => (k instanceof Node ? k : document.createTextNode(String(k))));
   const takes = (n) => {
     if (n.nodeType !== 1) return null;
     const old = keyOf(n) ? byKey.get(keyOf(n)) : null;
@@ -136,7 +150,7 @@ export function patchKids(parent, kids) {
       // a marked container: its attributes from the new one, its children patched
       for (const { name } of [...old.attributes]) if (!n.hasAttribute(name)) old.removeAttribute(name);
       for (const { name, value } of n.attributes) if (old.getAttribute(name) !== value) old.setAttribute(name, value);
-      patchKids(old, [...n.childNodes]);
+      patchIn(old, [...n.childNodes]);
     }
   }
   while (ref) {

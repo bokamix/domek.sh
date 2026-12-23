@@ -63,6 +63,7 @@
     close: ['M6.5 6.5l11 11', 'M17.5 6.5l-11 11'],
     refresh: ['M19.5 11a7.5 7.5 0 1 0-2.2 5.8', 'M20 4.5V11h-6.5'],
     sparkle: ['M12 3.5l1.7 5 5 1.7-5 1.7-1.7 5-1.7-5-5-1.7 5-1.7z', 'M18.5 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z'],
+    asterisk: ['M12 3.5v17', 'M3.5 12h17', 'M6 6l12 12', 'M18 6L6 18'], // Claude Code in the left column
     more: ['M5.5 12h.01', 'M12 12h.01', 'M18.5 12h.01'],
     branch: ['c:7,18,2', 'c:7,6,2', 'c:17,6,2', 'M7 8v8', 'M17 8c0 5-10 3-10 8'],
     panel: ['M4.5 4.5h15A1.5 1.5 0 0 1 21 6v12a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18V6a1.5 1.5 0 0 1 1.5-1.5z', 'M15 4.5v15'],
@@ -124,36 +125,51 @@
   };
   window.icon = icon;
 
-  // ---------- the theme: auto (the system) · dark · light ----------
+  // ---------- the theme: auto (the system) · dark · light · a preset (250) ----------
+  // A preset has a fixed base: data-theme = the base (every light / dark rule keeps working, the system's setting does
+  // not matter) and data-palette = the preset, whose colours are in styles/13-palettes.css. `bg` = its --bg, for what
+  // CSS cannot reach: the phone's status bar and the desktop window before the first paint.
   const KEY = 'zb.theme';
   const META = { dark: '#0b0c0e', light: '#ffffff' };
+  const PRESETS = [
+    { id: 'crimson', label: 'Crimson', base: 'dark', bg: '#0e0506' },
+    { id: 'contrast', label: 'High contrast', base: 'dark', bg: '#000000' },
+    { id: 'slate', label: 'Slate', base: 'dark', bg: '#1c1f26' },
+  ];
+  const presetOf = (m) => PRESETS.find((p) => p.id === m) || null;
   const media = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
   const get = () => {
     try {
       const v = localStorage.getItem(KEY);
-      return v === 'light' || v === 'dark' ? v : 'auto';
+      return v === 'light' || v === 'dark' || presetOf(v) ? v : 'auto';
     } catch {
       return 'auto';
     }
   };
-  const effective = (m = get()) => (m === 'auto' ? (media && !media.matches ? 'light' : 'dark') : m);
+  // always 'light' or 'dark' – for a preset its base
+  const effective = (m = get()) => (m === 'auto' ? (media && !media.matches ? 'light' : 'dark') : presetOf(m)?.base || m);
   const syncMeta = (m) => {
     // the phone's status bar (PWA): the two media-scoped metas of domek serve follow the system; a forced theme sets both
     for (const el of document.querySelectorAll('meta[name="theme-color"]')) {
       if (!el.dataset.orig) el.dataset.orig = el.getAttribute('content') || '';
-      el.setAttribute('content', m === 'auto' ? el.dataset.orig : META[m]);
+      el.setAttribute('content', m === 'auto' ? el.dataset.orig : presetOf(m)?.bg || META[m]);
     }
   };
   function apply(m) {
     const root = document.documentElement;
-    if (m === 'light' || m === 'dark') root.setAttribute('data-theme', m);
+    const p = presetOf(m);
+    const base = p ? p.base : m;
+    if (base === 'light' || base === 'dark') root.setAttribute('data-theme', base);
     else root.removeAttribute('data-theme');
+    if (p) root.setAttribute('data-palette', p.id);
+    else root.removeAttribute('data-palette');
     syncMeta(m);
     try {
-      window.ccs?.setTheme?.(m)?.catch?.(() => {}); // the desktop app: nativeTheme + the window background
+      window.ccs?.setTheme?.(base, p?.bg)?.catch?.(() => {}); // the desktop app: nativeTheme + the window background
     } catch {}
   }
   window.zbTheme = {
+    presets: PRESETS,
     get,
     effective,
     set(m) {

@@ -372,7 +372,8 @@ input[type='text']:focus, textarea:focus, select:focus { border-color: color-mix
 #sidebar .side-title { text-transform: none; letter-spacing: 0; font-size: 12px; font-weight: 500; color: var(--faint); }
 #sidebar .side-title .side-count { display: none; }
 #sidebar .side-row, #sidebar .proj { border-radius: 10px; }
-#sidebar .side-row.sel, #sidebar .proj.sel { background: var(--sel); }
+/* 254: open now = violet; the project (Inbox, All projects) weaker than the session (07: .tree-sess.sel) */
+#sidebar .side-row.sel, #sidebar .proj.sel { background: color-mix(in srgb, var(--pick-bg) 40%, transparent); }
 #sidebar .side-foot { background: var(--side); }
 .side-resize::before { opacity: 0.6; }
 
@@ -387,15 +388,15 @@ input[type='text']:focus, textarea:focus, select:focus { border-color: color-mix
 #tabs.fade-l.fade-r { -webkit-mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent); }
 #tabbar .tab { --tab-bg: var(--bg); height: 28px; min-height: 0; flex: 0 1 auto; min-width: 128px; max-width: 200px; gap: 6px; padding: 0 4px 0 8px; border: 0; border-radius: var(--r1); font-size: 13px; color: var(--dim); background: none; box-shadow: none; animation: none; }
 @media (hover: hover) { #tabbar .tab:hover { background: var(--hover); color: var(--text); } }
-#tabbar .tab.on { --tab-bg: var(--s3); background: var(--s3); color: var(--text); }
+#tabbar .tab.on { --tab-bg: color-mix(in srgb, var(--pick) 26%, var(--bg)); background: linear-gradient(var(--pick-bg) 0 0) var(--bg); color: var(--text); }
 #tabbar .tab .agent-ic { width: 16px; height: 16px; font-size: 10px; border-radius: 4px; background: var(--hover); }
 #tabbar .tab.tab-pin { flex: none; min-width: 0; width: 28px; padding: 0; gap: 0; justify-content: center; }
 #tabbar .tab.tab-pin.on { background: none; }
+#tabbar .tab.tab-pin.on .pin-sq { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--pick); }
 #tabbar .tab .pin-sq { width: 18px; height: 18px; border-radius: 5px; font-size: 10px; }
 .tab.tab-pin + .tab:not(.tab-pin) { margin-left: 6px; }
-/* waiting for you: the tab stays lit (a soft amber fill), working: only the dot */
-#tabbar .tab.glow-waiting { --tab-bg: var(--bg); background: color-mix(in srgb, var(--waiting) 11%, transparent); color: var(--text); }
-#tabbar .tab.glow-waiting.on { background: color-mix(in srgb, var(--waiting) 16%, var(--s3)); }
+/* waiting for you: the tab stays lit (a soft amber fill; the open one keeps its violet and an amber dot), working: only the dot */
+#tabbar .tab.glow-waiting:not(.on) { --tab-bg: var(--bg); background: color-mix(in srgb, var(--waiting) 11%, transparent); color: var(--text); }
 #tabbar .tab.glow-working::before, #tabbar .tab.glow-waiting::before, #tabbar .tab.live-idle::after {
   content: ''; position: absolute; inset: auto; top: 4px; left: 19px; width: 7px; height: 7px; border-radius: 50%;
   pointer-events: none; background: var(--live); box-shadow: 0 0 0 2px var(--tab-bg); animation: zb-tab-dot 2.2s ease-in-out infinite; animation-delay: inherit;
@@ -458,8 +459,6 @@ input[type='text']:focus, textarea:focus, select:focus { border-color: color-mix
 
 /* secondary actions: shown on hover / keyboard focus where there is a mouse; always there on touch */
 @media (hover: hover) and (pointer: fine) {
-  #sidebar .side-title .side-act { opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
-  #sidebar .side-sec:hover .side-title .side-act, #sidebar .side-title .side-act:focus-visible, #sidebar .side-title:focus-within .side-act { opacity: 1; }
   /* the bar's cells carry the same words as tooltips – with a mouse the legend row is noise */
   .ab-legend { display: none; }
   .task .btn.icon:not(.run-now) { opacity: 0; }

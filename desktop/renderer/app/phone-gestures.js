@@ -1,6 +1,6 @@
 // Phone swipe gestures, back-navigation layer stack, and live-reload shell updates without restart.
 import { ctx } from './ctx.js';
-import { $, h, motionMs, reduceMotion, toast } from './helpers.js';
+import { $, h, reduceMotion, toast } from './helpers.js';
 
 // ---------- phone: swipe gestures and the back button (017) ----------
 // Layers over the project page, bottom → top. Only on a phone-sized screen (≤ 600 px: the drawer and the
@@ -116,8 +116,8 @@ $('chatBack').addEventListener('click', () => closeLayer('chat'));
 // to the left closes it. There is no back swipe: Back is the ‹ in the window's header (and the system's back, where
 // there is one). The drawer follows the finger 1:1 – from the first pixel when the touch starts at the edge – with
 // the transform set once per frame (rAF), no transition and no layout while the finger is down; letting go settles it
-// open or closed by the distance and the speed, in the motion tokens (063 D: --dur-fast…--dur-slow, --ease-move).
-// (reduceMotion / motionMs: with the toasts at the top)
+// open or closed by the distance and the speed – 252: with a spring that starts at the finger's own speed (G.spring),
+// and a finger put down while it is still moving catches it where it is.
 let safeProbe = null;
 function safeLeft() {
   safeProbe ||= document.body.appendChild(h('div', { class: 'safe-probe', 'aria-hidden': 'true' }));
@@ -132,7 +132,35 @@ function keepsTouch(target) {
   }
   return false;
 }
-const sw = { kind: null, busy: false, raf: 0, settleT: 0 };
+const sw = { kind: null, busy: false, raf: 0, anims: [], goal: false };
+/** Where the drawer is now, in px on screen (0 = closed) – mid-animation too. */
+const drawerAt = (el, width) => {
+  const t = getComputedStyle(el).transform;
+  return G.clamp(width + (t && t !== 'none' ? new DOMMatrix(t).m41 : 0), 0, width + 28);
+};
+/** The spring is over, or something else takes the drawer (a finger, a tap that closes it): hold = it stays where it is. */
+function drawerStop(hold = false) {
+  if (!sw.busy) return;
+  const el = $('sidebar');
+  const scrim = $('scrim');
+  if (hold) {
+    const { transform } = getComputedStyle(el);
+    const { opacity } = getComputedStyle(scrim);
+    el.style.transition = scrim.style.transition = 'none';
+    el.style.transform = transform;
+    scrim.style.opacity = opacity;
+  } else el.style.transition = scrim.style.transition = '';
+  sw.busy = false;
+  for (const a of sw.anims.splice(0)) a.cancel();
+}
+// the drawer opened / closed by something else while the spring runs (a tap on the scrim, a row): on from where it is
+new MutationObserver(() => {
+  if (!sw.busy || document.body.classList.contains('drawer') === sw.goal) return;
+  drawerStop(true);
+  const [el, scrim] = [$('sidebar'), $('scrim')];
+  void el.offsetWidth;
+  el.style.transition = scrim.style.transition = el.style.transform = scrim.style.opacity = '';
+}).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 /** A swipe is being tracked or is animating – refresh() holds its re-render until it is over. */
 export function gestureHeld() {
   // capped: a touchend that never came must not stop the page from updating
@@ -157,10 +185,11 @@ function swipeReset() {
 document.addEventListener(
   'touchstart',
   (e) => {
-    if (sw.active) return swipeFinish(false); // a second finger mid-swipe: put everything back
+    if (sw.active) return swipeFinish(sw.caught ? sw.goal : false); // a second finger mid-swipe: put everything back
     swipeReset();
     // on the Projects tab the left column is the screen itself – no drawer to pull over it
-    if (sw.busy || !ctx.isPhone() || e.touches.length !== 1 || ctx.mob.page) return;
+    if (sw.busy) return swipeCatch(e);
+    if (!ctx.isPhone() || e.touches.length !== 1 || ctx.mob.page) return;
     const t = e.touches[0];
     const target = e.target;
     const inset = safeLeft();
@@ -179,16 +208,33 @@ document.addEventListener(
       onPage: !top && !!target.closest?.('#main, #allp, #inbox') && free(), // the tab screens
     });
     if (kind !== 'open' && kind !== 'close') return;
-    Object.assign(sw, { kind: 'drawer', dir: kind === 'open' ? 1 : -1, x0: t.clientX, y0: t.clientY, edge, outer: G.isEdge(t.clientX, inset, 20), lock: null, dx: 0, from: 0, tr: G.tracker(), active: false, tgt: target, at: performance.now() });
-    target.addEventListener('touchmove', onDetachedMove, { passive: false });
-    target.addEventListener('touchend', onDetachedEnd);
-    target.addEventListener('touchcancel', onDetachedEnd);
+    Object.assign(sw, { kind: 'drawer', caught: false, dir: kind === 'open' ? 1 : -1, x0: t.clientX, y0: t.clientY, edge, outer: G.isEdge(t.clientX, inset, 20), lock: null, dx: 0, from: 0, tr: G.tracker(), active: false, tgt: target, at: performance.now() });
+    followTarget(target);
     sw.tr.add(t.clientX, e.timeStamp);
     // the terminal scrolls on touch (capture listeners on #termBody): an edge swipe is the drawer's, not a scroll
     if (top && top !== 'drawer' && target.closest?.('#termBody')) e.stopPropagation();
   },
   { capture: true, passive: true },
 );
+function followTarget(target) {
+  target.addEventListener('touchmove', onDetachedMove, { passive: false });
+  target.addEventListener('touchend', onDetachedEnd);
+  target.addEventListener('touchcancel', onDetachedEnd);
+}
+/** 252: a finger while the drawer still moves: on it (or anywhere, when it is opening) it stops under the finger. */
+function swipeCatch(e) {
+  const el = $('sidebar');
+  const width = el.offsetWidth;
+  const at = drawerAt(el, width);
+  const t = e.touches[0];
+  if (e.touches.length !== 1 || (!sw.goal && t.clientX > at + 12)) return;
+  drawerStop(true);
+  document.body.classList.add('swiping', 'drawer-drag');
+  el.style.transition = $('scrim').style.transition = '';
+  Object.assign(sw, { kind: 'drawer', caught: true, active: true, still: false, el, width, dir: 1, from: -at, x0: t.clientX, y0: t.clientY, edge: false, outer: false, lock: null, dx: 0, tr: G.tracker(), tgt: e.target, at: performance.now() });
+  sw.tr.add(t.clientX, e.timeStamp);
+  followTarget(e.target);
+}
 // an iPhone home-screen app has the system's own swipe from the left edge; a touch that starts right at the edge
 // (not on a button / field) is kept from it, so the drawer gets it. Only there – elsewhere the listener is not added
 // (a non-passive touchstart would hold every scroll).
@@ -216,7 +262,10 @@ function swipeMoveEv(e) {
     // a long press selected text (the session id, the transcript): the drag extends the selection, not the drawer
     if (!sw.edge && !sw.active && window.getSelection()?.isCollapsed === false) return swipeReset();
     sw.lock = sw.edge ? G.edgeLock(dx, dy) : G.axisLock(dx, dy);
-    if (!sw.lock) {
+    if (sw.caught) {
+      if (sw.lock === 'y') return swipeFinish(sw.goal); // a scroll: the drawer goes on where it was going
+      if (!sw.lock && Math.abs(dx) < Math.abs(dy)) return;
+    } else if (!sw.lock) {
       // undecided yet. From the edge the browser must not start a pan of its own – once it scrolls, the moves can no
       // longer be cancelled and the drawer would fight the list: a touch in the outer 20 px holds every undecided
       // move (a thumb's arc starts more down than sideways), further in only a sideways one. A drag the drawer's way
@@ -232,7 +281,7 @@ function swipeMoveEv(e) {
       }
       return;
     }
-    if (sw.lock !== 'x' || Math.sign(dx) !== sw.dir) return sw.active ? swipeFinish(false) : swipeReset();
+    if (!sw.caught && (sw.lock !== 'x' || Math.sign(dx) !== sw.dir)) return sw.active ? swipeFinish(false) : swipeReset();
     // from the edge the drawer is where the finger is (a first move may already be past the slop); from anywhere
     // else it follows from here on, exactly as the finger moves – no jump of the ~10 px the direction took to decide
     if (!sw.active) swipeBegin(sw.edge ? 0 : dx);
@@ -248,8 +297,9 @@ function swipeEnd(e) {
   e.stopPropagation();
   const pos = G.drawerPos(sw.dir, sw.dx, sw.width, sw.from);
   const dist = sw.dir > 0 ? pos : sw.width - pos;
-  const vel = sw.tr.velocity() * sw.dir; // towards completing
-  swipeFinish(e.type === 'touchend' && G.shouldComplete(dist, sw.width, vel), vel);
+  const vel = sw.tr.release(e.timeStamp) * sw.dir; // towards completing
+  if (sw.caught && (!sw.lock || e.type !== 'touchend')) return swipeFinish(sw.goal); // only a tap: on it goes
+  swipeFinish(e.type === 'touchend' && G.shouldComplete(dist, sw.width, vel, sw.caught ? { ratio: 0.5 } : {}), vel);
 }
 document.addEventListener('touchend', swipeEnd, { capture: true, passive: true });
 document.addEventListener('touchcancel', swipeEnd, { capture: true, passive: true });
@@ -269,7 +319,10 @@ function swipeBegin(from) {
   sw.el = $('sidebar');
   sw.width = sw.el.offsetWidth || window.innerWidth * 0.86; // the one layout read, before the first frame
   if (sw.still) return;
-  clearTimeout(sw.settleT);
+  // a tap opened / closed it a moment ago and it still slides: on from where it is
+  const at = drawerAt(sw.el, sw.width);
+  const rest = sw.dir > 0 ? 0 : sw.width;
+  if (Math.abs(at - rest) > 1 && getComputedStyle(sw.el).visibility !== 'hidden') sw.from += rest - at;
   sw.el.style.transition = $('scrim').style.transition = '';
   document.body.classList.add('swiping', 'drawer-drag');
 }
@@ -281,36 +334,42 @@ function swipeMove() {
 function swipePaint() {
   sw.raf = 0;
   if (!sw.active || sw.still) return;
-  const pos = G.drawerPos(sw.dir, sw.dx, sw.width, sw.from);
+  const pos = drawerDrag();
   sw.el.style.transform = `translate3d(${pos - sw.width}px, 0, 0)`;
-  $('scrim').style.opacity = String(pos / sw.width);
+  $('scrim').style.opacity = String(Math.min(1, pos / sw.width));
+}
+/** The drawer under the finger: 1:1, past fully open it gives a little and holds back. */
+function drawerDrag() {
+  const raw = (sw.dir > 0 ? 0 : sw.width) + sw.dx - sw.from;
+  return G.drawerPos(sw.dir, sw.dx, sw.width, sw.from) + G.rubber(raw - sw.width);
 }
 /** Let go (done = the gesture completes; vel = px/ms towards completing): open or closed from where the finger was. */
 function swipeFinish(done, vel = 0) {
   const { el, dir, still, width, active } = sw;
-  const pos = active ? G.drawerPos(sw.dir, sw.dx, width, sw.from) : 0;
+  const pos = active && !still ? drawerDrag() : 0;
   swipeReset();
   const open = dir > 0 ? done : !done;
   const scrim = $('scrim');
-  if (active && !still && el) {
-    // the rest of the way in the gesture curve: shorter for a shorter way, no slower than the flick
-    const ms = G.settleMs(open ? width - pos : pos, width, done ? vel : -vel, motionMs('--dur-fast'), motionMs('--dur-slow'));
-    const vis = open ? 'visibility 0s' : `visibility 0s linear ${ms}ms`;
-    el.style.transition = `transform ${ms}ms var(--ease-move), ${vis}`;
-    scrim.style.transition = `opacity ${ms}ms var(--ease-move), ${vis}`;
-    sw.busy = true;
+  // the rest of the way: a spring from where the finger was, at the finger's speed
+  const s = active && !still && el ? G.spring(pos, open ? width : 0, vel * dir) : null;
+  if (s?.ms) {
+    const vis = open ? 'visibility 0s' : `visibility 0s linear ${s.ms}ms`;
+    el.style.transition = scrim.style.transition = vis; // the spring moves them, not the transition of the class
+    sw.goal = open;
     sw.at = performance.now();
-    clearTimeout(sw.settleT);
-    sw.settleT = setTimeout(() => {
-      sw.busy = false;
-      el.style.transition = scrim.style.transition = '';
-    }, ms + 40);
+    const o = { duration: s.ms, easing: 'linear', fill: 'forwards' };
+    sw.anims = [
+      el.animate({ transform: s.pos.map((x) => `translate3d(${(x - width).toFixed(2)}px, 0, 0)`) }, o),
+      scrim.animate({ opacity: s.pos.map((x) => G.clamp(x / width, 0, 1)) }, o),
+    ];
+    const mine = sw.anims;
+    mine[0].finished.then(() => sw.anims === mine && drawerStop(), () => {});
   }
-  // the class change and dropping the inline transform in one frame: the transition runs from the finger
   document.body.classList.remove('swiping', 'drawer-drag');
   ctx.setDrawer(open);
   if (el) el.style.transform = '';
   scrim.style.opacity = '';
+  if (s?.ms) sw.busy = true;
 }
 
 // ---------- 068: the look without a restart ----------

@@ -155,11 +155,10 @@ body.ap-dragging #panes { pointer-events: none; }
   .ap-fab.hidden, .ap-bubble.hidden, html.kb-open :is(.ap-fab, .ap-bubble), body.ap-sheet-open :is(.ap-fab, .ap-bubble), body.drawer :is(.ap-fab, .ap-bubble), body:has(#modal:not(.hidden)) :is(.ap-fab, .ap-bubble), body:has(#rpanel.rp-phone:not(.hidden)) :is(.ap-fab, .ap-bubble) { display: none; }
 
   /* the sheet: the same panel from the bottom, almost the full height of what is visible (the keyboard shrinks it) */
-  .ap-scrim { position: fixed; inset: 0; z-index: 75; display: block; background: rgb(5 6 8 / calc(0.55 * var(--scrim, 1))); animation: ap-fade var(--dur-base, 0.2s) ease-out; }
+  .ap-scrim { position: fixed; inset: 0; z-index: 75; display: block; background: rgb(5 6 8 / calc(0.55 * var(--scrim, 1))); }
   .ap-scrim.hidden { display: none; }
-  #asstPanel.ap-sheet { position: fixed; z-index: 76; left: 0; right: 0; margin: 0 auto; max-width: 640px; width: auto; top: calc(var(--vvt, 0px) + env(safe-area-inset-top) + 32px); height: calc(var(--vvh, 100dvh) - env(safe-area-inset-top) - 32px); border: 1px solid var(--border); border-bottom: 0; border-radius: 16px 16px 0 0; background: var(--side); box-shadow: 0 -10px 40px rgb(0 0 0 / calc(0.45 * var(--sh, 1))); padding-bottom: env(safe-area-inset-bottom); animation: ap-up var(--dur-base, 0.24s) var(--ease-out, ease-out); transition: transform var(--dur-base, 0.2s) var(--ease-out, ease-out); }
+  #asstPanel.ap-sheet { position: fixed; z-index: 76; left: 0; right: 0; margin: 0 auto; max-width: 640px; width: auto; top: calc(var(--vvt, 0px) + env(safe-area-inset-top) + 32px); height: calc(var(--vvh, 100dvh) - env(safe-area-inset-top) - 32px); border: 1px solid var(--border); border-bottom: 0; border-radius: 16px 16px 0 0; background: var(--side); box-shadow: 0 -10px 40px rgb(0 0 0 / calc(0.45 * var(--sh, 1))); padding-bottom: env(safe-area-inset-bottom); }
   html.kb-open #asstPanel.ap-sheet { padding-bottom: 0; }
-  #asstPanel.ap-sheet.ap-dragging-y { transition: none; }
   .ap-sheet .ap-grab { display: block; flex: none; height: 18px; touch-action: none; cursor: grab; position: relative; }
   .ap-sheet .ap-grab::after { content: ''; position: absolute; left: 50%; top: 7px; width: 38px; height: 5px; margin-left: -19px; border-radius: 3px; background: var(--line-strong, var(--border)); }
   .ap-sheet .ap-head { height: 44px; touch-action: none; border-bottom: 1px solid var(--border); }
@@ -187,10 +186,8 @@ body.ap-dragging #panes { pointer-events: none; }
   .ap-sheet .ap-form textarea, .ap-sheet .ap-form textarea:focus { font-size: 16px; min-height: 48px; height: 48px; padding: 13px 8px 13px 16px; }
   .ap-sheet .ap-form .send-btn { width: 40px; min-width: 40px; height: 40px; min-height: 40px; margin: 4px 4px 4px 0; }
 }
-@keyframes ap-up { from { transform: translateY(40%); opacity: 0.4; } to { transform: none; opacity: 1; } }
-@keyframes ap-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes ap-pop { from { opacity: 0; transform: translateX(10px) scale(0.96); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) { #asstPanel.ap-sheet, .ap-scrim, .ap-bubble { animation: none; transition: none; } }
+@media (prefers-reduced-motion: reduce) { .ap-bubble { animation: none; } }
 
 /* 211: "ctx 22%" with a thin bar in the head of every chat (helpers.js paintCtx) */
 .ctx-meter { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; font-size: var(--fs-xs, 11px); color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: default; }

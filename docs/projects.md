@@ -158,8 +158,8 @@ when the app is closed. Each call, also a failed or stopped one, is counted (its
 daily ledger `~/.domek/assistant/summaries-budget.json` (242). Entries are only added
 (`.domek/journal.jsonl`); a failed call writes nothing and is retried after the interval. Written by the process
 that runs the project's schedules (`domek serve`, the daemon, the app), never twice. All projects shows the newest
-entry's headline on the project's card. The project's Overview shows the journal as its **Timeline**, under the
-automations and sessions (⋯ → Timeline scrolls to it): days with sticky headers, a *Now* node with what happened since the last entry (and **Update now**), every entry opened to its sources (sessions with one line of their summary – a click opens them –, automation runs with their status, commits with +/− lines), filters (All / Automations / Commits) and older entries loading as you scroll. It is the journal, not a list of sessions:
+entry's headline on the project's card. The project's Overview shows the journal as its **Timeline**, folded to
+the title of its newest entry under the sessions and automations (a click or ⋯ → Timeline unfolds it): days with sticky headers, a *Now* node with what happened since the last entry (and **Update now**), every entry opened to its sources (sessions with one line of their summary – a click opens them –, automation runs with their status, commits with +/− lines), filters (All / Automations / Commits) and older entries loading as you scroll. It is the journal, not a list of sessions:
 *Now* only counts the conversations (its rows are runs and commits) – the sessions themselves, live and ended, are in
 the **Sessions** card (244).
 
@@ -175,7 +175,7 @@ like the others. `"journal": false` in `domek.json` turns it off for a folder.
 
 ### Check domek
 
-**Check domek** in the project view (card **Suggestions**, above the Timeline) asks the project's **main agent** – Claude Code
+**Check domek** in the project view (the line **Suggestions**, under the Timeline) asks the project's **main agent** – Claude Code
 or Hermes Agent (a project whose main agent is Google Antigravity is reviewed by Claude Code: agy has no read-only
 mode domek.sh could rely on, and no chat for Apply / Discuss), chosen in the project's **⋯** menu (`"mainAgent"` in `domek.json`, else `"mainAgent"` in
 `~/.domek/config.json`, else Claude Code) – where the agents went wrong in this folder and what to improve. Only on a

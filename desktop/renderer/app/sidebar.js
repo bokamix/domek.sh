@@ -257,8 +257,8 @@ function treeAgentPill(a) {
   const [ic, label] = isRun ? ['', 'Automation run'] : ctx.AGENT_ICON[ag];
   return h(
     'span',
-    { class: `tree-ag agent-${ag}`, title: label, 'aria-hidden': 'true' },
-    isRun ? I('clock', 10) : ic === '$' ? I('terminal', 10) : ic,
+    { class: `tree-ag agent-${ag}`, title: label, role: 'img', 'aria-label': label },
+    isRun ? I('clock', 13) : ic === '$' ? I('terminal', 13) : ag === 'claude' ? I('asterisk', 13) : ic,
   );
 }
 /** The rows of the left column: Active and the sessions open in a terminal outside domek.sh (219, type 'ext'). */
@@ -285,6 +285,9 @@ function treeSessionRow(a, { showProject = false, asst = false, home = false, mi
   const showStateWord = a.state === 'waiting' || a.state === 'detached';
   // 185: a branch – indented under its parent (zbSideTree.nestBranches); without its parent in the list: "from: …"
   const depth = a.branchDepth || 0;
+  // 255: the state is a shape with a name – "working, Claude Code, <title>, 4m"
+  const dot = stateMark(a.state, { unread, dotOnly: true });
+  dot?.setAttribute('role', 'img');
   const from = !depth && a.parent ? ctx.branchParentTitle(a) : '';
   const row = h(
     'div',
@@ -292,6 +295,7 @@ function treeSessionRow(a, { showProject = false, asst = false, home = false, mi
       class: `side-row tree-sess st-${a.state}${on ? ' sel' : ''}${endOk ? ' has-end' : ''}${asst ? ' asst-sess' : ''}${home ? ' home-run' : ''}${asst && a.current ? ' asst-current' : ''}${depth ? ' tree-branch' : ''}${a.parent ? ' is-branch' : ''}`,
       ...(depth ? { style: `--bd:${depth}`, 'data-depth': String(depth) } : {}),
       ...kbRow(`tsess:${a.type}:${a.dir}:${a.runId || a.pty || a.title}`),
+      'aria-current': on ? 'true' : null,
       'data-type': a.type,
       'data-state': a.state,
       ...(asst ? { 'data-chat': a.runId } : {}),
@@ -300,8 +304,8 @@ function treeSessionRow(a, { showProject = false, asst = false, home = false, mi
       ...ctx.holdToRename(tg, rowMenu(a, tg, endOk), () => sessMenuItems(a, tg, endOk)), // 183: right-click – Mark as unread · Rename · End
     },
     depth ? h('span', { class: 'tree-branch-mark', 'aria-hidden': 'true' }, '↳') : null,
-    stateMark(a.state, { unread, dotOnly: true }),
-    asst && !mixed ? h('span', { class: 'tree-ag agent-asst', title: 'Assistant', 'aria-hidden': 'true' }, I('sparkle', 10)) : treeAgentPill(a),
+    dot,
+    asst && !mixed ? h('span', { class: 'tree-ag agent-asst', title: 'Assistant', role: 'img', 'aria-label': 'Assistant' }, I('sparkle', 13)) : treeAgentPill(a),
     h(
       'span',
       { class: 'tree-sess-main' },
@@ -311,7 +315,7 @@ function treeSessionRow(a, { showProject = false, asst = false, home = false, mi
             'span',
             { class: 'tree-sess-meta' },
             // 160: the short word – the title keeps its room ("waiting for you" whole in the tooltip)
-            showStateWord ? h('span', { class: `st-txt ss ${window.zbCalm.sessState(a.state, { unread })?.cls || ''}` }, a.state === 'waiting' ? 'waiting' : stLabel) : null,
+            showStateWord ? h('span', { class: `st-txt ss ${window.zbCalm.sessState(a.state, { unread })?.cls || ''}`, 'aria-hidden': 'true' }, a.state === 'waiting' ? 'waiting' : stLabel) : null,
             showProject && a.project ? h('span', { class: 'tree-sess-proj' }, a.project) : null,
             from ? h('span', { class: 'tree-sess-from', title: `Branched from “${from}”` }, `from: ${from}`) : null,
             ctx.originTag(a.origin, 'small'),
@@ -324,8 +328,10 @@ function treeSessionRow(a, { showProject = false, asst = false, home = false, mi
   );
   return tickTimes(withSig(row, { ...a, lastAt: null }, on, showProject, unread));
 }
-/** 160: the arrow's place in a row without one – every icon and name of the left column in one line. */
+/** 160: the arrow's place in a row without one (255: at the right end) – the signs of all rows in one line. */
 const chevSlot = () => h('span', { class: 'tree-chev slot', 'aria-hidden': 'true' });
+/** 255: the line from a group's name to its sign. */
+const sideLine = () => h('span', { class: 'side-line', 'aria-hidden': 'true' });
 /** 160: a long project name cut in the middle (its end stays: "apkadoplano…dowania"); the whole name in the tooltip. */
 function projNameParts(name) {
   const s = String(name || '');
@@ -338,21 +344,35 @@ function projNameParts(name) {
  * the rest – the row's tooltip.
  */
 function projSignal({ bad, sub, urgent, working, en, stopped, next }) {
-  if (bad) return h('span', { class: 'p-sig sig-bad', 'aria-label': sub }, I('error', 13));
-  if (urgent) return h('span', { class: 'p-sig sig-wait', 'aria-label': `${urgent} waiting for you` }, h('i', { class: 'sig-dot' }), urgent > 1 ? String(urgent) : null);
-  if (working) return h('span', { class: 'p-sig sig-run', 'aria-label': `${working} working` }, h('i', { class: 'run-dot' }));
-  if (en) return h('span', { class: 'p-sig sig-err', 'aria-label': `${en} failed in the last 7 days` }, I('close', 11), String(en));
-  if (stopped) return h('span', { class: 'p-sig sig-stop', 'aria-label': sub }, I('pause', 12));
+  if (bad) return h('span', { class: 'p-sig sig-bad', role: 'img', 'aria-label': sub }, I('error', 13));
+  if (urgent) return h('span', { class: 'p-sig sig-wait', role: 'img', 'aria-label': `${urgent} waiting for you` }, h('i', { class: 'sig-dot' }), urgent > 1 ? String(urgent) : null);
+  if (working) return h('span', { class: 'p-sig sig-run', role: 'img', 'aria-label': `${working} working` }, h('i', { class: 'run-dot' }));
+  if (en) return h('span', { class: 'p-sig sig-err', role: 'img', 'aria-label': `${en} failed in the last 7 days` }, I('close', 11), String(en));
+  if (stopped) return h('span', { class: 'p-sig sig-stop', role: 'img', 'aria-label': sub }, I('pause', 12));
   // the text is put in after the signature (tickTimes): "in 5m" → "in 4m" does not rebuild the row
   if (next) return h('span', { class: 'pnext', 'data-next': next });
   return null;
 }
 export function renderSidebar() {
   const ps = ctx.state.snap?.projects || [];
-  $('pcount').textContent = ps.length ? String(ps.length) : '';
-  $('projFilterWrap')?.classList.toggle('hidden', ctx.projCollapsed || ps.length < 6);
-  $('projSec')?.classList.toggle('collapsed', ctx.projCollapsed);
-  $('projToggle')?.setAttribute('aria-expanded', ctx.projCollapsed ? 'false' : 'true');
+  const q = ctx.projFilterText.trim().toLowerCase();
+  const folded = ctx.projCollapsed && !q; // 255: the filter stays on top – what it finds shows also while folded
+  $('projToggle')?.setAttribute('aria-expanded', folded ? 'false' : 'true');
+  // every project at once – the start screen (255: in the bar under the filter, always there)
+  const allOn = ctx.tabs.active === 'all';
+  patchKids($('allRow'), [
+    ps.length
+      ? withSig(
+          h(
+            'div',
+            { class: `proj all-proj${allOn ? ' sel' : ''}`, ...kbRow('proj:all'), 'aria-current': allOn ? 'true' : null, title: 'Next runs, results and history of every project', onclick: () => (ctx.setDrawer(false), ctx.activateTab('all')) },
+            h('span', { class: 'sq all-sq' }, I('grid', 14)),
+            h('span', { class: 'pmeta' }, h('span', { class: 'pname' }, 'All projects')),
+          ),
+          true,
+        )
+      : null,
+  ]);
   if (!ps.length) {
     return fill(
       $('projects'),
@@ -364,9 +384,8 @@ export function renderSidebar() {
       ),
     );
   }
-  if (ctx.projCollapsed) return fill($('projects'));
+  if (folded) return fill($('projects'));
   const pinned = new Set(ctx.ux.getPref?.('pinnedProjects') || []);
-  const q = ctx.projFilterText.trim().toLowerCase();
   // the projects active in the last 7 days (+ the selected one, live / open sessions, the Inbox, ★…); the rest
   // under "Show more (N)" – a filter text searches all of them (desktop/renderer/project-split.js)
   // 172: alphabetical, the same order collapsed, expanded, filtered – a state change never moves a row
@@ -411,23 +430,11 @@ export function renderSidebar() {
               renderSidebar();
             },
           },
-          chevSlot(),
           h('span', { class: `sq more-sq${cut.expanded ? ' open' : ''}` }, I('chevron-down', 13)),
           h('span', { class: 'pmeta' }, h('span', { class: 'pname' }, cut.expanded ? 'Show less' : `Show more (${cut.more})`)),
         ),
       )
     : null;
-  // every project at once – the start screen
-  const allRow = withSig(
-    h(
-      'div',
-      { class: `proj all-proj${ctx.tabs.active === 'all' ? ' sel' : ''}`, ...kbRow('proj:all'), title: 'Next runs, results and history of every project', onclick: () => (ctx.setDrawer(false), ctx.activateTab('all')) },
-      chevSlot(),
-      h('span', { class: 'sq all-sq' }, I('grid', 13)),
-      h('span', { class: 'pmeta' }, h('span', { class: 'pname' }, 'All projects')),
-    ),
-    true,
-  );
   // render() runs every refresh while something runs – rows that did not change stay the same nodes (patchKids):
   // their run dot does not restart its pulse and the drawer scrolled by a finger is not rebuilt under it
   const orphanBlock =
@@ -440,7 +447,6 @@ export function renderSidebar() {
         )
       : null;
   patchKids($('projects'), [
-    q ? null : allRow,
     list.length
       ? list.map((p) => {
           const bad = !p.exists || p.configError;
@@ -454,11 +460,12 @@ export function renderSidebar() {
             return withSig(
               h(
                 'div',
-                { class: 'proj pending', ...kbRow(`proj:${p.dir}`), title: `${p.name}\n${p.dir}\nFound on disk – needs your approval`, onclick: () => ctx.approveDlg(p) },
-                chevSlot(),
-                h('span', { class: 'sq', bg: swatch(p.name) }, p.name.slice(0, 1).toUpperCase()),
+                { class: 'proj pending quiet', ...kbRow(`proj:${p.dir}`), title: `${p.name}\n${p.dir}\nFound on disk – needs your approval`, onclick: () => ctx.approveDlg(p) },
+                h('span', { class: 'sq', bg: swatch(p.name), 'aria-hidden': 'true' }, p.name.slice(0, 1).toUpperCase()),
                 h('span', { class: 'pmeta' }, h('span', { class: 'pname' }, ...projNameParts(p.name))),
-                h('span', { class: 'p-sig sig-approve', 'aria-label': 'Needs approval' }, I('warning', 13)),
+                sideLine(),
+                h('span', { class: 'p-sig sig-approve', role: 'img', 'aria-label': 'Needs approval' }, I('warning', 13)),
+                chevSlot(),
               ),
               p,
               true,
@@ -472,7 +479,11 @@ export function renderSidebar() {
           const hasSessions = !!(g && g.items.length);
           const isExpanded = !!(g && g.expanded);
           const pill = hasSessions && !isExpanded ? window.zbSideTree.summaryPill(g) : null;
-          const signal = projSignal({ bad, sub, urgent: g?.urgent || 0, working: (g?.working || 0) + (p.active || 0), en, stopped: ss.key === 'stopped', next: next ? p.next : '' });
+          // 257: the square and the trunk are lit only while something works or waits for you there – what the signs say
+          const urgent = g?.urgent || 0;
+          const working = (g?.working || 0) + (p.active || 0);
+          const quiet = !urgent && !working;
+          const signal = projSignal({ bad, sub, urgent, working, en, stopped: ss.key === 'stopped', next: next ? p.next : '' });
           const toggleBtn =
             hasSessions
               ? h(
@@ -510,8 +521,10 @@ export function renderSidebar() {
           const row = h(
             'div',
             {
-              class: `proj${isPin ? ' pinned' : ''}${bad ? ' is-bad' : ''}${p.dir === ctx.state.dir && ctx.sideProjSel() ? ' sel' : ''}${hasSessions ? ' has-tree' : ''}${isExpanded ? ' tree-open' : ''}`,
+              class: `proj${quiet ? ' quiet' : ''}${isPin ? ' pinned' : ''}${bad ? ' is-bad' : ''}${p.dir === ctx.state.dir && ctx.sideProjSel() ? ' sel' : ''}${hasSessions ? ' has-tree' : ''}${isExpanded ? ' tree-open' : ''}`,
               ...kbRow(`proj:${p.dir}`),
+              'aria-current': p.dir === ctx.state.dir && ctx.sideProjSel() ? 'true' : null,
+              style: `--pc:${swatch(p.name)}`,
               'data-dir': p.dir,
               title: [
                 p.name,
@@ -533,8 +546,7 @@ export function renderSidebar() {
                   [menuItem('Remove from domek.sh…', 'Files stay on disk'), () => ctx.hideProjectDlg(p)],
                 ]),
             },
-            toggleBtn,
-            h('span', { class: 'sq', bg: swatch(p.name) }, p.name.slice(0, 1).toUpperCase()),
+            h('span', { class: 'sq', bg: swatch(p.name), 'aria-hidden': 'true' }, p.name.slice(0, 1).toUpperCase()),
             h(
               'span',
               { class: 'pmeta' },
@@ -547,8 +559,10 @@ export function renderSidebar() {
                 pill ? h('span', { class: 'p-n', 'aria-label': `${g.items.length} session${g.items.length === 1 ? '' : 's'}: ${pill.text}` }, String(g.items.length)) : null,
               ),
             ),
+            sideLine(),
+            quickNewBtn, // before the sign: on hover the line gives way, the sign stays where it is
             signal,
-            quickNewBtn,
+            toggleBtn,
           );
           const signedRow = tickTimes(withSig(row, p, isPin, isExpanded, pill));
           if (!isExpanded || !hasSessions) return calmLists.delete(`side:tree:${p.dir}`), signedRow; // opened again: its rows as they are
@@ -558,7 +572,7 @@ export function renderSidebar() {
             signedRow,
             h(
               'div',
-              { class: 'proj-tree-kids', 'data-patch': `tree:${p.dir}` },
+              { class: 'proj-tree-kids', style: `--pc:${swatch(p.name)}`, 'data-patch': `tree:${p.dir}` },
               calmRows(`side:tree:${p.dir}`, $('sidebar'), '', g.items, (a) => `${a.type}:${a.runId || a.pty || a.title}`).map((x) => calmGone(treeSessionRow(x.item), x.gone)),
             ),
           ];
@@ -942,14 +956,15 @@ export function renderLive() {
   patchKids($('inboxRow'), [
     withSig(h(
       'div',
-      { class: `side-row inbox-row${inboxOn ? ' sel' : ''}${n ? ' has-wait' : ''}${asstNew ? ' has-asst' : ''}`, ...kbRow('inbox'), title: n ? `${n} waiting for you – questions and approvals of sessions, questions of automation runs, missing outputs` : 'Nothing waits for you', onclick: () => ctx.openTab({ type: 'inbox', title: 'Inbox' }) },
-      asstNew || homeRuns.length ? asstChev : null,
+      { class: `side-row inbox-row${inboxOn ? ' sel' : ''}${n ? ' has-wait' : ''}${asstNew ? ' has-asst' : ''}`, ...kbRow('inbox'), 'aria-current': inboxOn ? 'true' : null, title: n ? `${n} waiting for you – questions and approvals of sessions, questions of automation runs, missing outputs` : 'Nothing waits for you', onclick: () => ctx.openTab({ type: 'inbox', title: 'Inbox' }) },
       h('span', { class: 'side-ic' }, I('inbox', 15)),
       h('span', { class: 'side-main' }, h('span', { class: 'side-name' }, 'Inbox')),
-      // one number – only what needs you (new outputs are shown by their project / run, not here)
-      n ? h('span', { class: 'badge warn inbox-count' }, String(n)) : null,
+      sideLine(),
       asstNew,
       asstPick,
+      // one number – only what needs you (new outputs are shown by their project / run, not here)
+      n ? h('span', { class: 'badge warn inbox-count' }, String(n)) : null,
+      asstChev,
     ), asstShown, kidsN, !!asstPick),
     // fixed order (newest started on top), the current one, every live one and the 3 newest others; "Show more"
     asstShown && kidsN

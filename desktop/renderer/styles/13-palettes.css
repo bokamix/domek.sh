@@ -1,0 +1,175 @@
+/* ---------- 250: colour presets ----------
+   data-palette on <html> (icons.js; the list of presets is there, the terminal's colours in app/terminal.js). A preset
+   sits on a fixed base (data-theme="dark"), so a token it does not name keeps its dark value whatever the system says.
+   This file comes last: same specificity as the light / dark blocks, the order decides. Every text token is ≥ 4.5:1 on
+   every surface of its preset, on --hover and on --sel (High contrast: ≥ 7:1) – test/palettes.test.js counts it.
+   No layout here, only colours. */
+
+/* Crimson: black with a wine-red left column and red actions. Links and focus are a dusty rose, so the only bright red
+   TEXT is still an error; amber = waiting, blue = working, green = done, as everywhere. */
+:root[data-palette='crimson'] {
+  --s0: #0e0506;
+  --s1: #1f0a0e;
+  --s2: #1b0b0e;
+  --s3: #2b1217;
+  --raised: #210d12;
+  --row-line: rgb(255 150 150 / 0.07);
+  --hover: rgb(255 90 100 / 0.09);
+  --sel: rgb(235 45 62 / 0.24);
+  --pick: #b596ff;
+  --pick-bg: rgb(181 150 255 / 0.3);
+  --border: #35161c;
+  --line-strong: #55242d;
+  --brand-accent: #ff6b6f;
+  --text: #f8edeb;
+  --dim: #cfb0ad;
+  --faint: #bd9b98;
+  --accent: #f2a39c;
+  --accent-text: #f8bbb5;
+  --accent-fill: #c9202f;
+  --accent-fill-hover: #d62839;
+  --on-accent: #ffffff;
+  --live: #9db6ff;
+  --waiting: #f0b048;
+  --on-waiting: #1f1204;
+  --ok: #5fcb8e;
+  --warn: #e3b155;
+  --err: #ff7377;
+  --run: #9db6ff;
+  --info: #7cc4d4;
+  --hermes: #c9a8ea;
+  --agy: #8ab6fb;
+  --codex: #35cf90;
+  --code-bg: #0b0304;
+  --term-bg: #0b0304;
+  --checker-a: #2b1217;
+  --checker-b: #1b0b0e;
+  --prompt-text: #f5c4bf;
+  --folder: #b9807f;
+  --folder-open: #d69a98;
+  --tk-c: #a08482;
+  --asst: #d98a9c;
+  --asst-2: #f0b08a;
+}
+
+/* High contrast: pure black, white text, lines you can see. */
+:root[data-palette='contrast'] {
+  --s0: #000000;
+  --s1: #000000;
+  --s2: #0c0c0c;
+  --s3: #232323;
+  --raised: #0f0f0f;
+  --row-line: rgb(255 255 255 / 0.18);
+  --hover: rgb(255 255 255 / 0.11);
+  --sel: rgb(255 255 255 / 0.15);
+  --pick: #c4a8ff;
+  --pick-bg: rgb(196 168 255 / 0.3);
+  --border: #4d4d4d;
+  --line-strong: #808080;
+  --brand-accent: #ffbd8f;
+  --text: #ffffff;
+  --dim: #dedede;
+  --faint: #cfcfcf;
+  --accent: #ffc79f;
+  --accent-text: #ffd6b8;
+  --accent-fill: #ffffff;
+  --accent-fill-hover: #e2e2e2;
+  --on-accent: #000000;
+  --live: #b3ccff;
+  --waiting: #ffcb5c;
+  --on-waiting: #000000;
+  --ok: #7deaa9;
+  --warn: #ffd37a;
+  --err: #ffb8b4;
+  --run: #b3ccff;
+  --info: #9be0ef;
+  --hermes: #dfc4fa;
+  --agy: #a9cdff;
+  --codex: #5fe8b0;
+  --code-bg: #000000;
+  --term-bg: #000000;
+  --checker-a: #2a2a2a;
+  --checker-b: #0c0c0c;
+  --diff-add-text: #b5f2c8;
+  --diff-del-text: #ffc2be;
+  --prompt-text: #c9dbff;
+  --folder: #a9bfe0;
+  --folder-open: #c5d6f0;
+  --tk-c: #b0b8c4;
+  --tk-s: #b6e69c;
+  --tk-k: #dcb5f7;
+  --tk-n: #ffc48f;
+  --tk-t: #a8d0ff;
+  --tk-a: #f5d592;
+  --tk-p: #a3e4f2;
+  --asst: #b9acff;
+  --asst-2: #9fd0ff;
+}
+
+/* Slate: a softer dark – grey-blue instead of black, each layer clearly lighter than the one under it. */
+:root[data-palette='slate'] {
+  --s0: #1c1f26;
+  --s1: #15181d;
+  --s2: #252932;
+  --s3: #303641;
+  --raised: #292e38;
+  --row-line: rgb(200 215 240 / 0.09);
+  --hover: rgb(200 215 240 / 0.07);
+  --sel: rgb(200 215 240 / 0.13);
+  --pick: #ae94ff;
+  --pick-bg: rgb(174 148 255 / 0.3);
+  --border: #39404c;
+  --line-strong: #505a69;
+  --brand-accent: #f0b189;
+  --text: #f0f2f6;
+  --dim: #c3cad5;
+  --faint: #b4bcc9;
+  --accent: #f0b189;
+  --accent-text: #f5c19f;
+  --accent-fill: #f0f2f6;
+  --accent-fill-hover: #ffffff;
+  --on-accent: #15181d;
+  --live: #a3bfff;
+  --waiting: #efb750;
+  --on-waiting: #1a1406;
+  --ok: #6fd39c;
+  --warn: #e6bb68;
+  --err: #ff9f9a;
+  --run: #a3bfff;
+  --info: #86cbdc;
+  --hermes: #cdb1ec;
+  --agy: #96c0fb;
+  --codex: #4fd6a0;
+  --code-bg: #14171c;
+  --term-bg: #14171c;
+  --checker-a: #303641;
+  --checker-b: #252932;
+  --folder: #8ea4c4;
+  --folder-open: #a9bddb;
+  --tk-c: #8c95a4;
+  --asst: #b3a6fa;
+  --asst-2: #8cc6ff;
+}
+
+/* colours written as literals in the older files: white text on a status colour that is lighter here, tinted badges */
+:root[data-palette] :is(.btn.danger-bg, .onb-steps li.on .onb-dot) { color: #140507; }
+@media (hover: hover) { :root[data-palette] .btn.danger-bg:hover:not(:disabled) { color: #140507; } }
+:root[data-palette] .onb-ag-ic.ag-claude { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+:root[data-palette] .onb-ag-ic.ag-hermes { background: color-mix(in srgb, var(--hermes) 16%, transparent); }
+:root[data-palette] .onb-ag-ic.ag-agy { background: color-mix(in srgb, var(--agy) 16%, transparent); }
+:root[data-palette] .onb-badge.ok { background: color-mix(in srgb, var(--ok) 12%, transparent); }
+:root[data-palette] .onb-badge.warn { background: color-mix(in srgb, var(--warn) 12%, transparent); }
+/* the action is a deep red with white text, --accent a light rose: what fills itself with --accent takes the red */
+:root[data-palette='crimson'] .term-keys button.on { background: var(--accent-fill); border-color: var(--accent-fill); }
+@media (hover: hover) { :root[data-palette='crimson'] .toast-act:hover { background: var(--accent-fill); border-color: var(--accent-fill); } }
+
+/* the switch in Settings: Auto · Dark · Light over the presets */
+.theme-seg { display: inline-grid; grid-template-columns: repeat(3, auto); border-radius: var(--r2); }
+.theme-seg button { justify-content: center; white-space: nowrap; }
+.theme-seg button:is(:first-child, :last-child) { border-radius: var(--r-pill); }
+@media (max-width: 700px) { .theme-seg { width: 100%; } .theme-seg button { padding-inline: 6px; } }
+@media (max-width: 360px) { .theme-seg { grid-template-columns: repeat(2, auto); } }
+.theme-sw { flex: none; width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--line-strong); }
+.theme-sw.sw-crimson { background: linear-gradient(135deg, #1f0a0e 50%, #c9202f 50%); }
+.theme-sw.sw-contrast { background: linear-gradient(135deg, #000000 50%, #ffffff 50%); }
+.theme-sw.sw-slate { background: linear-gradient(135deg, #1c1f26 50%, #8fa0ba 50%); }

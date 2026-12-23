@@ -452,6 +452,8 @@ register({
   renderLive: () => {},
   paintHop: () => {}, // 221
   overviewShown: () => {}, // 217
+  setDir: (d) => (ctx.state.dir = d), // 253
+  selName: () => ctx.state.snap?.projects.find((p) => p.dir === ctx.state.dir)?.name || '',
   renderDetail: () => {},
   refresh: () => {
     calls.refresh++;
@@ -977,4 +979,61 @@ test('207 e2: ⌘W / middle click (hideTab) hide a live session like Keep in bac
   assert.doesNotMatch(pal, /ctx\.closeTab\(ctx\.curTab\(\)/);
   const tb = fs.readFileSync(new URL('../desktop/renderer/app/tabs.js', import.meta.url), 'utf8');
   assert.match(tb, /onauxclick: \(e\) => e\.button === 1 && hideTab\(t\.key\)/);
+});
+
+test('253: refresh – the project clicked last wins, a late answer about another one changes nothing, an error is told per project', async () => {
+  resetHarness();
+  const data = await import('../desktop/renderer/app/data.js');
+  const B = '/tmp/zb253-b';
+  const snap = { projects: [{ dir: PROJ_A, name: 'alpha' }, { dir: B, name: 'beta' }] };
+  const waits = {};
+  const asked = [];
+  const ccs = window.ccs;
+  const keep = { state: { ...ctx.state }, tabs: ctx.tabs };
+  window.ccs = {
+    ...ccs,
+    snapshot: async () => snap,
+    project: (dir) => (asked.push(dir), new Promise((ok, no) => (waits[dir] = { ok: () => ok({ dir, name: dir, schedules: [], runs: [] }), no: (m) => no(new Error(m)) }))),
+    active: undefined,
+  };
+  const drawn = [];
+  register({
+    setDir: data.setDir, selName: data.selName,
+    loadAgentInfo: async () => {}, renderCodeUpdate: () => {}, onbSync: () => {}, learnLoad: () => {}, learnV: {}, pruneTabs: () => {}, syncTabTitles: () => {}, syncMobNav: () => {},
+    gestureHeld: () => false, liveSig: () => '', render: () => drawn.push([ctx.state.dir, ctx.state.proj?.dir || null, ctx.state.projErr?.text || null]), renderMain: () => {},
+  });
+  Object.assign(ctx.state, { dir: PROJ_A, proj: null, projErr: null, runId: null, run: null, busy: false, sig: null });
+  data.projCache.clear();
+  const tick = () => new Promise((r) => origSetTimeout(r, 5)); // setTimeout is a stub here
+  try {
+    const first = data.refresh();
+    await tick();
+    data.setDir(B);
+    assert.equal(ctx.state.proj, null, 'nothing of the last project is left');
+    assert.equal(data.selName(), 'beta', 'its name is known at once');
+    const second = data.refresh();
+    await tick();
+    assert.deepEqual(asked, [PROJ_A, B], 'the second project does not wait for the first answer');
+    waits[B].ok();
+    await second;
+    waits[PROJ_A].ok();
+    await first;
+    assert.equal(ctx.state.proj.dir, B);
+    assert.deepEqual(drawn, [[B, B, null]], 'only the clicked project was drawn');
+    assert.equal(ctx.state.busy, false);
+    // back to A, which cannot be read
+    data.setDir(PROJ_A);
+    const third = data.refresh();
+    await tick();
+    waits[PROJ_A].no('EACCES');
+    await third;
+    assert.deepEqual(drawn.at(-1), [PROJ_A, null, 'EACCES']);
+    // B again: its last answer at once
+    data.setDir(B);
+    assert.equal(ctx.state.proj?.dir, B);
+    assert.equal(ctx.state.projErr, null);
+  } finally {
+    window.ccs = ccs;
+    Object.assign(ctx.state, keep.state);
+  }
 });

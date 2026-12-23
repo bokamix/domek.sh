@@ -365,6 +365,7 @@ export async function settingsDlg(initialTab = 'general') {
       ['auto', 'monitor', 'Auto'],
       ['dark', 'moon', 'Dark'],
       ['light', 'sun', 'Light'],
+      ...(window.zbTheme?.presets || []).map((p) => [p.id, null, p.label]), // 250: a two-colour dot instead of an icon
     ].map(([m, ic, lbl]) =>
       h(
         'button',
@@ -385,7 +386,7 @@ export async function settingsDlg(initialTab = 'general') {
             e.currentTarget.focus();
           },
         },
-        I(ic, 14),
+        ic ? I(ic, 14) : h('span', { class: `theme-sw sw-${m}`, 'aria-hidden': 'true' }),
         lbl,
       ),
     ),
@@ -516,7 +517,7 @@ export async function settingsDlg(initialTab = 'general') {
     'div',
     { class: 'settings-sec appearance-settings' },
     h('div', { class: 'set-title' }, 'Appearance'),
-    h('div', { class: 'hs-row' }, h('span', { class: 'hs-label' }, 'Theme'), themeSeg),
+    h('div', { class: 'hs-row hs-row-wrap' }, h('span', { class: 'hs-label' }, 'Theme'), themeSeg),
     h('div', { class: 'hs-row' }, h('span', { class: 'hs-label' }, 'Density'), densitySeg),
     h(
       'div',

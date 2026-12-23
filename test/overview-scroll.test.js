@@ -19,8 +19,8 @@ const fnBody = (name) => {
 
 test('renderMain patches #main instead of replacing it, the Sessions card is patched inside', () => {
   const main = fnBody('renderMain');
-  assert.match(main, /patchKids\(main, \[head, banner, ((?:ctx\.)?learnHint\(\), )?prs, runA, /); // "Next to learn" between; 217: runA / runB = Automations and Sessions
-  assert.match(main, /autosPlace\.first \? \[tasks, sessions\] : \[sessions, tasks\]/);
+  assert.match(main, /patchKids\(main, \[head, banner, prs, sessions, tasks, timeline, review, stats, /); // 251: sessions first, the rest one line each
+  assert.match(main, /mountTimeline\(main, p\)/, '251: the Timeline is put in its slot after the patch – its node never leaves the page');
   assert.doesNotMatch(main, /fill\(main, head, banner, tasks/);
   assert.match(main, /class: 'card sessions', 'data-patch': 'sessions'/);
 });
@@ -35,7 +35,7 @@ test('a session row carries a build signature with the data its handlers use', (
 });
 
 test('patchKids keeps a node only with the same key and signature, and does not move kept nodes needlessly', () => {
-  const p = fnBody('patchKids');
+  const p = fnBody('patchIn');
   assert.match(p, /old\.zbSig === n\.zbSig \? old : null/);
   assert.match(p, /reserved/);
   assert.match(p, /ref\.replaceWith\(n\)/);

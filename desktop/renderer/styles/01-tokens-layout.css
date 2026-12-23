@@ -17,6 +17,8 @@
   --row-line: rgb(255 255 255 / 0.04);
   --hover: rgb(255 255 255 / 0.045);
   --sel: rgb(255 255 255 / 0.075);
+  --pick: #9d80ff; /* 254: what is open now (session, project, tab) – violet: never waiting, working, done or an error */
+  --pick-bg: rgb(157 128 255 / 0.28);
   /* lines */
   --border: #1d1d1f;
   --line-strong: #2a2a2c;
@@ -82,11 +84,13 @@
   --fs-xl: 20px;
   --fs-2xl: 24px;
   /* 063 D: the motion system – motion explains where a thing came from and went to, never delays the work.
-     Entrances under 250 ms, exits faster than entrances, nothing bounces. app.js reads --dur-* (motionMs). */
+     Entrances under 250 ms, exits faster than entrances. 252: a whole screen on a phone takes --dur-page; what a finger
+     lets go of settles with a light spring (gestures.js, at most 460 ms, can be caught). Nothing else bounces. app/*.js reads --dur-* (motionMs). */
   --dur-instant: 80ms; /* hover, colour, a press */
   --dur-fast: 120ms; /* exits (toast, menu, dialog), focus */
   --dur-base: 180ms; /* entrances (dialog, menu, popover, toast), the toast stack moving */
-  --dur-slow: 260ms; /* the drawer, a bottom sheet, a window sliding in on a phone */
+  --dur-slow: 260ms; /* the drawer, a bottom sheet, rows moving to their new place */
+  --dur-page: 320ms; /* a phone: one screen over another */
   --ease-out: cubic-bezier(0.2, 0, 0, 1); /* everything that comes in */
   --ease-in: cubic-bezier(0.4, 0, 1, 1); /* everything that goes away */
   --ease-move: cubic-bezier(0.32, 0.72, 0, 1); /* moves a gesture drives (drawer, sheet) */
@@ -109,6 +113,8 @@
   --row-line: rgb(40 30 20 / 0.06);
     --hover: rgb(40 30 20 / 0.045);
     --sel: rgb(40 30 20 / 0.07);
+    --pick: #6a3fe0;
+    --pick-bg: rgb(106 63 224 / 0.11);
     --border: #e7e5e0;
     --line-strong: #d8d5cf;
     --logo-ring: transparent;
@@ -161,6 +167,8 @@
   --row-line: rgb(40 30 20 / 0.06);
   --hover: rgb(40 30 20 / 0.045);
   --sel: rgb(40 30 20 / 0.07);
+  --pick: #6a3fe0;
+  --pick-bg: rgb(106 63 224 / 0.11);
   --border: #e7e5e0;
   --line-strong: #d8d5cf;
   --logo-ring: transparent;

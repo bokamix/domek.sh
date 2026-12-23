@@ -1,6 +1,7 @@
 // Right panel (Files, Changes, Automations), context menu, resizable side columns, and file/diff preview tabs.
 import { ctx } from './ctx.js';
 import { $, afterAnims, fill, h, I, IS_MAC, lsGet, lsSet, mark, skel, tilde, toast } from './helpers.js';
+import { panelMoves } from './motion.js';
 import { isTypeKey, itemLabel, typeaheadIndex, typeBuffer } from './a11y-keys.js';
 
 // ---------- the right panel: Files · Changes · Automations (021 e2b) ----------
@@ -50,6 +51,7 @@ export function applyRp() {
   else clearTimeout(rp.timer);
 }
 export function toggleRp(force) {
+  const phoneWas = rp.phone;
   if (ctx.isPhone()) rp.phone = force ?? !rp.phone;
   else {
     const was = rp.open;
@@ -62,6 +64,7 @@ export function toggleRp(force) {
     }
   }
   applyRp();
+  if (ctx.isPhone() && rp.phone !== phoneWas) panelMoves($('rpanel'), rp.phone); // 252
 }
 export function setRpTab(tab) {
   rp.tab = tab;
@@ -508,7 +511,7 @@ function autosBody() {
 export function renderRpanel() {
   if (!rpVisible()) return;
   if (rp.dir !== ctx.state.dir) return rpEnsure();
-  const sig = JSON.stringify([rp.dir, rp.tab, rp.ver, rp.tab === 'automations' ? autosSig() : '', ctx.isPhone(), ctx.state.proj?.name]);
+  const sig = JSON.stringify([rp.dir, rp.tab, rp.ver, rp.tab === 'automations' ? autosSig() : '', ctx.isPhone(), ctx.selName()]);
   if (sig === rp.sig) return;
   rp.sig = sig;
   const proj = ctx.state.snap?.projects.find((p) => p.dir === rp.dir);

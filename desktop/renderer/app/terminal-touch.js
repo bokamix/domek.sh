@@ -62,15 +62,26 @@ export function setTermMode(mode, byUser = false) {
   termInputHint(); // "Message Claude…" / "Type for the terminal…" / 061: "Answer: <question>"
   updateTermBar();
   clearTimeout(ctx.term.mTimer);
+  ownMsgs();
   if (mode === 'messages') {
     ctx.term.mSig = '';
     ctx.term.mJust = true; // open at the latest message
+    if (ctx.term.mEntries?.length && ctx.term.msgs !== 'text') renderTermMsgs(); // what is known already, at once
     termMsgsPoll();
     if (byUser) focusTerm();
   } else if (byUser) {
     ctx.term.t?.scrollToBottom();
     focusTerm();
   }
+}
+/** 253: the log is shared by every session – another one's messages never wait in it for this one's answer. */
+function ownMsgs() {
+  const log = $('termMsgs');
+  if (log.zbOf === ctx.term.el) return;
+  log.zbOf = ctx.term.el;
+  $('term').classList.remove('working', 'asking');
+  log.classList.remove('as-text');
+  fill(log, ctx.chatSkeleton());
 }
 /** The floating bar: always on touch screens, on the desktop only in Messages (there is no other place to type). */
 export function updateTermBar() {

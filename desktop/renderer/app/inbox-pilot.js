@@ -67,7 +67,7 @@ function setAllFilter(k) {
 function goAutomation(dir, id) {
   ctx.setDrawer(false);
   if (dir && dir === ctx.state.snap?.homeDir) return ctx.openTaskView(id, dir); // 173 e2: an automation of the Inbox – its own window
-  ctx.state.dir = dir;
+  ctx.setDir(dir);
   ctx.state.task = id;
   ctx.state.runId = null;
   ctx.state.flashTask = id;
@@ -351,7 +351,7 @@ export function pilotMore(where, ...kids) {
         else if (ctx.state.proj && ctx.state.snap) ctx.renderMain();
       },
     },
-    keep(h('summary', { class: 'pilot-more-sum' }, h('span', {}, 'More'), h('span', { class: 'dim pilot-more-what' }, where === 'all' ? 'Next runs · Projects · Recent activity · limits' : window.zbTimeline ? 'Automations · Sessions · Suggestions' : 'Automations · Sessions · Recently · Suggestions')), 'sum', where),
+    keep(h('summary', { class: 'pilot-more-sum' }, h('span', {}, 'More'), h('span', { class: 'dim pilot-more-what' }, where === 'all' ? 'Next runs · Projects · Recent activity · limits' : 'Sessions · Automations · Suggestions · Stats')), 'sum', where),
     ...kids,
   );
 }
@@ -445,9 +445,15 @@ export function showAll() {
 export function syncSideSel() {
   const all = ctx.tabs.active === 'all';
   const on = ctx.sideProjSel();
-  for (const el of $('projects').querySelectorAll('.proj[data-dir]')) el.classList.toggle('sel', on && el.dataset.dir === ctx.state.dir);
-  $('projects').querySelector('.all-proj')?.classList.toggle('sel', all);
-  $('inboxRow')?.querySelector('.inbox-row')?.classList.toggle('sel', ctx.inboxScope()); // 182
+  const set = (el, sel) => {
+    if (!el) return;
+    el.classList.toggle('sel', sel);
+    if (sel) el.setAttribute('aria-current', 'true'); // 255: said, not only coloured
+    else el.removeAttribute('aria-current');
+  };
+  for (const el of $('projects').querySelectorAll('.proj[data-dir]')) set(el, on && el.dataset.dir === ctx.state.dir);
+  set($('allRow')?.querySelector('.all-proj'), all);
+  set($('inboxRow')?.querySelector('.inbox-row'), ctx.inboxScope()); // 182
 }
 
 // ---------- Inbox window (021; 028 adds other item types: the row is type · project · source · what · since) ----------
@@ -489,7 +495,7 @@ function inboxSlots() {
   let sl = inboxV.slots;
   if (!sl || sl.top.parentNode !== box) {
     // 241: brief – the numbered list of what waits for you (its own part: an answer typed in a row survives the re-render)
-    sl = inboxV.slots = { top: h('div', { class: 'ib-top' }), hello: h('div', { class: 'ib-hello-slot' }), brief: h('section', { class: 'ib-brief hidden', 'aria-label': 'What waits for you' }), dyn: h('div', { class: 'ib-dyn' }), nd: h('div', { class: 'ib-nd' }), auto: h('div', { class: 'ib-auto', id: 'ib-auto' }), tl: h('div', { class: 'ib-tl' }) };
+    sl = inboxV.slots = { top: h('div', { class: 'ib-top' }), hello: h('div', { class: 'ib-hello-slot' }), brief: h('section', { class: 'ib-brief hidden', 'data-flip': 'ib-brief', 'aria-label': 'What waits for you' }), dyn: h('div', { class: 'ib-dyn', 'data-flip': 'ib-dyn' }), nd: h('div', { class: 'ib-nd', 'data-flip': 'ib-nd' }), auto: h('div', { class: 'ib-auto', id: 'ib-auto', 'data-flip': 'ib-auto' }), tl: h('div', { class: 'ib-tl', 'data-flip': 'ib-tl' }) };
     box.replaceChildren(sl.top, sl.hello, sl.brief, sl.dyn, sl.nd, sl.auto, sl.tl);
   }
   return sl;
@@ -979,44 +985,56 @@ export function automationsCard(p, { home = false } = {}) {
       const live = runs.some((r) => r.status === 'running');
       const st = s.state || {};
       const nextTxt = s.error ? '—' : st.status === 'paused' || !s.enabled ? 'paused' : s.nextLabel;
-      // 069 I (P1-2): name, "when" in words, one status line with the action that fits, the 14-run bar, ▶ as an icon
+      const sw = h(
+        'label',
+        { class: `switch${s.error ? ' blocked' : ''}`, title: s.error ? 'It cannot run until its settings are fixed' : s.enabled ? 'On – click to pause' : st.status === 'paused' ? 'Paused after failures – click to resume' : 'Paused – click to turn on', onclick: (e) => e.stopPropagation() },
+        h('input', { type: 'checkbox', checked: s.enabled, 'aria-label': `${s.name}: ${s.enabled ? 'on' : 'paused'}`, disabled: !!s.error && !s.prompt, onchange: () => ctx.toggle(s, { dir: p.dir }) }),
+        h('span', { class: 'slider' }),
+      );
+      // 063 E (P3-10): the name opens the automation (edit); the rest of the row its window
+      const name = h('div', { class: 'tname', title: s.name }, h('button', { type: 'button', class: 'tn-text', title: `${s.name}\nEdit this automation (e)`, onclick: (e) => (e.stopPropagation(), ctx.taskDialog(s.id, { dir: p.dir })) }, s.name));
+      const metaTip = `${s.scheduleLabel}\nruns on ${ctx.runAgent(s.agent)[1]}\nmodel: ${s.model}${ctx.agentInfo(s.agent).bypassOnly ? '' : ` · permissions: ${s.permissionMode}`}${s.verify ? '' : '\nno verification'}`;
+      const agent = h('span', { class: `t-agent agent-${s.agent}`, title: `runs on ${ctx.runAgent(s.agent)[1]}` }, I('robot', 12), ctx.runAgent(s.agent)[0]);
+      const sep = () => h('span', { class: 'sep' }, '·');
+      const acts = h(
+        'div',
+        { class: 'tacts', onclick: (e) => e.stopPropagation() },
+        h('button', { class: 'btn ghost icon run-now', disabled: !!s.error || live, title: s.error ? 'It cannot run until its settings are fixed' : live ? 'Already running – the status line opens it' : 'Run it now, once (r)', 'aria-label': `Run ${s.name} now`, 'data-act': ctx.runKey(p.dir, s.id), onclick: () => ctx.runNow(s, p.dir) }, I('play', 14)),
+        // 063 E (P2-3): Edit · Improve · Duplicate · Delete in one menu – nothing destructive on the row itself
+        h('button', { class: 'btn ghost icon task-more', title: 'More – edit, duplicate, delete', 'aria-label': `More for ${s.name}`, 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'data-menu-key': `task:${s.id}`, onclick: (e) => ctx.ctxMenu(e, ctx.taskMenuItems(s, p.dir), { below: true }) }, I('more')),
+      );
+      const kids = home ? homeRow() : flatRow();
+      // 251: a project's Overview – one row: state · name · when · next · ▶ ⋯ · the switch; a second line only when the
+      // state needs words (failed, a remark, waiting…). Its last runs are in its window (a click on the row).
+      function flatRow() {
+        const { glyph, line } = ctx.autoLine(s, p);
+        const when = ctx.whenLabel(s);
+        return [
+          glyph,
+          h('div', { class: 'tmain' }, h('div', { class: 'tline' }, name, h('div', { class: 'tmeta', title: metaTip }, h('span', { class: 'tm-when' }, when), ctx.otherAgent(s.agent) ? [sep(), agent] : null)), line),
+          h('div', { class: `tnext${s.enabled && !s.error ? '' : ' dim'}` }, s.error || when !== s.scheduleLabel ? null : nextTxt === 'paused' ? 'paused' : `next ${nextTxt}`),
+          acts,
+          sw,
+        ];
+      }
+      // 069 I (P1-2): the Inbox – name, "when" in words, one status line with the action that fits, the 14-run bar
+      function homeRow() {
+        return [
+          sw,
+          h('div', { class: 'tmain' }, name, h('div', { class: 'tmeta', title: metaTip }, h('span', {}, ctx.whenLabel(s)), sep(), agent, s.error || ctx.whenLabel(s) !== s.scheduleLabel ? null : h('span', { class: 'tm-next' }, sep(), `next ${nextTxt}`)), ctx.autoStatus(s, p)),
+          h('div', { class: 'tnext' }, h('div', { class: 'lbl' }, 'next'), h('div', { class: s.enabled && !s.error ? 'accent' : 'dim' }, nextTxt)),
+          ctx.miniHistory(runs, s, p.dir),
+          acts,
+        ];
+      }
       // 151: kept by patchKids while it does not change – its glow goes on, a finger on it stays
       return withSig(h(
         'div',
         { class: `task st-${st.status || 'never'}${sel ? ' sel' : ''}${s.enabled ? '' : ' off'}${live ? ' glow-working' : ''}`, ...kbRow(`task:${s.id}`), 'aria-pressed': sel ? 'true' : 'false', 'data-task': s.id, title: 'Open – its state, stats and every run', onclick: () => ctx.openTaskView(s.id, p.dir), oncontextmenu: (e) => ctx.ctxMenu(e, ctx.taskMenuItems(s, p.dir)) },
-        h(
-          'label',
-          { class: `switch${s.error ? ' blocked' : ''}`, title: s.error ? 'It cannot run until its settings are fixed' : s.enabled ? 'On – click to pause' : st.status === 'paused' ? 'Paused after failures – click to resume' : 'Paused – click to turn on', onclick: (e) => e.stopPropagation() },
-          h('input', { type: 'checkbox', checked: s.enabled, 'aria-label': `${s.name}: ${s.enabled ? 'on' : 'paused'}`, disabled: !!s.error && !s.prompt, onchange: () => ctx.toggle(s, { dir: p.dir }) }),
-          h('span', { class: 'slider' }),
-        ),
-        h(
-          'div',
-          { class: 'tmain' },
-          // 063 E (P3-10): the name opens the automation (edit); the rest of the row selects it (its runs in Sessions, 244)
-          h('div', { class: 'tname', title: s.name }, h('button', { type: 'button', class: 'tn-text', title: `${s.name}\nEdit this automation (e)`, onclick: (e) => (e.stopPropagation(), ctx.taskDialog(s.id, { dir: p.dir })) }, s.name)),
-          h(
-            'div',
-            { class: 'tmeta', title: `${s.scheduleLabel}\nmodel: ${s.model}${ctx.agentInfo(s.agent).bypassOnly ? '' : ` · permissions: ${s.permissionMode}`}${s.verify ? '' : '\nno verification'}` },
-            h('span', {}, ctx.whenLabel(s)),
-            h('span', { class: 'sep' }, '·'),
-            h('span', { class: `t-agent agent-${s.agent}`, title: `runs on ${ctx.runAgent(s.agent)[1]}` }, I('robot', 12), ctx.runAgent(s.agent)[0]),
-            s.error || ctx.whenLabel(s) !== s.scheduleLabel ? null : h('span', { class: 'tm-next' }, h('span', { class: 'sep' }, '·'), `next ${nextTxt}`),
-          ),
-          ctx.autoStatus(s, p),
-        ),
-        h('div', { class: 'tnext' }, h('div', { class: 'lbl' }, 'next'), h('div', { class: s.enabled && !s.error ? 'accent' : 'dim' }, nextTxt)),
-        ctx.miniHistory(runs, s, p.dir),
-        h(
-          'div',
-          { class: 'tacts', onclick: (e) => e.stopPropagation() },
-          h('button', { class: 'btn ghost icon run-now', disabled: !!s.error || live, title: s.error ? 'It cannot run until its settings are fixed' : live ? 'Already running – the status line opens it' : 'Run it now, once (r)', 'aria-label': `Run ${s.name} now`, 'data-act': ctx.runKey(p.dir, s.id), onclick: () => ctx.runNow(s, p.dir) }, I('play', 14)),
-          // 063 E (P2-3): Edit · Improve · Duplicate · Delete in one menu – nothing destructive on the row itself
-          h('button', { class: 'btn ghost icon task-more', title: 'More – edit, duplicate, delete', 'aria-label': `More for ${s.name}`, 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'data-menu-key': `task:${s.id}`, onclick: (e) => ctx.ctxMenu(e, ctx.taskMenuItems(s, p.dir), { below: true }) }, I('more')),
-        ),
+        kids,
       ), p.dir, s, runs, sel);
     }),
-    p.schedules.some((s) => s.state?.history?.length) ? keep(ctx.histLegend(), 'legend') : null,
+    home && p.schedules.some((s) => s.state?.history?.length) ? keep(ctx.histLegend(), 'legend') : null,
   );
 }
 // ---------- 241: the top of the Inbox – the numbered list of what waits for you (the one place of decisions) ----------

@@ -187,8 +187,8 @@ export function commandPaletteDlg() {
   ctx.learnAuto('palette'); // the palette opened = "Find anything with ⌘K"
   const items = [];
   // Actions
-  items.push({ cat: 'Action', icon: 'plus', title: 'New session', sub: state.proj?.name || 'Add folder first', run: () => ctx.sessionDlg() });
-  items.push({ cat: 'Action', icon: 'clock', title: 'New automation', sub: state.proj?.name || 'Add folder first', run: () => ctx.newMenu() });
+  items.push({ cat: 'Action', icon: 'plus', title: 'New session', sub: ctx.selName() || 'Add folder first', run: () => ctx.sessionDlg() });
+  items.push({ cat: 'Action', icon: 'clock', title: 'New automation', sub: ctx.selName() || 'Add folder first', run: () => ctx.newMenu() });
   if (window.zbWhatsNew && window.ccs.whatsNew)
     items.push({ cat: 'Action', icon: 'gift', title: "What's new", sub: 'The release notes of domek.sh', run: () => window.zbWhatsNew.open() }); // 176
   items.push({ cat: 'Action', icon: 'inbox', title: 'Open Inbox', sub: `${ctx.inboxTotal()} waiting`, run: () => ctx.openTab({ type: 'inbox', title: 'Inbox' }) });
@@ -207,7 +207,7 @@ export function commandPaletteDlg() {
     if (state.proj?.dir) items.push({ cat: 'Action', icon: 'usage', title: `Stats of ${state.proj.name}`, sub: 'Tokens, cost and how the work goes in this project', run: () => window.zbUsage.open({ project: state.proj.dir }) });
   }
   items.push({ cat: 'Action', icon: 'folder', title: 'Add project folder…', sub: 'Register or create a folder', run: () => ctx.addFolder() });
-  if (state.dir) items.push({ cat: 'Action', icon: 'file', title: 'Quick open file…', sub: state.proj?.name || '', key: IS_MAC ? '⌘P' : 'Ctrl+P', run: () => quickOpenDlg() });
+  if (state.dir) items.push({ cat: 'Action', icon: 'file', title: 'Quick open file…', sub: ctx.selName(), key: IS_MAC ? '⌘P' : 'Ctrl+P', run: () => quickOpenDlg() });
   if (ctx.closedStack.size())
     items.push({ cat: 'Action', icon: 'refresh', title: 'Reopen closed tab', sub: ctx.closedStack.peek()?.title || '', key: IS_MAC ? '⌘⇧T' : 'Ctrl+Shift+T', run: () => ctx.reopenClosedTab() });
   items.push({ cat: 'Action', icon: 'settings', title: 'Settings', sub: 'Theme, notifications, agents, voice', key: IS_MAC ? '⌘,' : 'Ctrl+,', run: () => ctx.settingsDlg() });
@@ -217,7 +217,7 @@ export function commandPaletteDlg() {
     cat: 'Action',
     icon: 'moon',
     title: 'Toggle Light / Dark theme',
-    sub: `Currently ${window.zbTheme?.effective?.() || 'dark'}`,
+    sub: `Currently ${window.zbTheme?.presets?.find((p) => p.id === window.zbTheme.get())?.label || window.zbTheme?.effective?.() || 'dark'}`,
     run: () => (window.zbTheme?.set(window.zbTheme.effective() === 'dark' ? 'light' : 'dark'), ctx.applyAllTermAppearance()),
   });
   items.push({ cat: 'Action', icon: 'keyboard', title: 'Keyboard shortcuts', sub: 'Full cheat sheet', key: '?', run: () => shortcutsDlg() });
@@ -255,6 +255,10 @@ export function commandPaletteDlg() {
     if (ctx.isPinned(t)) continue;
     items.push({ cat: 'Tab', icon: 'windows', title: ctx.tabLabel(t), sub: t.dir ? t.dir.split('/').pop() : t.type, run: () => ctx.activateTab(t.key) });
   }
+
+  // 250: the colour themes – last, so they only come up when searched for ("theme", "crimson"…)
+  for (const p of window.zbTheme?.presets || [])
+    items.push({ cat: 'Theme', icon: 'moon', title: `Theme: ${p.label}`, sub: window.zbTheme.get() === p.id ? 'In use now' : '', run: () => (window.zbTheme.set(p.id), ctx.applyAllTermAppearance()) });
 
   let idx = 0;
   let shown = items;
@@ -319,7 +323,7 @@ export async function quickOpenDlg() {
   let files = [];
   let idx = 0;
   let shown = [];
-  const input = h('input', { type: 'search', class: 'cmdk-input', placeholder: `Open file in ${ctx.state.proj?.name || dir.split('/').pop()}…`, autocomplete: 'off', spellcheck: 'false' });
+  const input = h('input', { type: 'search', class: 'cmdk-input', placeholder: `Open file in ${ctx.selName()}…`, autocomplete: 'off', spellcheck: 'false' });
   const list = h('div', { class: 'cmdk-list', role: 'listbox' }, skel(4));
   const paintSel = () => {
     [...list.children].forEach((c, i) => c.classList.toggle('on', i === idx));

@@ -1,6 +1,7 @@
 // Tabbed window manager, tab bar rendering, persistent session renaming, and hold-to-rename gestures.
 import { ctx } from './ctx.js';
 import { $, I, IS_MAC, busyBtn, fill, h, kbRow, patchKids, stateMark, swatch, toast, withSig } from './helpers.js';
+import { viewChanges } from './motion.js';
 
 // ---------- windows in tabs (021) ----------
 // Every chat, terminal, run and the Inbox is a window in a tab; the first tab is the Overview of the selected project
@@ -103,6 +104,7 @@ export function openTab(t, { activate = true, auto = false } = {}) {
 export function activateTab(key) {
   const next = tabOf(key) || tabs.list[0];
   const prev = curTab();
+  viewChanges(); // 252
   if (ctx.isPhone()) ctx.mobTrack(prev, next); // the tab bar's stacks
   if (prev && prev.key !== next.key) leaveWindow(prev);
   tabs.active = next.key;
@@ -113,7 +115,7 @@ export function activateTab(key) {
   let reload = false;
   // the window's project becomes the selected one (the Overview behind it, the sidebar) – and the bar shows its tabs
   if (next.dir && next.dir !== ctx.state.dir && ctx.state.snap?.projects.some((p) => p.dir === next.dir)) {
-    ctx.state.dir = next.dir;
+    ctx.setDir(next.dir);
     ctx.state.task = null;
     reload = true;
   }
@@ -156,9 +158,11 @@ export function showWindow(t) {
   else if (t.type === 'chat' || t.type === 'ext') ctx.showChat(t);
   else if (t.type === 'term') ctx.showTerm(t);
   else if (t.type === 'run') {
-    ctx.state.runId = t.runId;
+    // 253: its own head at once, the entry when it comes
+    Object.assign(ctx.state, { runId: t.runId, runDir: t.dir || ctx.state.dir, run: null, runErr: null });
     ctx.state.sig = null; // the same entry again with nothing changed meanwhile: its window was emptied when it was left – draw it
     $('detail').scrollTop = 0;
+    ctx.renderDetail();
   } else if (t.type === 'task') {
     ctx.state.runId = null;
     ctx.state.run = null;
@@ -704,7 +708,7 @@ const isAsst = (t) => (t.type === 'chat' || t.type === 'term') && !!window.zbAss
 const TYPE_IC = { overview: 'folder', inbox: 'inbox', run: 'clock', task: 'clock', file: 'file', diff: 'diff', context: 'robot' };
 export function tabLabel(t) {
   if (t.type === 'all') return 'All projects';
-  if (t.type === 'overview') return ctx.state.proj?.name ? `Overview · ${ctx.state.proj.name}` : 'Overview';
+  if (t.type === 'overview') return ctx.selName() ? `Overview · ${ctx.selName()}` : 'Overview';
   if (t.type === 'inbox') return 'Inbox';
   if (t.type === 'context') return t.dir ? `${t.dir.split('/').pop()} · Context` : 'Global context'; // 070 M2
   if (t.type === 'file' || t.type === 'diff') return `${t.path.split('/').pop()}${t.type === 'diff' ? (t.staged ? ' · staged' : ' · diff') : ''}`;
@@ -815,7 +819,7 @@ export function renderTabbar() {
   const n = tabs.list.filter((t) => !isPinned(t)).length;
   const shown = barTabs();
   const short = !window.zbTabs.allScope(curTab());
-  const sig = JSON.stringify([shown.map((t) => [t.key, t.title, t.agent, liveStateOf(t), ctx.unreadTabs.has(t.key), ctx.isMarkedUnread(t)]), tabs.active, ctx.state.dir, ctx.state.proj?.name]);
+  const sig = JSON.stringify([shown.map((t) => [t.key, t.title, t.agent, liveStateOf(t), ctx.unreadTabs.has(t.key), ctx.isMarkedUnread(t)]), tabs.active, ctx.state.dir, ctx.selName()]);
   if (sig === renderTabbar.sig) return;
   renderTabbar.sig = sig;
   // a tab that did not change stays the same node (patchKids) – one session changing its state does not rebuild
@@ -843,7 +847,7 @@ export function renderTabbar() {
           onauxclick: (e) => e.button === 1 && hideTab(t.key),
           oncontextmenu: (e) => tabContextMenu(e, t),
         },
-        pin && t.type === 'overview' && ctx.state.proj?.name ? h('span', { class: 'sq pin-sq', bg: swatch(ctx.state.proj.name), 'aria-hidden': 'true' }, ctx.state.proj.name.slice(0, 1).toUpperCase()) : tabIcon(t),
+        pin && t.type === 'overview' && ctx.selName() ? h('span', { class: 'sq pin-sq', bg: swatch(ctx.selName()), 'aria-hidden': 'true' }, ctx.selName().slice(0, 1).toUpperCase()) : tabIcon(t),
         pin ? null : h('span', { class: 'tab-lbl' }, short && t.dir && t.dir === ctx.state.dir ? window.zbTabs.shortLabel(label, t.dir) : label),
         // 151 e2: the state dot of every list (working · waiting for you · done unread · sleeping); a read "done" has none
         st && st !== 'idle' && st !== 'open' ? stateMark(st, { dotOnly: true }) : unread ? stateMark('idle', { unread: true, dotOnly: true }) : null,

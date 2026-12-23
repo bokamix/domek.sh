@@ -188,7 +188,7 @@ The desktop app (`domek app`) and the web UI (`domek serve`) share one layout �
   *Nothing waits for you.* shows only once that look answered (*Looking for what waits…* before). Phones and windows
   ≤ 900 px keep the sheet described above. Pure part: `desktop/renderer/app/decisions-model.js`.
 - **Inbox automations** (173 e2): the Inbox has its own **Automations** card (under the Assistant's card, above the
-  timeline) – the same card as a project's Overview: New automation and Edit (the chat), the switch, ▶, the last runs, the
+  timeline): New automation and Edit (the chat), the switch, ▶, the last runs, the
   automation's window and its runs. They run in the Assistant's folder (`~/.domek/assistant`, never listed under
   Projects) by the same scheduler as projects, with the Assistant's `domek-control --all`: they read every project, and
   what they send to a session (send_message, answer, start_session) waits in the Inbox as a draft. Only Claude Code
@@ -207,6 +207,10 @@ The desktop app (`domek app`) and the web UI (`domek serve`) share one layout �
   separate **Needs you** under the Inbox was removed in 241 – the Inbox's list holds what waits). When 2+ AI agents (not shells, not automation runs)
   work in one project folder, the project gets a ⚠ N mark – their edits can overwrite each other. Sessions of
   projects not in the list (under Show more or filtered out) show under **Other active**; Recent starts folded.
+  The mark at the start of a session's row is its state (the word is in the tooltip and read by screen readers): an
+  empty ring = done, a ring with a dot = done and not seen yet, a turning open ring = working, a full amber dot =
+  waiting for you, a moon = sleeping, a crossed ring = no terminal, a small window = open in another window. On top:
+  the project filter with ⌘K, then **All projects** with *search the disk*, *add a folder* (+) and *fold all projects*.
   This is the only layout (the flat **Classic** Active list was removed in 240 e2; an old saved choice is ignored).
   On a phone the tab bar has **Projects** (on top *Needs you* – the Inbox's list with its actions, 241 – then the
   projects; All projects: Needs you · Working now · Done recently), **Inbox** and **New**.
@@ -223,7 +227,7 @@ The desktop app (`domek app`) and the web UI (`domek serve`) share one layout �
   at once and for as long as `Option`/`Alt` is held, so ⌥1, ⌥3, ⌥2 work without letting go; it works in the
   terminal and in text fields too (the digit is not typed), `+` starts a New session. A window whose agent is working glows blue; one waiting for you glows amber.
 - **No automations yet** (217): the Automations card is one sentence and up to 4 examples (`src/appdata/examples.js`; some
-  come from [recipes/](../recipes/README.md)), and on a project's Overview it sits under Sessions. A click on an example
+  come from [recipes/](../recipes/README.md)), and on a project's Overview it always sits under Sessions. A click on an example
   opens the New automation chat with that example as a card – nothing is saved until its **Save** (↵).
   *Review open pull requests* is offered only in a repository with a github.com remote and the `gh` command installed; a
   folder without git gets examples about files. After the first automation is added the card stays in place and moves
@@ -262,15 +266,19 @@ The desktop app (`domek app`) and the web UI (`domek serve`) share one layout �
   outputs, pinned files, the webhook, the folder and the verifier's model are changed in `domek.json` by hand (a plain
   file, [configuration](configuration.md)); `domek add` and the `/domek` skill of an agent still write it too.
   **Duplicate…** (⋯, `D`) is a small dialog: the name and the project of a paused copy.
-- **Overview:** **Automations** (each with its schedule, agent, next run, the last runs as dots – click one to open
-  that run – and Run now, the switch, the name (✎ – the chat) and ⋯ with Edit / Duplicate / Delete), **Sessions** – the project's one
-  list of what ran in it: live sessions on top under **Live now** (also a `claude` open in another terminal, see
-  [install.md](install.md)), under them **Earlier** – the history – with a filter **Sessions / Runs / All** (chats and
+- **Overview:** one flat list. **Sessions** – the project's one
+  list of what ran in it: live sessions on top in bold with their state (also a `claude` open in another terminal, see
+  [install.md](install.md)), under them the history, one line each (its kind and cost are in the tooltip of the time) – with a filter **Sessions / Runs / All** (chats and
   terminals; automation runs; both mixed by time; remembered, Sessions by default) and **Show more** for older rows.
   Runs of `claude -p` started elsewhere (a script, cron) stay folded at its end, grouped by job. A click on an
   automation's row narrows the runs to that automation (*Runs of … only · Show all runs*); sessions stay listed.
+  Then **Automations**, a row each: the state of the last run, the name (a click edits it in the chat), the schedule, the next
+  run, Run now, ⋯ (Edit / Duplicate / Delete) and the switch. A second line shows only when there is something to say – it
+  failed, has a remark, waits for you – with the action that fits. A click on the row opens its window with every run.
+  Under them one line each: **Timeline** (its newest entry; a click unfolds it, remembered on this device),
+  **Suggestions** (check domek) and **Stats**.
   On a phone the live sessions are in the sections on top (*Needs you · Working now · Done recently*), so the Sessions
-  card (under *More*) has no **Live now**, only **Earlier**; an open session those sections leave out (idle for over a
+  list (under *More*) has only the history; an open session those sections leave out (idle for over a
   day, or more than they hold) comes first there, never behind **Show more**.
 - **Side panel** (▥ at the right of the tab bar; the project of the active tab): **Files** – the project's folder
   tree (folders open on a click, `node_modules` only on a click, hidden files dimmed, git marks `M A D R U ?` next to a
@@ -285,8 +293,8 @@ The desktop app (`domek app`) and the web UI (`domek serve`) share one layout �
   or ask the agent.
 - **On a phone** (≤ 600 px): the same in one column – ☰ opens the left column (Inbox and Active on top; By project: Inbox
   and the projects with their sessions; the Projects tab shows the Inbox's list on top as *Needs you*), ⧉ N in the
-  top bar lists the open windows; a window is full screen and ‹ Back / a swipe from the left edge returns to the
-  Overview (the window stays open). **Files** in the top bar opens the side panel as a full-screen view; a file's
+  top bar lists the open windows; a window is full screen and ‹ Back returns to the Overview of its project –
+  opened in the Inbox: to the Inbox (the window stays open). **Files** in the top bar opens the side panel as a full-screen view; a file's
   preview opens over it and ‹ Back returns to the tree.
 - **Links from an agent** (Terminal and Messages): a web address opens in the default browser; the path of an existing
   file (`/…`, `~/…`, `src/…`, also with `:12`) opens its preview, a folder opens in Finder (desktop app). A file outside
@@ -326,7 +334,7 @@ computer from what domek.sh and the agents already keep – no AI calls, no esti
     still counts. Background agents of a session count too, but several at once in one session count once; sessions
     working at the same time add up. Read from the conversation files Claude Code, Hermes Agent, Antigravity and Codex
     keep anyway, so it also covers days before the update. *Sessions open* below is only context: how long the
-    sessions stood open (since their last start). The Overview card shows the same number.
+    sessions stood open (since their last start).
   - *Your rhythm* – at what hours of the day you answer decisions (30 days, the time zone of the computer domek.sh runs
     on) and how many a day (7 days). Needs at least 5 decisions. A decision that went away while domek.sh was not
     running has no known hour and is left out; only the newest 100 closed decisions are kept, and the tile says since
@@ -351,8 +359,17 @@ are counted from (later than 30 days ago when older ones are no longer among the
 numbers and project names – no paths, no titles, no conversations. An empty cell means "not known": also `decisions` of a
 project with none since that later day. A single project's file has its name in the file name. It needs a connection.
 
-A project's Overview has a compact **Stats** card with its 30-day numbers and **Open stats**. On a phone the screen is
+A project's Overview has one **Stats** line (30-day cost, median wait, failed runs) and **Open stats**. On a phone the screen is
 one column; without a connection it shows the last answer it had, marked *Offline*.
+
+## Themes
+
+Settings → General → Appearance: **Auto** (the system's light or dark), **Dark**, **Light**, and three colour presets –
+**Crimson** (black and deep red), **High contrast** (white on pure black, text at least 7:1) and **Slate** (grey-blue,
+softer than black). Also in ⌘K: type *theme* or a preset's name. The choice is kept per device (`zb.theme` in the
+browser's storage), covers the built-in terminal too and changes colours only. The notch stays black – it blends into
+the camera. A new preset: `PRESETS` in `icons.js`, its tokens in `styles/13-palettes.css`, its terminal in
+`XTERM_PRESETS` (`app/terminal.js`); `test/palettes.test.js` checks that they agree and counts the contrast.
 
 ## Notch (macOS)
 

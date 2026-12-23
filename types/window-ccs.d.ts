@@ -195,7 +195,7 @@ export interface WindowCcsApi {
   onShell(fn: (version: string) => void): Unsubscribe;
 
   /** Electron only */
-  setTheme?(mode: 'system' | 'light' | 'dark' | string): Promise<unknown>;
+  setTheme?(mode: 'system' | 'light' | 'dark' | string, bg?: string): Promise<unknown>;
   /** Electron only */
   startDaemon?(): Promise<ActionResult>;
   /** Electron only */

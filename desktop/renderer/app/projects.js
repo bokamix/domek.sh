@@ -151,7 +151,7 @@ function folderDialog(command) {
     if (registered) {
       // already added: open it (saveProject would rewrite its command)
       ctx.closeModal();
-      ctx.state.dir = p;
+      ctx.setDir(p);
       ctx.state.sig = null;
       return ctx.refresh();
     }
@@ -159,7 +159,7 @@ function folderDialog(command) {
     if (!r.ok) return void fill(err, mark('error', r.error));
     ctx.closeModal();
     toast(...(msg || [`✓ folder added: ${short(r.dir)}${keep.input.checked ? ' – automations in its domek.json' : ''}`, 'ok']));
-    ctx.state.dir = r.dir;
+    ctx.setDir(r.dir);
     ctx.state.sig = null;
     ctx.refresh();
   }
@@ -404,7 +404,7 @@ export function projectDialog({ edit, dir, command }) {
     if (!r.ok) return void fill(err, mark('error', r.error));
     ctx.closeModal();
     toast(`✓ ${edit ? 'command saved' : 'folder added'}: ${tilde(r.dir)}`, 'ok');
-    if (!edit) ctx.state.dir = r.dir;
+    if (!edit) ctx.setDir(r.dir);
     ctx.state.sig = null;
     ctx.refresh();
     // the folder has its own domek.json with tasks – show them for approval right away
@@ -431,7 +431,7 @@ export function hideProjectDlg(p) {
     if (offline()) return toast(OFFLINE_TEXT, 'warn');
     const r = await window.ccs.hideProject(p.dir).catch((e) => ({ ok: false, error: e.message }));
     if (!r.ok) return toast(`✗ ${r.error}`, 'err');
-    ctx.state.dir = null;
+    ctx.setDir(null);
     ctx.state.sig = null;
     // one click back – the same entry (approval kept), for a few minutes
     if (r.undo && window.ccs.unhideProject)
@@ -441,7 +441,7 @@ export function hideProjectDlg(p) {
           run: async () => {
             const u = await window.ccs.unhideProject(p.dir).catch((e) => ({ ok: false, error: e.message }));
             if (!u?.ok) return toast(`✗ ${u?.error || 'could not undo'}`, 'err');
-            ctx.state.dir = u.dir || p.dir;
+            ctx.setDir(u.dir || p.dir);
             ctx.state.sig = null;
             ctx.refresh();
           },

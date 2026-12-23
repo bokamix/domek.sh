@@ -1,0 +1,36 @@
+/* ---------- 252: motion (app/motion.js, app/phone-gestures.js) ---------- */
+/* a screen on its way out stays drawn over (or under) the new one until it is gone; it takes no touches */
+.hidden.pane-keep { display: block !important; }
+#chat.hidden.pane-keep, #term.hidden.pane-keep, #rpanel.hidden.pane-keep, #asstPanel.hidden.pane-keep { display: flex !important; }
+.pane-keep { pointer-events: none; }
+@media (max-width: 600px) {
+  /* mid: over the Projects page (39), under the bar at the bottom (50); top: over the bar and the ✨ bubble (55) */
+  #topbar:is(.pane-mid, .pane-top), #main:is(.pane-mid, .pane-top) { position: relative; background: var(--bg); }
+  .pane-mid { z-index: 47 !important; }
+  .pane-top { z-index: 60 !important; }
+  :is(#chat, #term, #detail, #fview, #rpanel).pane-top { box-shadow: -12px 0 32px rgb(0 0 0 / calc(0.35 * var(--sh, 1))); }
+  /* the spring goes a few px past the end: the drawer's own colour is there, not the page */
+  #sidebar { box-shadow: -40px 0 0 var(--side), 8px 0 40px rgb(0 0 0 / calc(0.5 * var(--sh))); }
+}
+#asstPanel.ap-sheet { box-shadow: 0 40px 0 var(--side), 0 -10px 40px rgb(0 0 0 / calc(0.45 * var(--sh, 1))); }
+.ap-scrim.hidden.pane-keep { display: block !important; }
+/* 253: a project / run on its way – an answer that comes at once shows no waiting lines */
+.wait-skel { opacity: 0; animation: wait-in var(--dur-base) linear 150ms forwards; }
+@keyframes wait-in { to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .wait-skel { opacity: 1; animation: none; } }
+.load-err .pv-retry { margin-top: 8px; }
+/* a row that is gone fades at its old place, out of the flow */
+.row-ghost { position: absolute !important; left: 0; top: 0; margin: 0 !important; box-sizing: border-box; pointer-events: none; z-index: 0; }
+
+/* a finger (or the mouse) on something that opens: it gives at once and comes back softly. `scale`, not transform –
+   the rows' own moves use translate. The short delay on touch: a scroll that starts on a row does not make it blink. */
+:is(.proj, .side-row, .tree-sess, .sessrow, .runrow, .nr-row, .ptile, .pilot-row, .cont-row, .win-row, .btn, .mob-tab, .back-btn, .tab, .choice, .menu-btn, .hop-btn, .bf-a) {
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), box-shadow var(--t-med) var(--ease), opacity var(--t-fast), scale var(--dur-slow) var(--ease-out);
+}
+:is(.btn, .mob-tab, .back-btn, .hop-btn, .bf-a):active:not(:disabled) { scale: 0.94; transition-duration: var(--dur-instant); }
+:is(.proj, .side-row, .tree-sess, .sessrow, .runrow, .nr-row, .ptile, .pilot-row, .cont-row, .win-row, .choice):active:not(:has(button:active, a:active, input:active, .switch:active)) { scale: 0.985; transition-duration: var(--dur-instant); }
+@media (pointer: coarse) {
+  :is(.proj, .side-row, .tree-sess, .sessrow, .runrow, .nr-row, .ptile, .pilot-row, .cont-row, .win-row, .choice):active:not(:has(button:active, a:active, input:active, .switch:active)) { scale: 0.975; background-color: var(--sel); transition-delay: 40ms; }
+}
+body.swiping :active { scale: none !important; }
+@media (prefers-reduced-motion: reduce) { :active { scale: none !important; } }

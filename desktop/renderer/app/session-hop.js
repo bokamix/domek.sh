@@ -3,6 +3,7 @@
 // (zbSideTree.hopRows). Hidden on a wide screen and with one session only.
 import { ctx } from './ctx.js';
 import { $, I, fill, h, kbRow, offline, stateMark, toast } from './helpers.js';
+import { viewChanges } from './motion.js';
 
 const T = window.zbSideTree;
 const keyOf = (a) => ctx.tabKey(ctx.tabForActive(a));
@@ -74,16 +75,18 @@ function jump(a, p) {
   if (key === from.key) return;
   const back = T.hopOrigin(ctx.tabOf, from, key, new Set(p.rows.map(keyOf)));
   if (a.assistant) to.title = 'Assistant';
+  const side = Math.sign(p.rows.indexOf(a) - p.i) || 1;
   const t = ctx.openTab(to, { activate: false });
   t.mobFrom = back || undefined;
   t.mobRoot = from.mobRoot || ctx.mob.root;
   ctx.mob.quiet = true; // its way back is set above – mobTrack must not point it at the session left
+  viewChanges(side); // 252: the messages move the way of the arrow
   try {
     ctx.activateTab(t.key);
   } finally {
     ctx.mob.quiet = false;
   }
-  cleanView(t, a);
+  cleanView();
   // the Assistant's current conversation follows the one you stay on, not each one hopped over
   clearTimeout(asstTimer);
   if (a.assistant && window.ccs.assistantOpen) asstTimer = setTimeout(() => settleAssistant(t), 600);
@@ -100,27 +103,10 @@ async function settleAssistant(t) {
     ctx.refresh();
   } catch {}
 }
-/** The view is shared by all sessions: nothing of the previous one stays while this one's messages are on their way. */
-function cleanView(t, a) {
-  // no entrance either: it fades in over the screen behind
+/** No entrance: it fades in over the screen behind (the view itself is this session's already – showTerm, showChat). */
+function cleanView() {
   $('term').classList.remove('win-enter');
   $('chat').classList.remove('win-enter');
-  const title = ctx.plainTitle(a.title);
-  if (t.type === 'term') {
-    const inst = ctx.term;
-    if (inst.id !== t.pty) return;
-    if (!inst.head) ctx.convTitle($('termTitle'), ctx.agentOrShell(a.agent), title);
-    if (inst.msgs === 'text' && inst.mode === 'messages') return; // drawn at once from its own screen
-    const log = $('termMsgs');
-    $('term').classList.remove('working', 'asking');
-    log.classList.remove('as-text');
-    fill(log, ctx.chatSkeleton());
-    if (inst.mode === 'messages' && inst.mEntries?.length) ctx.renderTermMsgs();
-  } else if (t.type === 'chat' && !t.chat?.info) {
-    ctx.renderChat();
-    if (!a.assistant) ctx.convTitle($('chatTitle'), ctx.agentOrShell(a.agent), title);
-    ctx.convState($('chatState'), '');
-  }
 }
 
 // ---------- the list behind the number ----------

@@ -85,7 +85,24 @@
     return rest.length ? rest[rest.length - 1].key : 'overview';
   }
 
-  const v = { inInbox, isGlobal, allScope, scopeOf, visibleTabs, shortLabel, neighbour, nthTab, remember, lastTab, touch, jumpTab };
+  /**
+   * 253: where ‹ Back of the window `t` leads. A window belongs to its project: Back → that project's Overview
+   * ({ project }), whatever it was opened from – the list of projects, All projects, a session of another project, or
+   * nothing known any more (a reload). Two ways out stay as they were: opened in the Inbox → the Inbox; a part of
+   * another window of the project (a file, a run in its automation) → that window. A window of no known project (the
+   * Assistant's, a removed folder): where it was opened from, else null (its tab's start).
+   * tabOf(key) → tab | null, known(dir) → is it a project with an Overview.
+   */
+  function backOf(t, tabOf, known) {
+    if (!t) return null;
+    const from = t.mobFrom && t.mobFrom !== t.key ? tabOf(t.mobFrom) : null;
+    if (from && from.type === 'inbox') return from.key;
+    if (!t.dir || !known(t.dir)) return t.mobFrom === 'projects' ? 'projects' : from ? from.key : null;
+    const part = t.type === 'file' || t.type === 'diff' || (t.type === 'run' && !!from && from.type === 'task');
+    return part && from && from.dir === t.dir ? from.key : { project: t.dir };
+  }
+
+  const v = { backOf, inInbox, isGlobal, allScope, scopeOf, visibleTabs, shortLabel, neighbour, nthTab, remember, lastTab, touch, jumpTab };
   if (typeof module === 'object' && module.exports) module.exports = v;
   root.zbTabs = v;
 })(typeof window !== 'undefined' ? window : globalThis);

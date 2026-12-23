@@ -4,6 +4,7 @@
 // (briefList()) – its rows, the own answer being typed, the Close confirmation and the phone's "More" are its own, so
 // two lists on one page never take each other's nodes.
 import { fingerOn, h, I, offline } from './helpers.js';
+import { listMoves } from './motion.js';
 import { ageWords, bf, clipW, endDot, itemActions, offTitle, ownText, rowText } from './briefing.js';
 import { createHold, holdOrder, movedKeys } from './decisions-model.js';
 
@@ -35,7 +36,7 @@ export function briefList(o = {}) {
     shown: /** @type {any[]|null} */ (null), // the items drawn last
   };
   const hold = listHold();
-  const el = hold.watch(h('ol', { class: 'bf-list' }));
+  const el = hold.watch(h('ol', { class: 'bf-list', 'data-flip': 'bf-list' }));
   const redraw = () => o.changed?.();
 
   function rowNode(it) {
@@ -164,8 +165,10 @@ export function briefList(o = {}) {
       const top = box ? box.getBoundingClientRect().top : 0;
       const anchor = box && el.getBoundingClientRect().top < top ? [...el.children].find((x) => x.getBoundingClientRect().bottom > top && rows.includes(x)) : null;
       const was = anchor?.getBoundingClientRect().top;
-      el.replaceChildren(...rows);
-      if (anchor) box.scrollTop += anchor.getBoundingClientRect().top - was;
+      listMoves(el.closest('#inbox') || el, () => {
+        el.replaceChildren(...rows);
+        if (anchor) box.scrollTop += anchor.getBoundingClientRect().top - was;
+      });
       if (sel && a.isConnected) (a.focus({ preventScroll: true }), a.setSelectionRange?.(...sel));
     }
     for (const k of [...st.nodes.keys()]) if (!items.some((it) => it.key === k)) st.nodes.delete(k);

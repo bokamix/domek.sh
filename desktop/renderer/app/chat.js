@@ -2,6 +2,7 @@
 import { ctx } from './ctx.js';
 import { $, I, cost, fill, h, mark, paintCtx, reduceMotion, tilde, toast } from './helpers.js';
 import { newAutomation } from './new-automation.js';
+import { viewChanges } from './motion.js';
 import { inboxTotalOf } from './briefing.js';
 import { extViaTerminal } from './conversation.js';
 
@@ -12,7 +13,7 @@ export function newMenu(dir = ctx.state.dir) {
 
 // ---------- custom session (Claude Code or Hermes Agent, kept in the history) ----------
 export async function sessionDlg() {
-  if (!ctx.state.proj || ctx.state.proj.missing) return ctx.addFolder();
+  if (!ctx.state.dir || ctx.state.proj?.missing) return ctx.addFolder(); // 253: the project's data may still be on its way
   let info;
   try {
     info = await window.ccs.sessionAgents(ctx.state.dir);
@@ -50,7 +51,7 @@ export async function sessionDlg() {
       'New session',
       [
         // one sentence; the details in its tooltip (the phone sees the choices at once)
-        h('div', { class: 'dim small dlg-note', title: `Folder: ${tilde(ctx.state.dir)}\nEvery session is kept in the history and gets a short summary (Claude haiku) when it ends – not the shell.\nA terminal keeps running when you hide it; without activity it sleeps (Settings → Sessions) and resumes where it was when you open it or send a message. End session ends it for real.` }, `In ${ctx.state.proj?.name || tilde(ctx.state.dir)} · kept in the history, can be continued later.`),
+        h('div', { class: 'dim small dlg-note', title: `Folder: ${tilde(ctx.state.dir)}\nEvery session is kept in the history and gets a short summary (Claude haiku) when it ends – not the shell.\nA terminal keeps running when you hide it; without activity it sleeps (Settings → Sessions) and resumes where it was when you open it or send a message. End session ends it for real.` }, `In ${ctx.selName()} · kept in the history, can be continued later.`),
         items.map(choice),
         termOk ? null : h('div', { class: 'form-err no-term' }, `Sessions need the built-in terminal, not available on this server${ctx.state.web?.terminalError ? ` (${ctx.state.web.terminalError})` : ''}. Install node-pty for domek serve, or use the desktop app.`),
       ],
@@ -124,6 +125,7 @@ export function syncMobNav() {
 const MOB_ROOT = { all: 'projects', overview: 'projects', inbox: 'inbox' };
 export const mob = { root: 'projects', page: false, last: {}, quiet: false };
 export function mobSetPage(on) {
+  viewChanges(); // 252
   mob.page = on;
   document.body.classList.toggle('mob-projects', on);
   if (on) ctx.setDrawer(false);
@@ -147,16 +149,19 @@ function mobInChain(t, key) {
   for (let i = 0, c = t; c && i < 30; i++, c = ctx.tabOf(c.mobFrom)) if (c.key === key) return true;
   return false;
 }
-/** Where ‹ Back of a window goes: the screen it was opened from (a key or 'projects'), else its tab's start. */
+/**
+ * Where ‹ Back of a window goes (253, zbTabs.backOf): the Overview of its project ({ project }), the Inbox or the window
+ * it is a part of (a key); a window of no project: where it was opened from, else its tab's start.
+ */
 export function mobBackTarget(t) {
-  const from = t?.mobFrom;
-  if (from === 'projects' || (from && from !== t.key && ctx.tabOf(from))) return from;
-  return { root: t?.mobRoot || mob.root };
+  const known = (dir) => !!ctx.state.snap?.projects.some((p) => p.dir === dir && !p.pending);
+  return window.zbTabs.backOf(t, ctx.tabOf, known) || { root: t?.mobRoot || mob.root };
 }
 export function mobGo(target) {
   mob.quiet = true;
   try {
-    if (target && typeof target === 'object') mobRootStart(target.root);
+    if (target?.project) goOverview(target.project);
+    else if (target && typeof target === 'object') mobRootStart(target.root);
     else if (target === 'projects') mobRootStart('projects');
     else ctx.activateTab(target);
   } finally {
@@ -165,11 +170,23 @@ export function mobGo(target) {
   syncMobNav();
 }
 export const mobBack = () => mobGo(mobBackTarget(ctx.curTab()));
+/** 253: a project's Overview, whatever is on screen. */
+function goOverview(dir) {
+  const other = dir !== ctx.state.dir;
+  if (other) {
+    ctx.setDir(dir);
+    ctx.state.task = null;
+    $('main').scrollTop = 0;
+  }
+  ctx.activateTab('overview');
+  if (other) ctx.refresh();
+}
 /** The start screen of a tab. */
 function mobRootStart(root) {
   if (root === 'inbox') ctx.openTab({ type: 'inbox', title: 'Inbox' });
   else {
     ctx.activateTab(ctx.state.dir && ctx.tabOf('overview') ? 'overview' : 'all');
+    if (!isPhone()) return; // Esc in a wide window (253): the list of projects is the left column there
     mob.root = 'projects';
     mob.last.projects = 'projects';
     mobSetPage(true);
@@ -357,7 +374,11 @@ export async function showChat(t) {
   ctx.syncSessionOpen();
   if (t.enter || isPhone()) ctx.enterAnim($('chat'));
   t.enter = false;
-  if (C.entries.length || C.info) renderChat();
+  renderChat(); // 253: also with nothing here yet – the head, the notes and the bar were the last chat's
+  if (!C.info && !window.zbAssistant?.isDir(t.dir)) {
+    ctx.convTitle($('chatTitle'), ctx.agentOrShell(t.agent), ctx.plainTitle(t.title) || 'Session');
+    ctx.convState($('chatState'), '');
+  }
   if (C.scroll != null) $('chatLog').scrollTop = C.scroll;
   else $('chatLog')._stick = true;
   if (!coarse()) $('chatInput').focus();

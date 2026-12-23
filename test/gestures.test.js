@@ -147,11 +147,41 @@ test('074: the drawer follows the finger 1:1 and settles in the motion tokens', 
   assert.equal(g.drawerPos(-1, -11, 300, -11), 300);
   assert.equal(g.drawerPos(-1, -111, 300, -11), 200);
   assert.equal(g.drawerPos(-1, -500, 300, -11), 0);
-  // settling: the rest of --dur-slow for the rest of the way, a flick no slower than itself, within [fast, slow]
-  assert.equal(g.settleMs(300, 300, 0, 120, 260), 260);
-  assert.equal(g.settleMs(150, 300, 0, 120, 260), 130);
-  assert.equal(g.settleMs(10, 300, 0, 120, 260), 120);
-  assert.equal(g.settleMs(250, 300, 2, 120, 260), 125);
-  assert.equal(g.settleMs(250, 300, -2, 120, 260), 217);
-  assert.equal(g.settleMs(250, 300, 0, 0, 0), 0, 'reduced motion: no time');
+});
+
+test('252: letting go – a spring that goes on at the finger’s speed, ends exactly on the target, never far past it', () => {
+  const STEP = 1000 / 120;
+  for (const [from, to] of [[120, 335], [120, 0], [335, 0], [10, 335], [320, 335], [190, 812]]) {
+    for (const v of [-9, -2, -0.4, 0, 0.4, 2, 9]) {
+      const s = g.spring(from, to, v);
+      const tag = `${from} → ${to} at ${v}`;
+      assert.equal(s.pos[0], from, tag);
+      assert.equal(s.pos.at(-1), to, tag);
+      assert.ok(s.ms > 0 && s.ms <= 470, `${tag}: ${s.ms} ms`);
+      assert.equal(Math.round((s.pos.length - 1) * STEP), s.ms, `${tag}: even frames`);
+      const past = Math.max(...s.pos.map((x) => (from < to ? x - to : to - x)));
+      assert.ok(past <= 24, `${tag}: ${past} px past the target`);
+      assert.ok(Math.abs(s.pos.at(-2) - to) < 1.5, `${tag}: no jump at the end`);
+      // the first frame moves about as far as the finger did in that time (a flick faster than 4 px/ms counts as 4)
+      const cap = Math.max(-4, Math.min(4, v));
+      const x1 = s.pos[1] - from;
+      if (Math.abs(to - from) > 100) assert.ok(Math.abs(x1 - cap * STEP) < 0.0004 * Math.abs(to - from) * STEP * STEP + 4, `${tag}: first frame ${x1}`);
+    }
+  }
+  assert.equal(g.spring(300, 300, 0).ms, 0, 'already there');
+  assert.equal(g.spring(0, 300, NaN).pos.at(-1), 300);
+  // a quicker flick towards the target gets there no later
+  const reach = (v) => g.spring(100, 335, v).pos.findIndex((x) => x >= 330);
+  assert.ok(reach(2) < reach(0));
+});
+
+test('252: a finger that stopped before it let go throws nothing; past the end the drag gives less and less', () => {
+  const tr = g.tracker();
+  for (let i = 0; i <= 10; i++) tr.add(i * 20, i * 10);
+  assert.equal(tr.velocity(), 2);
+  assert.equal(tr.release(110), 2, 'let go right after the last move');
+  assert.equal(tr.release(400), 0, 'let go 300 ms later');
+  assert.equal(g.rubber(-5), 0);
+  assert.equal(g.rubber(0), 0);
+  assert.ok(g.rubber(10) < 10 && g.rubber(40) > g.rubber(10) && g.rubber(4000) <= 28);
 });

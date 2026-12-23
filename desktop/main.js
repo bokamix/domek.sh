@@ -354,15 +354,19 @@ const FORCED_THEME = ['dark', 'light'].includes(envVar('APP_THEME')) ? envVar('A
 const themeFile = () => path.join(app.getPath('userData'), 'theme.json');
 function savedTheme() {
   try {
-    const m = JSON.parse(fs.readFileSync(themeFile(), 'utf8')).theme;
-    return ['dark', 'light', 'auto'].includes(m) ? m : 'auto';
+    const { theme, bg } = JSON.parse(fs.readFileSync(themeFile(), 'utf8'));
+    return { theme: ['dark', 'light', 'auto'].includes(theme) ? theme : 'auto', bg: hexBg(bg) };
   } catch {
-    return 'auto';
+    return { theme: 'auto', bg: null };
   }
 }
-function applyTheme(mode) {
-  nativeTheme.themeSource = FORCED_THEME || (mode === 'dark' || mode === 'light' ? mode : 'system');
-  return THEME_BG[nativeTheme.shouldUseDarkColors ? 'dark' : 'light'];
+/** The background of a colour preset (250) – only a plain #rrggbb; null = the one of light / dark. */
+function hexBg(v) {
+  return typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : null;
+}
+function applyTheme({ theme, bg }) {
+  nativeTheme.themeSource = FORCED_THEME || (theme === 'dark' || theme === 'light' ? theme : 'system');
+  return (!FORCED_THEME && bg) || THEME_BG[nativeTheme.shouldUseDarkColors ? 'dark' : 'light'];
 }
 
 function createWindow() {
@@ -458,13 +462,14 @@ function wireIpc() {
   const onTask = (fn) => (e, dir, ...rest) => (known(dir) ? fn(e, dir, ...rest) : data.isAssistantDir(dir) ? fn(e, data.homeKey(), ...rest) : notKnown);
 
   handle('ccs:initial', () => ({ select, screenshot: !!SHOT }));
-  handle('ccs:setTheme', (_e, mode) => {
+  handle('ccs:setTheme', (_e, mode, presetBg) => {
     const m = ['dark', 'light'].includes(mode) ? mode : 'auto';
-    const bg = applyTheme(m);
-    win?.setBackgroundColor(bg);
-    if (m !== savedTheme()) {
+    const next = { theme: m, bg: hexBg(presetBg) };
+    win?.setBackgroundColor(applyTheme(next));
+    const old = savedTheme();
+    if (m !== old.theme || next.bg !== old.bg) {
       try {
-        fs.writeFileSync(themeFile(), JSON.stringify({ theme: m }));
+        fs.writeFileSync(themeFile(), JSON.stringify(next.bg ? next : { theme: m }));
       } catch {}
     }
     return { ok: true, theme: m, dark: nativeTheme.shouldUseDarkColors };

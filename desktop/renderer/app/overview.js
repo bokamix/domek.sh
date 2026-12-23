@@ -1,7 +1,7 @@
 // Project Overview main panel, project journal, Timeline/What's new/Usage/Assistant glue, and check domek.
 import { ctx } from './ctx.js';
-import { automationsPlace } from './automation-place.js';
-import { $, I, OFFLINE_TEXT, act, calmGone, calmPill, calmRows, cost, errShort, fill, h, humanError, isSessionRow, kbRow, keep, mark, noteScroll, offline, outInfo, patchKids, reduceMotion, runDur, stateMark, swatch, tilde, toast, withSig } from './helpers.js';
+import { $, I, OFFLINE_TEXT, act, calmGone, calmPill, calmRows, cost, errShort, fill, h, humanError, isSessionRow, kbRow, keep, loadError, mark, noteScroll, offline, outInfo, patchKids, reduceMotion, runDur, skel, stateMark, swatch, tilde, toast, withSig } from './helpers.js';
+import { mainDrawn } from './motion.js'; // 252
 import { prReviewCard } from './pr-review.js'; // 220
 
 // ---------- 244: the project's Sessions list – its own filter (All projects → Recent activity keeps the shared one) ----------
@@ -32,11 +32,72 @@ function setSessFilter(k) {
 }
 
 // ---------- main panel ----------
-let autosPlace = null; // 217: where Automations stands in the project on the screen
-/** The Overview comes back on the screen (another window was shown): the cards take their usual order at once. */
+// 251: the Overview is one flat list – Sessions, Automations, then one line each for the Timeline, Suggestions and Stats.
+// The Timeline is folded to its newest entry; open / folded is remembered on this device.
+const TL_OPEN_KEY = 'zb.overview.timeline';
+function timelineOpen() {
+  try {
+    return localStorage.getItem(TL_OPEN_KEY) === '1';
+  } catch {
+    return !!ctx.state.tlOpen;
+  }
+}
+function setTimelineOpen(on) {
+  ctx.state.tlOpen = !!on;
+  try {
+    localStorage.setItem(TL_OPEN_KEY, on ? '1' : '0');
+  } catch {}
+}
+/** The first line of a folded part: a chevron, its name, one quiet sentence. */
+const foldHead = (name, ...rest) => h('summary', { class: 'card-title' }, h('span', { class: 'ov-chev', 'aria-hidden': 'true' }, I('chevron-right', 13)), h('span', { class: 'ov-name' }, name), ...rest);
+function timelineFold(p) {
+  const j = p.journal;
+  const last = j?.entries?.[0];
+  const say = !j?.enabled ? 'off for this project' : j.running || ctx.state.journalBusy === p.dir ? 'writing a new entry…' : ['running', 'queued'].includes(j.backfill?.state) ? 'building history…' : last ? last.title || 'Journal entry' : 'nothing yet';
+  const open = timelineOpen();
+  // the Timeline's own node lives in this slot and never leaves the page on a refresh (mountTimeline)
+  const slot = h('div', { class: 'tl-slot', 'data-keep': 'tl-slot' });
+  slot.zbSig = `tl-slot|${p.dir}`;
+  return h(
+    'details',
+    {
+      class: 'card ov-timeline',
+      'data-patch': 'ov-timeline',
+      open,
+      ontoggle: (e) => {
+        if (e.target.open === timelineOpen()) return; // patchKids set it to what is stored – not the user
+        setTimelineOpen(e.target.open);
+        renderMain();
+      },
+    },
+    keep(
+      foldHead('Timeline', h('span', { class: 'ov-say' }, say), j?.lastError && !j.running ? h('span', { class: 'chip warn rv-failed', title: j.lastError.message }, 'last entry failed') : null, last ? h('span', { class: 'ov-when', title: journalRange(last), 'data-rel': last.at }) : null),
+      'tl-head',
+    ),
+    slot,
+  );
+}
+/** The Timeline is built (and asks the server) only while it is open. */
+function mountTimeline(main, p) {
+  const slot = main.querySelector('.ov-timeline[open] > .tl-slot');
+  if (!slot) return;
+  const node = window.zbTimeline.view(p);
+  if (node.parentNode !== slot) slot.replaceChildren(node);
+}
+/** The Overview comes on the screen, or another project's: drawn at once, not at the next refresh. */
 export function overviewShown() {
-  autosPlace = null;
-  if (ctx.state.snap && ctx.state.proj && ctx.state.proj.dir === ctx.state.dir) renderMain();
+  if (ctx.state.snap) renderMain();
+}
+/** 253: the selected project before its data is here – its name at once, then lines that wait or why it does not come. */
+function projWaits(main) {
+  const { dir, projErr } = ctx.state;
+  const name = ctx.selName();
+  fill(
+    main,
+    h('div', { class: 'proj-head compact' }, h('div', { class: 'ph-row' }, h('span', { class: 'sq big', bg: swatch(name) }, name.slice(0, 1).toUpperCase()), h('div', { class: 'ph-name' }, h('h1', { title: `${name}\n${dir}` }, name), h('div', { class: 'dim small ph-path' }, h('span', { class: 'mono ph-dir' }, tilde(dir)))))),
+    projErr ? loadError(projErr) : skel(7, 'wait-skel'),
+  );
+  mainDrawn(dir, true);
 }
 export function renderMain() {
   const main = $('main');
@@ -44,8 +105,9 @@ export function renderMain() {
   if (!ctx.state.snap.projects.length) {
     return fill(main, ctx.emptyHome());
   }
-  if (!p) return fill(main);
+  if (!p) return ctx.state.dir ? projWaits(main) : fill(main);
   if (p.missing) {
+    mainDrawn(p.dir);
     return fill(
       main,
       h(
@@ -78,11 +140,12 @@ export function renderMain() {
   // 151: what the header's handlers use of the project (projMoreBtn, mainAgentItems, hideProjectDlg) – not its runs or
   // the automations' states, which move all the time (the schedule's state shows in the HTML)
   keep(head, 'proj-head', p.dir, p.name, p.command, p.commandOk, p.mainAgent, p.enabled, p.lock, p.owner, p.isOwner, p.configLocation, p.schedules.length);
-  const banner = p.configError ? keep(h('div', { class: 'banner err' }, h('b', {}, mark('error', 'domek.json cannot be read')), h('div', { class: 'mono small' }, p.configError), h('div', { class: 'small dim' }, p.schedules.length ? 'Showing the last valid version of the file.' : 'Fix the file – the list will reload automatically.')), 'banner') : null;
+  const old = ctx.state.projErr ? keep(loadError(ctx.state.projErr), 'load-err', ctx.state.projErr.text) : null; // 253: the last answer, and why there is no newer one
+  const cfgErr = p.configError ? keep(h('div', { class: 'banner err' }, h('b', {}, mark('error', 'domek.json cannot be read')), h('div', { class: 'mono small' }, p.configError), h('div', { class: 'small dim' }, p.schedules.length ? 'Showing the last valid version of the file.' : 'Fix the file – the list will reload automatically.')), 'banner') : null;
+  const banner = [old, cfgErr];
 
   // ----- Automations: what the scheduler runs, each with its own last runs as dots -----
   const tasks = ctx.automationsCard(p);
-  autosPlace = automationsPlace(autosPlace, { dir: p.dir, count: p.schedules.length });
 
   // ----- 244: Sessions – the project's one list of what ran here: live sessions on top, under them the history of
   // sessions and automation runs with a filter, "Show more" for older ones. It replaces the Sessions card + the folded
@@ -100,7 +163,7 @@ export function renderMain() {
   // row, never behind "Show more" (e3: zbPilot.sessionCard in project-split.js – pure)
   const phone = ctx.isPhone();
   const pilot = phone ? ctx.pilotSections(main, p.dir, p.runs.map((r) => (r.dir ? r : { ...r, dir: p.dir }))) : null;
-  const SESS_N = window.zbTimeline ? 8 : 12; // 169 e2: compact – the Timeline under it tells the rest
+  const SESS_N = 8; // 251: sessions and automations fit one screen
   const { live: liveS, rest: shownRest, total, left, cap, openAbove } = window.zbPilot.sessionCard({ runs: p.runs, isSession: isSessionRow, isLive: liveOf, filter, taskId: task?.id, above: pilot?.liveIds, size: SESS_N, more: (Number(ctx.state.sessMore) || 0) * SESS_MORE });
   const subHead = (text, cls = '') => withSig(h('div', { class: `sess-sub${cls ? ` ${cls}` : ''}`, role: 'heading', 'aria-level': '3', 'data-keep': `sub:${cls}` }, text));
   // 151 e2: scrolled (or a finger down) – a row keeps its slot, also across "Live now" / "Earlier"; new ones wait
@@ -127,8 +190,9 @@ export function renderMain() {
     // 063 E (P3-12): nothing yet – the title line alone, the explanation under the "i"
     withSig(h('div', { class: 'card-title', 'data-keep': 'title' }, I('chat'), 'Sessions', anything ? (total || !openAbove ? h('span', { class: 'dim' }, ` ${total}`) : null) : h('span', { class: 'dim card-empty-line' }, 'none yet', infoTip('Chats, terminal sessions and automation runs in this folder show up here – also the sessions started outside domek.sh. New session (t) starts one.')), h('span', { class: 'spacer' }), filterBar), filter, anything, total, openAbove),
     task && filter !== 'sessions' ? withSig(h('div', { class: 'sess-only small dim', 'data-keep': 'only' }, `Runs of ${task.name} only · `, h('button', { type: 'button', class: 'linkish', onclick: () => ctx.selectTask(task.id) }, 'Show all runs')), task.id, task.name) : null,
-    liveRowsC.length ? [subHead(`Live now · ${liveRowsC.length}`, 'live'), liveRowsC.map(calmSessRow)] : null,
-    (phone || liveRowsC.length) && restRowsC.length ? subHead('Earlier') : null,
+    // 251: the states in the rows say what is live – these two are for screen readers
+    liveRowsC.length ? [subHead(`Live now · ${liveRowsC.length}`, 'live sr-only'), liveRowsC.map(calmSessRow)] : null,
+    (phone || liveRowsC.length) && restRowsC.length ? subHead('Earlier', 'sr-only') : null,
     restRowsC.map(calmSessRow),
     anything && !liveRowsC.length && !restRowsC.length ? withSig(h('div', { class: 'none', 'data-keep': 'none' }, filter === 'scheduled' ? 'No automation runs yet.' : openAbove ? 'No earlier sessions – the open ones are at the top.' : filter === 'sessions' ? 'No sessions in this folder yet.' : 'Nothing has run yet.'), filter, openAbove) : null,
     left > 0 || ctx.state.sessMore
@@ -145,24 +209,23 @@ export function renderMain() {
       : null,
     bgRuns.length ? ctx.elsewhereGroup(bgRuns, liveOf) : null,
   );
-  // 063 E (P2-1): what you run first – Automations, Sessions; then what happened (the Timeline / Recently) and the
-  // folded Suggestions
+  // 251: what is going on first – Sessions, then Automations; what happened, what to improve and the numbers are one
+  // line each under them
   // patched, not replaced – the session rows that did not change stay the same nodes (scroll, glow, finger)
   // 145: the scroll log (Diagnostics) gets a line when a re-render moved #main or changed its height
   const before = { top: main.scrollTop, h: main.scrollHeight };
   // 151: every card keyed or patched inside – a refresh replaces only what changed
-  // 169 e2: the project's Timeline is the main part of the Overview, under what you run (desktop/renderer/timeline.js –
-  // the same node every render: it keeps its pages, opened entries and scroll); without it the old "Recently" card
-  const timeline = window.zbTimeline ? window.zbTimeline.view(p) : keep(journalCard(p), 'journal', p.dir, p.journal, ctx.state.journalBusy === p.dir);
+  // 169 e2: the project's Timeline (desktop/renderer/timeline.js – the same node every render: it keeps its pages,
+  // opened entries and scroll), folded (251); without it the old "Recently" card
+  const timeline = window.zbTimeline ? timelineFold(p) : keep(journalCard(p), 'journal', p.dir, p.journal, ctx.state.journalBusy === p.dir);
   const review = keep(reviewCard(p), 'review', p.dir, p.review, p.mainAgent, ctx.state.reviewBusy);
   const prs = prReviewCard(p); // 220: pull requests waiting for your review – only while there are any
   const stats = window.zbUsage?.card ? window.zbUsage.card(p.dir) : null; // 246: the project's numbers, one compact card
-  // 217: a project without automations starts with its sessions – the small Automations card goes under them
-  const [runA, runB] = autosPlace.first ? [tasks, sessions] : [sessions, tasks];
   // 152: the phone – the project's three sections on top, every card (nothing dropped) under More
-  if (phone) patchKids(main, [head, banner, prs, pilot, ctx.pilotMore('proj', ctx.learnHint(), runA, runB, stats, review), timeline]);
-  // 169 e2: the Timeline right under what you run – Suggestions (folded, one line) after it
-  else patchKids(main, [head, banner, ctx.learnHint(), prs, runA, runB, stats, timeline, review]);
+  if (phone) patchKids(main, [head, banner, prs, pilot, ctx.pilotMore('proj', sessions, tasks, review, stats, ctx.learnHint()), timeline]);
+  else patchKids(main, [head, banner, prs, sessions, tasks, timeline, review, stats, ctx.learnHint()]);
+  mainDrawn(p.dir);
+  mountTimeline(main, p);
   ctx.tickTimes(main);
   if (main.scrollTop !== before.top || (before.top && main.scrollHeight !== before.h)) noteScroll('main-render', { from: Math.round(before.top), to: Math.round(main.scrollTop), h0: before.h, h: main.scrollHeight });
   // 069 I: an automation selected on a phone – its runs (in Sessions) are below the fold: bring them into view
@@ -287,10 +350,12 @@ function journalCard(p) {
   );
 }
 // ---------- 169: the Timeline view (desktop/renderer/timeline.js) – app.js gives it its helpers and opens / closes it ----------
-/** 169 e2: the Timeline is part of the Overview – ⋯ → Timeline scrolls to it. */
+/** 169 e2: the Timeline is part of the Overview – ⋯ → Timeline unfolds it and scrolls to it. */
 export function openTimeline(dir) {
   if (ctx.state.dir !== dir) return;
-  const el = $('main').querySelector('.ptl');
+  setTimelineOpen(true);
+  renderMain();
+  const el = $('main').querySelector('.ov-timeline');
   if (!el) return;
   noteScroll('main-into-view', { by: 'timeline' });
   el.scrollIntoView({ block: 'start', behavior: reduceMotion() ? 'auto' : 'smooth' });
@@ -566,7 +631,7 @@ function reviewCard(p) {
   const about = `Check domek asks ${ctx.AGENT_NAMES[agent]} where the agents made mistakes in this project and what to improve – instructions, automations, permissions, skills. Read-only; you apply what you like.${v.lastDone ? ' A new review looks only at what is new since the last one.' : ''}`;
   // 063 E (P3-12): nothing to show – one line (the explanation under the "i"); a review in progress says so in it
   if (!props.length && !failed && !v.dismissed?.length) {
-    return h('div', { class: 'card review rv-empty' }, h('div', { class: 'card-title' }, I('bulb'), 'Suggestions', h('span', { class: 'dim card-empty-line' }, running ? `${ctx.AGENT_NAMES[agent]} is reviewing (read-only)…` : v.lastDone ? 'none open' : 'no review yet', running ? null : infoTip(about)), metaNode, h('span', { class: 'spacer' }), btn));
+    return h('div', { class: 'card review rv-empty' }, h('div', { class: 'card-title' }, h('span', { class: 'ov-chev', 'aria-hidden': 'true' }, I('bulb', 13)), h('span', { class: 'ov-name' }, 'Suggestions'), h('span', { class: 'dim card-empty-line' }, running ? `${ctx.AGENT_NAMES[agent]} is reviewing (read-only)…` : v.lastDone ? 'none open' : 'no review yet', running ? null : infoTip(about)), metaNode, h('span', { class: 'spacer' }), btn));
   }
   // 063 E (P2-1): folded to its title line ("Suggestions 3 … Show") – the proposals only when you open it
   const open = !!ctx.state.rvOpen?.has(p.dir);
@@ -574,7 +639,8 @@ function reviewCard(p) {
   const node = h(
     'details',
     { class: 'card review', open, ontoggle: (e) => ((ctx.state.rvOpen ||= new Set()), e.target.open ? ctx.state.rvOpen.add(p.dir) : ctx.state.rvOpen.delete(p.dir)) },
-    h('summary', { class: 'card-title' }, I('bulb'), 'Suggestions', props.length ? h('span', { class: 'dim' }, ` ${props.length}`) : null, failed ? h('span', { class: 'chip warn rv-failed', title: last.error || 'no result' }, 'last review failed') : null, stop(metaNode), h('span', { class: 'spacer' }), h('span', { class: 'rv-fold', 'aria-hidden': 'true' }, h('span', { class: 'rv-show' }, 'Show'), h('span', { class: 'rv-hide' }, 'Hide')), stop(btn)),
+    foldHead('Suggestions', props.length ? h('span', { class: 'dim ov-n' }, String(props.length)) : null, failed ? h('span', { class: 'chip warn rv-failed', title: last.error || 'no result' }, 'last review failed') : null, h('span', { class: 'ov-say' }, props[0]?.title || (running ? 'reviewing…' : 'none open')), stop(btn)),
+    metaNode ? h('div', { class: 'rv-meta' }, 'Last review ', metaNode) : null,
     failed ? h('div', { class: 'jl-err small' }, mark('warning', `The last review failed: ${last.error || 'no result'}`)) : null,
     v.lastDone?.summary ? h('div', { class: 'rv-summary' }, v.lastDone.summary) : null,
     props.length
@@ -705,7 +771,7 @@ export function histRow(r, dir, { chip = false } = {}) {
       h('span', { class: 'stype', title: kTitle }, I(kIc, 12), kTxt),
       live
         ? h('span', { class: 'swhen' }, stateMark(waiting ? 'waiting' : ext && r.open && !r.working ? 'idle' : 'working', { title: waiting ? null : ext ? ctx.outsideTip(r) : run ? 'working – the run is in progress' : null }))
-        : h('span', { class: 'swhen', title: `${ext ? 'Last activity' : 'Started'} ${ctx.fullDate(at)}${took ? ` · took ${took}` : ''}`, 'data-rel': at || '', 'data-rel-alt': r.when || null }),
+        : h('span', { class: 'swhen', title: `${kTxt} · ${ext ? 'last activity' : 'started'} ${ctx.fullDate(at)}${took ? ` · took ${took}` : ''}${num ? ` · ${num}` : ''}`, 'data-rel': at || '', 'data-rel-alt': r.when || null }),
       h('span', { class: 'snum', title: r.costUsd != null ? 'Cost' : r.messages != null ? 'Messages in this session' : null }, num),
     ),
   ), dir, chip, live && ext ? { ...r, lastAt: null } : r)); // its time filled after withSig // 151: kept by patchKids while it does not change

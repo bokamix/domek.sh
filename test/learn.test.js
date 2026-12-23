@@ -203,7 +203,7 @@ test('e2: learnStamp follows learn.json; learnMark tells the Hub (every page ref
 
 test('e2: the page – hint on Overview too, fast reload on learnAt, Review / ⌘K signals, Voice only when there, theme colours', () => {
   const app = readRendererApp();
-  assert.match(app, /patchKids\(main, \[head, banner, (?:ctx\.)?learnHint\(\), prs, runA/, 'Next to learn on the Overview');
+  assert.match(app, /patchKids\(main, \[head, banner, prs, sessions, tasks, [^\]]*(?:ctx\.)?learnHint\(\)\]/, 'Next to learn on the Overview');
   assert.match(app, /(?:ctx\.)?learnLoad\(learnAt !== (?:ctx\.)?learnV\.mt\)/, 'a new learnAt forces the reload');
   assert.match(app, /action === 'apply' \|\| action === 'dismiss'\)\) (?:ctx\.)?learnAuto\('review'\)/);
   assert.match(app, /function commandPaletteDlg\(\) \{[\s\S]{0,80}(?:ctx\.)?learnAuto\('palette'\)/);

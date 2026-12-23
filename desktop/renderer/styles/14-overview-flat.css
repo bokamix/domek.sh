@@ -1,0 +1,131 @@
+/* ---------- 251: the project's Overview as one flat list ----------
+   No cards, frames or shadows: a heading, then rows of one line – state · name · quiet details · time. A second line only
+   when it says something. Only under #main: the Inbox (its automations and timeline) and All projects keep their cards.
+   One grid for every row: a 20 px mark, the name, the rest at the right edge. Colours only from the tokens. */
+#main {
+  --ov-pad: 8px;
+  --ov-mark: 20px;
+  --ov-gap: 12px;
+}
+#main .card { background: none; border: 0; border-radius: 0; box-shadow: none; overflow: visible; margin-bottom: 22px; }
+#main .card > .card-title, #main .card > summary.card-title { min-height: 36px; padding: 0 var(--ov-pad); gap: 8px; border: 0; font-size: var(--fs-lg); font-weight: 650; }
+#main .card > .card-title > .ico:first-child { display: none; }
+#main .card > .card-title .dim { font-weight: 400; font-size: var(--fs-sm); }
+#main .card > .card-title .btn, #main .rv-start { font-size: var(--fs-sm); font-weight: 500; color: var(--dim); }
+@media (hover: hover) { #main .card > .card-title .btn:hover { color: var(--text); } }
+
+#main #newTask { padding-right: 0; border: 0; }
+
+/* the filter of Sessions: three words, no box */
+#main .hist-filter { background: none; padding: 0; gap: 4px; }
+#main .hist-filter button { color: var(--faint); font-weight: 500; }
+#main .hist-filter button.on { background: none; box-shadow: none; color: var(--text); font-weight: 600; }
+@media (hover: hover) { #main .hist-filter button:hover { color: var(--text); } }
+
+/* ---- sessions ---- */
+#main .sessrow { flex-wrap: nowrap; gap: var(--ov-gap); min-height: 34px; padding: 5px var(--ov-pad); margin: 0; border: 0; border-radius: var(--r1); }
+#main .sessrow.live, #main .sessrow.glow-waiting { background: none; animation: none; box-shadow: none; } /* the state is a word in its colour */
+@media (hover: hover) { #main .sessrow:hover, #main .sessrow.live:hover { background: var(--hover); } }
+#main .sessrow > .agent-ic { width: var(--ov-mark); height: var(--ov-mark); font-size: 10px; border-radius: 6px; margin: 0; flex: none; }
+#main .sessrow .smain { flex: 1 1 0; }
+#main .sessrow .sname { font-size: var(--fs-md); font-weight: 450; }
+#main .sessrow.live .sname { font-weight: 650; }
+/* what it did: under a live session and a run – an older session is its title */
+#main .sessrow .ssum { -webkit-line-clamp: 1; margin-top: 0; font-size: var(--fs-sm); }
+#main .sessrow:not(.live):not(.run) .ssum { display: none; }
+#main .smeta { display: flex; flex: none; padding: 0; gap: 0; }
+#main .smeta .stype, #main .smeta .snum { display: none; } /* in the time's tooltip */
+#main .smeta .swhen { font-size: var(--fs-sm); }
+#main .sessions .more-row { padding-left: calc(var(--ov-pad) + var(--ov-mark) + var(--ov-gap)); }
+#main .more-btn { margin: 2px 0 0; padding: 0; color: var(--dim); border: 0; background: none; }
+#main .sessions .more-row .more-btn + .more-btn { margin-left: 16px; }
+@media (hover: hover) { #main .more-btn:hover { color: var(--text); } }
+#main .sess-only, #main .none { padding: 4px var(--ov-pad); }
+
+/* ---- automations ---- */
+#main .card.automations .task {
+  display: grid; grid-template-areas: none;
+  grid-template-columns: var(--ov-mark) minmax(0, 1fr) auto auto auto;
+  align-items: center; gap: 0 var(--ov-gap);
+  min-height: 34px; padding: 5px var(--ov-pad); border: 0; border-radius: var(--r1);
+}
+#main .card.automations .task > * { grid-area: auto; align-self: center; margin: 0; }
+#main .card.automations .task.glow-working { animation: none; box-shadow: none; }
+#main .card.automations .tmain { display: block; min-width: 0; }
+#main .card.automations .tline { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+#main .card.automations .tname { flex: 0 1 auto; min-width: 0; font-size: var(--fs-md); font-weight: 550; }
+#main .card.automations .tmeta { flex: 0 1 auto; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); color: var(--faint); }
+#main .card.automations .tnext { display: block; font-size: var(--fs-sm); color: var(--dim); white-space: nowrap; text-align: right; }
+#main .card.automations .tnext.dim { color: var(--faint); }
+#main .card.automations .tstatus { margin: 0; font-size: var(--fs-sm); }
+#main .card.automations .ts-text { display: block; white-space: nowrap; color: var(--dim); font-weight: 400; }
+#main .card.automations .tsub { margin: 0; font-size: var(--fs-sm); color: var(--dim); display: block; }
+#main .card.automations .tglyph { display: grid; place-items: center; }
+#main .card.automations .tacts { display: flex; flex-wrap: nowrap; gap: 0; }
+#main .card.automations .task .btn.icon { width: 28px; height: 28px; margin: 0; border: 0; color: var(--dim); opacity: 1; }
+@media (hover: hover) { #main .card.automations .task .btn.icon:hover:not(:disabled) { color: var(--text); background: var(--hover); } }
+#main .card.automations .task .btn.icon:disabled { color: var(--faint); opacity: 0.5; }
+
+/* ---- one line each: Timeline · Suggestions · Stats ---- */
+#main .card.ov-timeline, #main .card.review, #main .card.stats-card { margin-bottom: 0; }
+#main .card.review[open], #main .card.ov-timeline[open] { margin-bottom: 18px; }
+#main .card.ov-timeline > summary, #main .card.review > .card-title, #main .stats-card > .card-title { flex-wrap: nowrap; align-items: center; min-height: 36px; padding: 0 var(--ov-pad); gap: 0 var(--ov-gap); font-size: var(--fs-md); font-weight: 550; border-radius: var(--r1); }
+.ov-timeline > summary { cursor: pointer; list-style: none; }
+.ov-timeline > summary::-webkit-details-marker { display: none; }
+@media (hover: hover) { #main .card > summary.card-title:hover { background: var(--hover); } }
+.ov-chev { flex: none; width: var(--ov-mark); display: grid; place-items: center; color: var(--faint); transition: transform var(--dur-fast) var(--ease-out); }
+[open] > summary > .ov-chev { transform: rotate(90deg); }
+.ov-name { flex: none; }
+.ov-say { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); font-weight: 400; color: var(--dim); }
+.ov-when { flex: none; font-size: var(--fs-sm); font-weight: 400; color: var(--dim); font-variant-numeric: tabular-nums; }
+[open] > summary > .ov-say { visibility: hidden; } /* the same words are right under it */
+.stats-card .st-card-sub { flex: 1 1 0; min-width: 0; display: flex; }
+.stats-card .st-v { display: inline-flex; font-size: inherit; font-weight: 500; }
+.stats-card .st-v > span { color: inherit; font-weight: inherit; }
+#main .card > .card-title .btn.tiny { flex: none; padding: 0; border: 0; background: none; }
+#main .card.review > .card-title > .card-empty-line { margin-left: 0; }
+
+/* opened */
+#main .card.review > .card-title > .rv-sub { order: 0; flex: 0 1 auto; min-width: 0; margin: 0 auto 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#main .card.review > .card-title > .card-empty-line { flex: none; }
+#main .rv-meta .rv-sub { display: inline; padding: 0; margin: 0; font-size: inherit; }
+.rv-meta { padding: 2px 0 0; font-size: var(--fs-sm); color: var(--faint); }
+#main .card.review > :not(summary, .card-title) { margin-left: calc(var(--ov-pad) + var(--ov-mark) + var(--ov-gap)); }
+#main .rv-summary, #main .rv-item { padding-left: 0; padding-right: 0; }
+#main .ptl { margin-top: 0; }
+#main .tl-top { margin: 0; padding: 4px 0 8px; }
+#main .tl-ic, #main .tl-hgroup h2 { display: none; } /* the fold's own heading says Timeline */
+#main .tl-chips { padding-left: 0; }
+
+/* what is not in every project */
+#main .auto-empty { padding: 0 var(--ov-pad) 4px; }
+#main .pr-row { padding: 6px var(--ov-pad); border: 0; }
+#main .bg-group { border: 0; }
+#main .learn-hint { max-width: none; margin: 14px 0 0; padding: 4px var(--ov-pad); border: 0; border-radius: 0; background: none; }
+
+@media (max-width: 600px) {
+  #main { --ov-pad: 2px; --ov-gap: 10px; }
+  #main .sessrow, #main .card.automations .task { min-height: 44px; }
+  #main .card > .card-title, #main .card > summary.card-title, #main .card.ov-timeline > summary, #main .card.review > .card-title, #main .stats-card > .card-title { min-height: 44px; }
+  #main .card { margin-bottom: 14px; }
+  #main .hist-filter button { min-width: 44px; min-height: 44px; padding: 10px 8px; }
+  #main .task .as-act { padding-block: 14px; margin-block: -14px; } /* a finger's target, the line keeps its height */
+  #main .card > .card-title .btn, #main .more-btn { min-height: 44px; }
+  /* name, next run under it (the schedule itself is in its window), then the sentence over the whole width */
+  #main .card.automations .task { grid-template-columns: var(--ov-mark) minmax(0, 1fr) auto auto; padding: 6px var(--ov-pad); }
+  #main .card.automations .tmain { display: contents; }
+  #main .card.automations .tglyph { grid-area: 1 / 1 / 3 / 2; }
+  #main .card.automations .tline { grid-area: 1 / 2; display: block; align-self: end; }
+  #main .card.automations .task:has(> .tnext:not(:empty)) .tmeta { display: none; }
+  #main .card.automations .tnext { grid-area: 2 / 2; text-align: left; align-self: start; }
+  #main .card.automations .tacts { grid-area: 1 / 3 / 3 / 4; }
+  #main .card.automations .switch { grid-area: 1 / 4 / 3 / 5; }
+  #main .card.automations :is(.tstatus, .tsub) { grid-area: 3 / 2 / 4 / -1; min-width: 0; }
+  /* Needs you · Working now · Done recently: the same flat rows; a finished one is a single line */
+  #main .pilot-row { min-height: 44px; margin: 0; padding: 4px var(--ov-pad); background: none; border: 0; border-radius: var(--r1); }
+  #main .pilot-row:active { background: var(--sel); }
+  #main .pilot-done .pilot-main { flex-direction: row; align-items: center; gap: 10px; }
+  #main .pilot-done .pilot-title { flex: 1 1 0; min-width: 0; font-weight: 450; }
+  #main .pilot-done .pilot-sub { flex: none; }
+  #main .card.automations .task .btn.icon { width: 44px; height: 44px; }
+}

@@ -92,7 +92,7 @@
   function renderBar() {
     const b = document.getElementById('usageBar');
     if (!b || !C) return;
-    const { h, I } = C;
+    const { h } = C;
     if (!window.ccs?.usage || !data) return b.classList.add('hidden');
     b.classList.remove('hidden');
     const t = data.today;
@@ -102,7 +102,7 @@
     if (t.cost.api > 0) parts.push(h('span', { class: 'ub-api' }, fmtUsd(t.cost.api)));
     if (t.cost.plan > 0) parts.push(h('span', { class: 'ub-plan' }, `≈${fmtUsd(t.cost.plan)}`)); // the plan's API equivalent (tooltip, sheet)
     if (t.cost.unknown > 0) parts.push(h('span', { class: 'ub-unk' }, `${fmtUsd(t.cost.unknown)}?`));
-    b.replaceChildren(h('span', { class: 'ic' }, I('usage', 16)), h('span', { class: 'ub-label' }, 'Today'), h('span', { class: 'ub-parts' }, parts));
+    b.replaceChildren(h('span', { class: 'ub-label' }, 'Today'), h('span', { class: 'ub-parts' }, parts));
     const tip = [`Today: ${tok ? `${fmtTokens(t.tokens.input)} in · ${fmtTokens(t.tokens.output)} out` : 'no tokens yet'}`];
     if (t.cost.api > 0) tip.push(`${fmtUsd(t.cost.api)} billed (API)`);
     if (t.cost.plan > 0) tip.push(`≈ ${fmtUsd(t.cost.plan)} API equivalent – covered by your plan`);
@@ -506,37 +506,22 @@
   }
 
   // ---------- the compact Stats card in a project's Overview ----------
+  // 251: one line – the few numbers worth a look; the rest (tokens, working time, trends) is behind "Open stats"
   function cardLine(v) {
     const { h } = C;
     if (!v || v.ok === false) return h('span', { class: 'dim card-empty-line' }, 'could not read');
     const u = v.usage?.d30;
     const bits = [];
-    if (u?.entries) {
-      const tok = totalTokens(u);
-      bits.push(['Tokens · 30 d', tok ? fmtTokens(tok) : 'no data']);
-      const c = costSpans(u.cost, u.noCost);
-      bits.push(['Cost · 30 d', c]);
-    }
-    if (v.waits?.medianMs != null) bits.push(['Waits for you', `${fmtDur(v.waits.medianMs)} median`]);
-    else if (v.waits?.open) bits.push(['Waits for you', `${v.waits.open} now`]);
-    if (v.abandoned?.count) bits.push(['Left alone', String(v.abandoned.count), 'warn']);
-    if (v.runs?.total) bits.push(['Runs failed', `${v.runs.errorPct}%`, v.runs.error ? 'warn' : '']);
-    if (workedMs(v.hours)) bits.push(['Agents worked · 7 d', fmtHours(workedMs(v.hours))]);
+    if (u?.entries) bits.push([costSpans(u.cost, u.noCost), 'in 30 days']);
+    if (v.waits?.medianMs != null) bits.push([fmtDur(v.waits.medianMs), 'median wait for you']);
+    if (v.abandoned?.count) bits.push([String(v.abandoned.count), 'left alone']);
+    if (v.runs?.total) bits.push([`${v.runs.errorPct}%`, 'of runs failed']);
     if (!bits.length) return h('span', { class: 'dim card-empty-line' }, 'nothing in the last 30 days');
-    return h(
-      'div',
-      { class: 'st-card-row' },
-      bits.map(([k, val, cls]) => h('div', { class: `st-kv ${cls || ''}` }, h('span', { class: 'st-k' }, k), h('span', { class: 'st-v' }, val))),
-    );
+    return h('span', { class: 'ov-say st-line' }, bits.map(([val, label], i) => [i ? ' · ' : null, h('span', { class: 'st-v' }, val), ` ${label}`]));
   }
-  /** Numbers under the title; nothing to show → the title line alone says so (like the other empty cards). */
   function fillCard(c, v) {
     c.node.classList.toggle('hidden', statsMissing);
-    const line = cardLine(v);
-    const empty = line.classList.contains('card-empty-line');
-    c.sub.replaceChildren(empty ? line : '');
-    c.body.classList.toggle('hidden', empty);
-    c.body.replaceChildren(empty ? '' : line);
+    c.sub.replaceChildren(cardLine(v));
   }
   /** The project's Stats card – the same node for a folder every render, filled when its numbers arrive. */
   function card(dir) {
@@ -545,9 +530,8 @@
     let c = cards.get(dir);
     if (!c) {
       const sub = h('span', { class: 'st-card-sub' }, h('span', { class: 'dim card-empty-line' }, 'counting…'));
-      const body = h('div', { class: 'st-card-body hidden' });
-      const node = h('div', { class: 'card stats-card', 'data-dir': dir }, h('div', { class: 'card-title' }, I('usage'), 'Stats', sub, h('span', { class: 'spacer' }), h('button', { type: 'button', class: 'btn ghost tiny st-open', title: 'Tokens, cost and how the work goes in this project', onclick: () => open({ project: dir }) }, 'Open stats')), body);
-      c = { node, body, sub, at: 0, busy: false };
+      const node = h('div', { class: 'card stats-card', 'data-dir': dir }, h('div', { class: 'card-title' }, h('span', { class: 'ov-chev', 'aria-hidden': 'true' }, I('usage', 13)), h('span', { class: 'ov-name' }, 'Stats'), sub, h('button', { type: 'button', class: 'btn ghost tiny st-open', title: 'Tokens, cost and how the work goes in this project', onclick: () => open({ project: dir }) }, 'Open stats')));
+      c = { node, sub, at: 0, busy: false };
       cards.set(dir, c);
       const kept = statsCache.get(dir);
       if (kept) fillCard(c, kept.v);

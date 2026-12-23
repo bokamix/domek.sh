@@ -1,6 +1,6 @@
 // Automation cards, automation tab view, session/run detail panel, run results, and history entry actions.
 import { ctx } from './ctx.js';
-import { $, I, OUT, TRIGGER, act, cost, dur, errBlock, errShort, fill, h, kbRow, outInfo, runDur, stateMark, toast, withSig } from './helpers.js';
+import { $, I, OUT, TRIGGER, act, cost, dur, errBlock, errShort, fill, h, kbRow, loadError, outInfo, runDur, skel, stateMark, toast, withSig } from './helpers.js';
 
 // ---------- 069 I: the automation card – status line, history bar, legend ----------
 // One entry of the bar: a glyph + word (the tooltip, the legend, screen readers) and a shape (CSS) – colour is never
@@ -95,6 +95,20 @@ export function autoStatus(s, p) {
     h('div', { class: `tstatus tone-${tone}`, title: [text, last?.error && errShort(last.error) !== last.error ? `Details: ${last.error}` : last?.error, last?.note].filter((x, i, all) => x && !all.slice(0, i).some((y) => y && y.includes(x))).join('\n') }, h('span', { class: 'ts-glyph', 'aria-hidden': 'true' }, glyph), h('span', { class: 'ts-text' }, text), action),
     sub ? h('div', { class: `tsub${trend ? ' tsub-trend' : ' tsub-good'}`, title: sub }, sub) : null,
   ];
+}
+// 251: nothing to add to these on the Overview – the glyph and "next" say it all
+const QUIET = new Set(['ok', 'disabled', 'stopped', 'never', undefined]);
+/**
+ * The state of an automation for its one row on a project's Overview (251): { glyph (a disc with its words for screen
+ * readers), line (one sentence with its action, or a trend – only when there is something to say, else null) }.
+ */
+export function autoLine(s, p) {
+  const [status, sub] = autoStatus(s, p);
+  const tone = [...status.classList].find((c) => c.startsWith('tone-'));
+  const text = status.querySelector('.ts-text').textContent;
+  const glyph = h('span', { class: `tglyph ${tone}`, role: 'img', 'aria-label': text || 'Not run yet', title: [status.title, sub?.title].filter(Boolean).join('\n') }, status.querySelector('.ts-glyph'));
+  if (sub && !QUIET.has(s.state?.status)) status.title = [status.title, sub.title].filter(Boolean).join('\n');
+  return { glyph, line: !QUIET.has(s.state?.status) || s.error ? status : sub?.classList.contains('tsub-trend') ? sub : null };
 }
 /** The legend of the bar – once under the automations. */
 export function histLegend() {
@@ -222,7 +236,8 @@ function swapRun(id) {
   t.key = key;
   t.title = null;
   ctx.tabs.active = ctx.tabs.shown = key;
-  ctx.state.runId = id;
+  Object.assign(ctx.state, { runId: id, run: null, runErr: null }); // 253
+  ctx.renderDetail();
   ctx.saveTabs();
   ctx.renderTabbar();
   $('detail').scrollTop = 0;
@@ -250,7 +265,7 @@ function renderTaskView(t) {
   d.className = 'task-view';
   const p = ctx.projOf(t.dir);
   const s = p ? p.schedules.find((x) => x.id === t.id) : null;
-  if (!s) return fill(d, h('div', { class: 'd-head' }, ctx.backBtn('detail'), h('div', { class: 'd-title' }, t.title || 'Automation')), h('div', { class: 'none' }, p ? 'This automation is not in domek.json any more.' : 'Loading…'));
+  if (!s) return fill(d, h('div', { class: 'd-head' }, ctx.backBtn('detail'), h('div', { class: 'd-title' }, t.title || 'Automation')), h('div', { class: 'none' }, p ? 'This automation is not in domek.json any more.' : ctx.state.projErr?.text || 'Loading…'));
   ctx.retitleTab(t, s.name);
   const st = s.state || {};
   const runs = taskRuns(p, s.id);
@@ -483,7 +498,7 @@ export function sessionRow(r, live) {
       h('span', { class: 'stype', title: kTitle }, I(kIc, 12), kTxt),
       live
         ? h('span', { class: 'swhen' }, stateMark(st || 'working', { unread, title: ext ? outsideTip(r) : null })) // 151 e2: one state mark
-        : h('span', { class: 'swhen', title: `${ext ? 'Last activity' : 'Started'} ${fullDate(at)}`, 'data-rel': at || '', 'data-rel-alt': r.when || null }),
+        : h('span', { class: 'swhen', title: `${kTxt} · ${ext ? 'last activity' : 'started'} ${fullDate(at)}${num ? ` · ${num}` : ''}`, 'data-rel': at || '', 'data-rel-alt': r.when || null }),
       h('span', { class: 'snum', title: r.costUsd != null ? 'Cost of this session' : r.messages != null ? 'Messages in this session' : null }, num),
     ),
   ), ctx.state.dir, sigData, live, st, unread)); // 151: its time filled after withSig (any container)
@@ -580,6 +595,12 @@ export function renderDetail() {
   // a session's window says its title (first prompt / summary), not "Custom session: o t…"
   const rTitle = r ? (r.kind === 'session' ? sessTitle(r).title : r.name) : '';
   if (r) ctx.retitleTab(ctx.curTab(), rTitle, r.agent);
+  // 253: its window is open, the entry on its way (or it could not be read)
+  if (!r && ct?.type === 'run' && ctx.tabs.shown === ct.key && ctx.state.runId) {
+    d.className = '';
+    const err = ctx.state.runErr;
+    return fill(d, h('div', { class: 'd-head' }, ctx.backBtn('detail'), h('div', { class: 'd-title' }, ctx.plainTitle(ct.title) || 'Session'), ctx.hopEl()), err ? loadError(err) : skel(6, 'wait-skel'));
+  }
   if (!r) {
     d.className = 'hidden';
     return fill(d);

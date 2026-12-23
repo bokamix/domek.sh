@@ -1,6 +1,6 @@
 // 217: the Automations card without automations – the examples (src/appdata/examples.js): which ones fit a folder, the
 // form they fill in (taskForm "example:<id>"), that nothing is written before saveTask and that every one can be saved
-// as it is; the card's place on a project's Overview. No agent is started.
+// as it is. No agent is started.
 import './_agy-home.js'; // a temporary Antigravity folder, never the real ~/.gemini
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -31,7 +31,6 @@ const { registerProject } = await import('../src/core/registry.js');
 const { parseSchedule } = await import('../src/core/schedule.js');
 const { assistantRaw } = await import('../src/sessions/assistant-env.js');
 const { exampleList, exampleValues, repoKind } = await import('../src/appdata/examples.js');
-const { automationsPlace } = await import('../desktop/renderer/app/automation-place.js');
 const data = await import('../src/appdata.js');
 
 const mk = (name, remote) => {
@@ -122,15 +121,4 @@ test('an unknown example is no form; a new form without one stays empty', () => 
   assert.equal(data.taskForm(hub, gh, 'example:nope'), null);
   assert.equal(data.taskForm(hub, gh, 'example:morning-brief'), null);
   assert.equal(data.taskForm(hub, gh, null).prompt, '');
-});
-
-test('the card’s place: under Sessions without automations, above with some; fixed while the project is on the screen', () => {
-  const empty = automationsPlace(null, { dir: 'a', count: 0 });
-  assert.equal(empty.first, false);
-  assert.equal(automationsPlace(empty, { dir: 'a', count: 1 }).first, false, 'the first one was just added');
-  assert.equal(automationsPlace(null, { dir: 'a', count: 1 }).first, true, 'the Overview was opened again');
-  const other = automationsPlace(empty, { dir: 'b', count: 2 });
-  assert.equal(other.first, true);
-  assert.equal(automationsPlace(other, { dir: 'b', count: 0 }).first, true, 'the last one was just deleted');
-  assert.equal(automationsPlace(other, { dir: 'a', count: 1 }).first, true);
 });
