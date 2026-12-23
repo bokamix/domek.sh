@@ -156,7 +156,7 @@
     pinnedProjects: [],
     diffSideBySide: false,
     codeWrap: false,
-    sessionsLayout: 'project', // 'project' (sessions under their project) | 'classic' (flat Active list)
+    // (240 e2: `sessionsLayout` is gone – "By project" is the only layout; a stored value is ignored)
   };
   function loadPrefs() {
     try {

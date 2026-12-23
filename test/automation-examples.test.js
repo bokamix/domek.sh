@@ -1,6 +1,6 @@
 // 217: the Automations card without automations – the examples (src/appdata/examples.js): which ones fit a folder, the
 // form they fill in (taskForm "example:<id>"), that nothing is written before saveTask and that every one can be saved
-// as it is; "With Claude" with the form's draft; the card's place on a project's Overview. No agent is started.
+// as it is; the card's place on a project's Overview. No agent is started.
 import './_agy-home.js'; // a temporary Antigravity folder, never the real ~/.gemini
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -30,8 +30,6 @@ const { Hub } = await import('../src/core/hub.js');
 const { registerProject } = await import('../src/core/registry.js');
 const { parseSchedule } = await import('../src/core/schedule.js');
 const { assistantRaw } = await import('../src/sessions/assistant-env.js');
-const { addWithClaudePrompt } = await import('../src/guards/skill.js');
-const { helperKind } = await import('../src/sessions/external.js');
 const { exampleList, exampleValues, repoKind } = await import('../src/appdata/examples.js');
 const { automationsPlace } = await import('../desktop/renderer/app/automation-place.js');
 const data = await import('../src/appdata.js');
@@ -124,16 +122,6 @@ test('an unknown example is no form; a new form without one stays empty', () => 
   assert.equal(data.taskForm(hub, gh, 'example:nope'), null);
   assert.equal(data.taskForm(hub, gh, 'example:morning-brief'), null);
   assert.equal(data.taskForm(hub, gh, null).prompt, '');
-});
-
-test('With Claude from the form: the draft goes along, still recognised as the "add" session', () => {
-  const p = addWithClaudePrompt('/x/proj', 'Name: A\nWhen: daily 9:00\nPrompt: do it');
-  assert.match(p, /My draft:\nName: A\nWhen: daily 9:00\nPrompt: do it$/);
-  assert.doesNotMatch(p, /2–4 concrete/);
-  assert.deepEqual(helperKind(p), { kind: 'add' });
-  const plan = data.helperSessionPlan(hub, gh, 'add', 'Name: A');
-  assert.ok(plan.argv.some((a) => a.endsWith('My draft:\nName: A')));
-  for (const none of [undefined, null, '']) assert.ok(data.helperSessionPlan(hub, gh, 'add', none).argv.some((a) => /2–4 concrete/.test(a)));
 });
 
 test('the card’s place: under Sessions without automations, above with some; fixed while the project is on the screen', () => {

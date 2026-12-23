@@ -91,9 +91,11 @@
 .sessrow .live-dot { flex: none; }
 .sessrow.glow-waiting .live-dot { color: var(--waiting); }
 .more-btn { margin: 6px 10px 10px; }
-.all-activity > summary { cursor: pointer; list-style: none; }
-.all-activity > summary::-webkit-details-marker { display: none; }
-.all-activity:not([open]) > summary { border-bottom: 0; }
+/* 244: Sessions – one list (live, history with a filter); Show more / Show fewer in one line, the automation's note */
+.sessions .more-row { display: flex; flex-wrap: wrap; }
+.sessions .more-row .more-btn + .more-btn { margin-left: 0; }
+.sess-only { padding: 8px 14px 0; }
+.sessions > .card-title .hist-filter { flex: none; }
 .side-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.8px; color: var(--faint); padding: 0 8px 8px; font-weight: 600; }
 .side-empty { padding: 12px 8px; color: var(--text); line-height: 1.7; }
 .proj {
@@ -116,7 +118,7 @@
   place-items: center;
   font-weight: 700;
   font-size: 13px;
-  color: var(--on-accent);
+  color: #141414; /* 225: a dark letter on every swatch in both themes – white on #7bc86c was 2.0:1 */
   text-shadow: 0 1px 1px rgb(0 0 0 / calc(0.25 * var(--sh)));
 }
 .sq.big { width: 40px; height: 40px; border-radius: 10px; font-size: 20px; }
@@ -525,8 +527,6 @@ pre.term-text { margin: 4px 0 0; padding: 0 2px; max-height: none; overflow: vis
 .chat-form { display: flex; gap: 8px; align-items: flex-end; padding: 10px 14px 12px; border-top: 1px solid var(--border); background: var(--side); flex: none; }
 .chat-form textarea { min-height: 38px; max-height: 200px; resize: none; font-family: inherit; font-size: 14px; line-height: 1.4; padding: 8px 11px; border-radius: 10px; }
 .chat-form .btn { min-height: 38px; }
-.chat-dlg select, .chat-dlg .chat-allowed { width: 100%; }
-.chat-dlg .chat-allowed { font-family: var(--mono); font-size: 13px; }
 .chat-tag { color: var(--info); }
 /* mode "ask": a question waiting for the user (src/approve.js) */
 .approval { align-self: stretch; max-width: 760px; border: 1px solid color-mix(in srgb, var(--warn) 55%, transparent); background: color-mix(in srgb, var(--warn) 8%, transparent); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }

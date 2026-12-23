@@ -9,7 +9,7 @@ body.compact .task, body.compact .sessrow, body.compact .hrow { padding-top: 7px
 .side-brand { display: flex; align-items: center; gap: 8px; }
 .cmdk-btn { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; font-size: 11px; color: var(--dim); border: 1px solid var(--border); border-radius: var(--r-pill); }
 @media (hover: hover) { .cmdk-btn:hover { color: var(--text); border-color: var(--line-strong); } }
-.cmdk-btn kbd { font-size: 10px; opacity: 0.85; }
+.cmdk-btn kbd { font-size: 10px; }
 .side-fold { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
 .side-fold .ico { transition: transform var(--dur-fast) var(--ease-out); }
 .side-projects.collapsed .side-fold .ico { transform: rotate(-90deg); }
@@ -285,7 +285,7 @@ body.compact .task, body.compact .sessrow, body.compact .hrow { padding-top: 7px
   }
   body[data-win='all'] .mob-nav, body[data-win='overview'] .mob-nav, body[data-win='inbox'] .mob-nav, body.mob-projects .mob-nav { display: flex; }
   html.kb-open .mob-nav, html.session-open .mob-nav, body:has(#rpanel:not(.hidden)) .mob-nav { display: none !important; }
-  .mob-tab { position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; height: 52px; min-height: 0; padding: 0 2px; border: 0; border-radius: 0; background: transparent; color: var(--dim); font: 500 10.5px/1.1 var(--font); letter-spacing: 0.01em; cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation; transition: color var(--dur-fast, 0.12s) ease, opacity var(--dur-fast, 0.12s) ease; }
+  .mob-tab { position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; height: 52px; min-height: 0; padding: 0 2px; border: 0; border-radius: 0; background: transparent; color: var(--dim); font: 500 11px/1.1 var(--font); letter-spacing: 0.01em; cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation; transition: color var(--dur-fast, 0.12s) ease, opacity var(--dur-fast, 0.12s) ease; }
   .mob-tab:active { opacity: 0.55; }
   .mob-tab.on { color: var(--accent-text); font-weight: 600; }
   .mob-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; border-radius: 12px; }
@@ -323,7 +323,6 @@ body.compact .task, body.compact .sessrow, body.compact .hrow { padding-top: 7px
   /* All projects lies under the top bar, which already keeps the status bar's safe area: no second one (it was the
      ~65 pt hole between "domek.sh" and "All projects") */
   #allp .d-head.all-head { padding-top: 8px; }
-  html:not(.kb-open) #modal > .dialog.task-form, html:not(.kb-open) #modal > .dialog.task-form.prompt-full { height: 100%; max-height: 100%; }
   .settings-shell { flex-direction: column; gap: 10px; max-height: 75vh; }
   .set-nav { flex: none; flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--border); padding: 0 0 8px; }
   .set-nav-btn { flex: none; white-space: nowrap; }
@@ -461,25 +460,10 @@ body.compact .task, body.compact .sessrow, body.compact .hrow { padding-top: 7px
 .lb-next { right: 8px; }
 .fv-html { width: 100%; min-height: 70vh; border: 1px solid var(--border); border-radius: 10px; background: #fff; }
 
-/* ---------- 139: sessions layout "By project" (the default; body.zb-tree – "Classic" in Settings turns it off) ---------- */
-.needs-you.hidden { display: none; }
+/* ---------- 139: sessions layout "By project" (the only one since 240 e2; body.zb-tree is always on) ---------- */
 
 body.zb-tree #sidebar .side-live { padding-top: 6px; }
-body.zb-tree #sidebar .side-live > .side-title,
-body.zb-tree #sidebar #active { display: none; }
 body.zb-tree #sidebar .side-recent { margin-top: 4px; }
-
-/* Needs you triage strip under Inbox */
-body.zb-tree .needs-you { margin-top: 6px; padding: 6px 0 4px; border-top: 1px solid var(--row-line); }
-body.zb-tree .needs-head { display: flex; align-items: center; gap: 6px; padding: 0 8px 4px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--waiting); }
-body.zb-tree #sidebar .needs-row { min-height: 30px; padding: 4px 8px; gap: 8px; background: color-mix(in srgb, var(--waiting) 8%, transparent); margin-bottom: 2px; }
-body.zb-tree #sidebar .needs-row.sel { background: color-mix(in srgb, var(--waiting) 15%, transparent); }
-body.zb-tree #sidebar .needs-row::before { content: ''; position: absolute; left: 0; top: 6px; bottom: 6px; width: 2px; border-radius: 2px; background: var(--waiting); }
-body.zb-tree .needs-row.st-waiting .st-dot { background: var(--waiting); opacity: 1; }
-body.zb-tree .needs-row.st-detached .st-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--warn); opacity: 1; }
-body.zb-tree .needs-main { display: flex; align-items: baseline; gap: 6px; min-width: 0; flex: 1; }
-body.zb-tree .needs-title { font-size: 12.5px; font-weight: 500; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-body.zb-tree .needs-proj { font-size: 11px; color: var(--faint); flex: none; max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Project rows with tree chevron, summary pill, collision warning and hover + */
 body.zb-tree #sidebar .proj { gap: 7px; }
@@ -516,9 +500,7 @@ body.zb-tree .tree-sess.st-waiting .st-txt { color: var(--waiting); }
 body.zb-tree .tree-sess.st-working .st-txt { color: var(--live); }
 body.zb-tree #sidebar .tree-sess.st-waiting { background: color-mix(in srgb, var(--waiting) 8%, transparent); }
 body.zb-tree #sidebar .tree-sess.st-waiting.sel { background: color-mix(in srgb, var(--waiting) 15%, transparent); }
-body.zb-tree #sidebar .tree-sess.sel::after { content: ''; position: absolute; left: 0; top: 6px; bottom: 6px; width: 2px; border-radius: 2px; background: var(--text); opacity: 0.55; }
-body.zb-tree #sidebar .tree-sess.st-waiting::before { content: ''; position: absolute; left: 0; top: 6px; bottom: 6px; width: 2px; border-radius: 2px; background: var(--waiting); }
-body.zb-tree #sidebar .tree-sess.st-waiting.sel::after { display: none; }
+/* 225: no 2 px bars on the left of a row (selection = its background, waiting = the amber tint and dot) */
 
 body.zb-tree .tree-ag { display: inline-grid; place-items: center; flex: none; width: 16px; height: 16px; border-radius: 4px; background: var(--s3); color: var(--dim); font: 700 9.5px/1 var(--mono); }
 body.zb-tree .tree-ag.agent-hermes { color: var(--hermes); }
@@ -538,16 +520,17 @@ body.zb-tree .tree-sess-meta > .tree-sess-proj:first-child::before { content: no
 
 
 body.zb-tree .tree-orphans { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--row-line); }
-body.zb-tree .tree-subhead { padding: 0 8px 4px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--faint); }
+body.zb-tree .tree-subhead { padding: 0 8px 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--faint); }
 
 
 .hs-row-wrap { flex-wrap: wrap; gap: 8px 10px; }
 
 @media (max-width: 600px) {
-  /* Mobile Projects tab in grouped mode: show Needs you strip above Projects, keep Inbox row hidden (Inbox has its own tab) */
+  /* Mobile Projects tab: the Inbox row is hidden (the Inbox has its own tab); 241: on top its "Needs you" is the
+     Inbox's list – the same rows with their actions (inbox-pilot.js renderSideBrief) */
   body.mob-projects.zb-tree #sidebar .side-inbox { display: block; padding-top: 0; }
   body.mob-projects.zb-tree #sidebar #inboxRow { display: none; }
-  body.mob-projects.zb-tree #sidebar .needs-you { margin-top: 0; border-top: 0; padding: 0 0 8px; }
+  body.mob-projects.zb-tree #sidebar .side-brief:not(.hidden) { display: block; margin: 0; padding: 4px 14px 12px; }
   body.zb-tree #sidebar .side-projects { order: -2; padding-top: 10px; }
   body.zb-tree #sidebar .side-live { order: -1; padding-top: 8px; }
   /* Thumb-friendly touch targets on phone */
@@ -555,13 +538,10 @@ body.zb-tree .tree-subhead { padding: 0 8px 4px; font-size: 10.5px; font-weight:
   body.zb-tree .tree-pill { height: 24px; padding: 0 9px; font-size: 12px; line-height: 24px; }
   body.zb-tree .tree-shared { height: 22px; padding: 0 7px; font-size: 11.5px; }
   body.zb-tree .proj-tree-kids { margin: 2px 0 8px 18px; padding-left: 10px; gap: 2px; }
-  body.zb-tree #sidebar .tree-sess,
-  body.zb-tree #sidebar .needs-row { min-height: 44px; padding: 7px 10px; gap: 9px; }
+  body.zb-tree #sidebar .tree-sess { min-height: 44px; padding: 7px 10px; gap: 9px; }
   body.zb-tree .tree-ag { width: 20px; height: 20px; font-size: 11px; border-radius: 5px; }
-  body.zb-tree .tree-sess-title,
-  body.zb-tree .needs-title { font-size: 14.5px; }
-  body.zb-tree .tree-sess-meta,
-  body.zb-tree .needs-proj { font-size: 12px; }
+  body.zb-tree .tree-sess-title { font-size: 14.5px; }
+  body.zb-tree .tree-sess-meta { font-size: 12px; }
   body.zb-tree .tree-shared-note { font-size: 12px; padding: 5px 8px; }
   body.zb-tree .tree-add-btn { display: none !important; }
 }
@@ -618,7 +598,7 @@ body.zb-tree .tree-subhead { padding: 0 8px 4px; font-size: 10.5px; font-weight:
 .sessrow .swhen .ss { display: inline; font-size: inherit; }
 .sessrow .swhen .ss-dot { vertical-align: middle; margin: -2px 5px 0 0; }
 .side-sub .ss { font-size: inherit; }
-.tree-sess > .ss-dot, .needs-row > .ss-dot { width: 6px; height: 6px; }
+.tree-sess > .ss-dot { width: 6px; height: 6px; }
 @media (prefers-reduced-motion: reduce) { .ss-dot.ss-working { animation: none; } }
 
 /* 151 e2: calm lists – the "N new ↑" pill over a scrolled list (fixed: it takes no room in the list) and the rows
@@ -652,7 +632,7 @@ body.zb-tree .tree-subhead { padding: 0 8px 4px; font-size: 10.5px; font-weight:
 .pilot-row { position: relative; display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 8px 12px; margin-bottom: 4px; border-radius: 12px; background: var(--panel); cursor: pointer; -webkit-tap-highlight-color: transparent; min-width: 0; }
 .pilot-row:active { background: var(--sel); }
 .pilot-needs .pilot-row { background: color-mix(in srgb, var(--waiting) 9%, var(--panel)); }
-.pilot-needs .pilot-row::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 3px; background: var(--waiting); }
+.pilot-needs .pilot-row { border: 1px solid color-mix(in srgb, var(--waiting) 30%, transparent); } /* 225: a full border, not a bar on the left */
 .pilot-main { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
 .pilot-title { font-size: 15px; font-weight: 550; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pilot-sub { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12.5px; color: var(--dim); white-space: nowrap; overflow: hidden; }

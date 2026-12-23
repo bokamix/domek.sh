@@ -30,8 +30,8 @@ curl -fsSL https://domek.sh | bash
 
 Mac or Linux, no root needed. The installer brings Node.js and Claude Code if they are missing, and on a Mac (or Linux
 with a screen) **the domek.sh app opens when it is done** – a short intro checks your agent, adds your first project
-folder and shows what to do next. Later: Spotlight → “domek.sh”, or `domek app`. Prefer the terminal? `domek` opens a
-terminal dashboard. Details and options (`--no-app`, `--server`, `--verbose`): [docs/install.md](docs/install.md).
+folder and shows what to do next. Later: Spotlight → “domek.sh”, or `domek app`. Prefer the terminal? Every action has a
+`domek` command (`domek help`). Details and options (`--no-app`, `--server`, `--verbose`): [docs/install.md](docs/install.md).
 
 > [!IMPORTANT]
 > **A home, not a cage.** domek.sh gives your agents a place to live – it does not lock them in a sandbox.
@@ -72,17 +72,16 @@ terminal dashboard. Details and options (`--no-app`, `--server`, `--verbose`): [
 Also inside: a [project journal and check domek](docs/projects.md) (what happened, where the agents stumbled and what
 to change), an [MCP server](docs/mcp.md) so agents can start tasks and talk to other agents, night guards for
 unattended runs (no `rm -rf` outside the project, no force-push to `main`), an optional
-[notch pill](docs/desktop-app.md#notch-macos) on the Mac with the state of every agent's sessions, a terminal UI and
-a full CLI.
+[notch pill](docs/desktop-app.md#notch-macos) on the Mac with the state of every agent's sessions, and a full CLI.
 
 ## Quick start
 
 1. **Install** (above) and sign in to your agent once: `claude auth login`.
    Other agents: `domek agents` shows what is installed, `domek agents install hermes` installs one.
 2. **Open the workspace.** `domek app` opens the desktop app (it offers to install it the first time);
-   `domek` alone opens the terminal dashboard. Every folder with a `domek.json` is found automatically.
-3. **Add an automation.** In a project press **New automation → With Claude** (in the terminal UI: `n`, then `2`) and
-   describe it in one sentence, or write it by hand:
+   `domek serve` shows the same workspace in a browser. Every folder with a `domek.json` is found automatically.
+3. **Add an automation.** In a project press **New automation**: pick one of the ideas for that project (or press 1–4),
+   or describe it in one sentence – no terminal, Undo right after (from the terminal: `domek add`), or write it by hand:
 
    ```json
    {
@@ -130,20 +129,19 @@ Ready-made automations in [`recipes/`](recipes/README.md), each a complete `dome
  Desktop app │  projects ── domek.json ── schedules · webhooks                      │
  Web UI      │      │                                                              │
  Phone (PWA) │      ├── live sessions (PTY): claude · hermes · agy · shell        │
- Terminal UI │      ├── unattended runs  ──►  verifier  ──►  done / warning / error│
- CLI · MCP   │      └── Inbox: approvals · questions · files · missing outputs    │
+ CLI · MCP   │      ├── unattended runs  ──►  verifier  ──►  done / warning / error│
+             │      └── Inbox: approvals · questions · files · missing outputs    │
              └─────────────────────────────────────────────────────────────────────┘
 ```
 
-Four interfaces, one engine: the desktop app (Electron), the web UI and phone PWA (`domek serve`), the terminal UI
-and the CLI all work on the same projects, history and live sessions.
+Three interfaces, one engine: the desktop app (Electron), the web UI and phone PWA (`domek serve`) and the CLI all work on the same projects, history and live sessions.
 
 ## Documentation
 
 | | |
 |---|---|
 | [Install](docs/install.md) | installer options, desktop app, updates, uninstall |
-| [Usage and CLI](docs/usage.md) | terminal UI keys, every `domek` command |
+| [Usage and CLI](docs/usage.md) | every `domek` command |
 | [Configuration](docs/configuration.md) | **the full `domek.json` reference**, schedule format, outputs and inputs |
 | [Agents](docs/agents.md) | Claude Code, Hermes Agent, Google Antigravity |
 | [The app window](docs/desktop-app.md) | Inbox, Active, tabs, files and changes, dictation |

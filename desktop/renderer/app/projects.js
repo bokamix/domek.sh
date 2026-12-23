@@ -489,7 +489,7 @@ export async function approveDlg(p) {
   );
   const approveBtn = info.canApprove && !remote ? h('button', { class: 'btn primary', onclick: () => approve() }, 'Approve') : null;
   const showErr = (msg) => {
-    errBox.textContent = `✗ ${msg}`;
+    errBox.textContent = humanError(`✗ ${msg}`);
     errBox.hidden = false;
     toast(`✗ ${msg}`, 'err');
   };

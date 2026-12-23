@@ -19,6 +19,7 @@ import { sessionTitleOf } from '../sessions/session.js';
 import { decide, pendingRequests, readTurn } from '../guards/approve.js';
 import { mcpApprovals, loadConfig, mainAgentOf, AGENTS } from '../core/config.js';
 import { adapterOf, chatAgentIds } from '../agents/index.js';
+import { bgBusy } from '../bg/index.js';
 
 /** the agents of live sessions here (a chat is Claude / Hermes only; Antigravity and Codex: a terminal only). */
 const SESSION_AGENTS = AGENTS;
@@ -221,7 +222,8 @@ export function createSessions(ctl, { pollMs = 500, connect = connectServe, serv
       question = r.question || null;
       // Claude with the Stop hook: its turn file says exactly when a turn ended (removed when a new prompt comes)
       const turn = r.approvalKey && base.agent === 'claude' ? readTurn(r.approvalKey) : undefined;
-      const busy = turn !== undefined ? !turn : !!r.working || chat.turnInProgress(entries);
+      // 237: a sub-agent / command still working in the background after its Stop – the session is not waiting yet
+      const busy = turn !== undefined ? !turn || bgBusy(r.bg) : !!r.working || chat.turnInProgress(entries);
       // just started / sent: the message is not in the transcript yet – working, not "waits for a message"
       const p = sent.get(run.id);
       const users = entries.filter((e) => e.role === 'user').length;

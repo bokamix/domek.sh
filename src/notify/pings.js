@@ -23,12 +23,13 @@ import { itemButtons, acceptsText, performAction, redact, shortAction } from './
 import { itemTarget, pingIdOf } from './inbox-events.js';
 import { answerPreview } from './inbox-wait.js';
 import { cheapModelJson } from '../sessions/assistant-model.js';
+import { PROFILES, SUMMARY_SYSTEM, TASKS, redactInput, summarize as summarizeOne } from './summaries.js';
 
 /** Inbox item types that ping the Assistant, and the ping's kind. */
 export const PING_KINDS = Object.freeze({ approval: 'approval', question: 'question', waiting: 'waiting', input: 'input' });
 export const MAX_OPTIONS = 6; // options of a question / a request shown as buttons
 export const MAX_SUGGESTED = 3; // replies the model proposes for a session that waits for an answer
-export const MAX_PARALLEL = 2; // model calls at once (per host)
+export const MAX_PARALLEL = PROFILES.ping.parallel; // model calls at once (per host – the one generator's slots, 242)
 export const STALE_MS = 3 * 60_000; // an open ping no host has seen this long is closed
 const SEEN_WRITE_MS = 60_000; // lastSeenAt is written at most this often
 const PENDING_MAX_MS = 5 * 60_000; // a summary still "pending" after this (the host stopped) → its fallback stays
@@ -127,11 +128,13 @@ export function buildPing(it, t, host) {
   };
 }
 
-export const PING_SYSTEM = `You watch the user's coding agents for them. An agent is waiting for the user. Write 1–2 short sentences that tell the user what it wants (who, what, why it matters) – plain, no greeting, no markdown, in the language of the agent's message. Answer with ONE JSON object and nothing else: {"summary": "…", "replies": ["…"]}. "replies": only when asked for – up to 3 short, different answers the user might send (each under 80 characters, a real answer to the question, e.g. a decision), otherwise []. Use no tools.`;
+/** 242: the one prompt of all summaries (a ping's task: its TASK line in pingInput). */
+export const PING_SYSTEM = SUMMARY_SYSTEM;
 
 /** What the model gets about one item (secrets redacted, clipped). */
 export function pingInput(it, wantReplies) {
   const lines = [
+    TASKS.ping(wantReplies),
     `Project: ${it.project || '-'}`,
     `Agent: ${AGENT_NAMES[it.source?.agent] || it.source?.agent || 'Claude'}`,
     `Session: ${it.source?.title || it.automation || '-'}`,
@@ -148,8 +151,8 @@ export function pingInput(it, wantReplies) {
       `An automation asks for input: ${redact(it.what || '')}${Array.isArray(it.options) && it.options.length ? ` (options: ${it.options.join(' | ')})` : ''}`,
     );
   else lines.push('Its last message (it waits for the user to answer):', clip(String(it.text || it.what || ''), 3000));
-  lines.push(wantReplies ? 'Give up to 3 replies.' : 'Give no replies ([]).');
-  return lines.join('\n');
+  // every line redacted again by the generator (a last message went to the model unredacted before 242)
+  return redactInput(lines.join('\n'));
 }
 
 /**
@@ -170,8 +173,6 @@ export function createPings({
   const where = () => dir || pingsPath();
   const seenHere = new Set(); // ids of pings this host has seen in its own Inbox
   const jobs = new Map(); // id → promise of the summary (tests wait for them)
-  const queue = []; // summaries waiting for a free model slot
-  let running = 0;
   const changed = () => {
     try {
       onChange?.();
@@ -192,33 +193,20 @@ export function createPings({
         done = ok;
       }),
     );
-    queue.push(() => {
-      const cur = readPing(p.id, where());
+    // 242: the one generator (src/notify/summaries.js) – its slots (at most MAX_PARALLEL pings at once: a burst of
+    // approvals must not start a pile of claude -p), redaction, ledger and cache
+    summarizeOne('ping', pingInput(it, wantReplies), {
+      call: summarize,
       // answered / dismissed while queued: no call
-      const call =
-        cur && cur.state === 'open'
-          ? Promise.resolve().then(() => summarize(pingInput(it, wantReplies), { system: PING_SYSTEM, cwd: homeDir() }))
-          : Promise.resolve(null);
-      return call
-        .then((r) => finishSummary(p.id, r, wantReplies))
-        .catch(() => safe(() => finishSummary(p.id, null)))
-        .finally(() => {
-          jobs.delete(p.id);
-          done();
-        });
-    });
-    pump();
-  }
-  /** At most MAX_PARALLEL model calls at once (a burst of approvals must not start a pile of claude -p). */
-  function pump() {
-    while (running < MAX_PARALLEL && queue.length) {
-      const job = queue.shift();
-      running++;
-      job().finally(() => {
-        running--;
-        pump();
+      shouldCall: () => readPing(p.id, where())?.state === 'open',
+      cwd: homeDir(),
+    })
+      .then((r) => finishSummary(p.id, r, wantReplies))
+      .catch(() => safe(() => finishSummary(p.id, null)))
+      .finally(() => {
+        jobs.delete(p.id);
+        done();
       });
-    }
   }
   const safe = (fn) => {
     try {
@@ -289,6 +277,9 @@ export function createPings({
       }
       if (p.state === 'answered' && p.closedBy === 'elsewhere') {
         p.state = 'open';
+        // 248: the same question asked again after it was closed (not a terminal missing from one poll): it waits since
+        // now – but one that only came back with its session after a restart (kept, terminal.js) keeps its time
+        if (!it.question?.kept && Date.parse(it.since || '') > Date.parse(p.closedAt || '')) p.since = it.since;
         delete p.closedAt;
         delete p.closedBy;
         p.lastSeenAt = t;
@@ -321,10 +312,9 @@ export function createPings({
     return out;
   }
 
-  /** The page's view of a ping: no acts, no key. */
+  /** The page's view of a ping: no acts. 241: with its Inbox item's key – the Inbox shows the item as the ping's row. */
   const view = (p) => {
     const v = { ...p, replies: (p.replies || []).map((r) => ({ id: r.id, label: r.label, ...(r.suggested ? { suggested: true } : {}) })) };
-    delete v.key;
     delete v.by;
     delete v.lastSeenAt;
     return v;

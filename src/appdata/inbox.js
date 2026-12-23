@@ -10,6 +10,7 @@ import { sessionTitleOf } from '../sessions/session.js';
 import * as chat from '../sessions/chat.js';
 import { terminalApprovals, describe as describeCall } from '../guards/approve.js';
 import { inboxItems } from '../mcp/io.js';
+import { itemTarget } from '../notify/inbox-events.js';
 import { agentHealth, checkTonight } from '../guards/preflight.js';
 import { billingItems } from '../core/billing.js';
 import { unreadMarks, setUnreadMark } from '../core/unread-marks.js';
@@ -67,7 +68,8 @@ function branchInfo(r) {
  * for you = an approval of mode ask, or "open": shown in a tab of this client (opts.openChats = chat ids) or active
  * in the last chatActiveMinutes), live terminals of this process (liveTerms from the terminal host: working = output
  * in the last few seconds) and task runs in progress; "Recent" = sessions that ended last plus open chats idle for
- * longer (open: true – a message continues them as usual); inbox = how many items wait in the Inbox (inboxView).
+ * longer (open: true – a message continues them as usual); inbox = how many items wait in the Inbox (inboxView);
+ * unseen = its finished sessions nobody has looked at (248: rows of the page's list – in the same answer as the states).
  * A chat has no process between messages, so it is never "idle" like a terminal. External sessions are not scanned
  * here (that is per shown project only); those open in a terminal right now (219) come in a list of their own –
  * external: the left column shows them, but they are not domek's: no tab by itself, no Inbox, notification or notch.
@@ -90,10 +92,8 @@ export function activeView(hub, liveTerms = [], now = new Date(), opts = {}) {
   for (const i of box.items) {
     if (i.source?.kind !== 'terminal' || !i.source.pty) continue;
     if (i.type === 'approval') termAsks.set(i.source.pty, (termAsks.get(i.source.pty) || 0) + 1);
-    else if (i.type === 'question' || i.type === 'waiting') termWaits.add(i.source.pty);
+    else if (i.type === 'question' || i.type === 'waiting' || i.type === 'unseen') termWaits.add(i.source.pty); // 248: "waiting" here ⇔ in the Inbox
   }
-  // a finished turn nobody has seen is a state in Active even when it asks nothing (then it is not in the Inbox)
-  for (const x of liveTerms) if (x?.waiting && x.id) termWaits.add(x.id);
   const dirs = new Set();
   const termRuns = new Set(liveTerms.filter((x) => x.runId).map((x) => `${x.dir}\n${x.runId}`));
   const named = new Map(); // dir\nrunId → the user's name of a history entry (a live terminal shows it too)
@@ -178,7 +178,7 @@ export function activeView(hub, liveTerms = [], now = new Date(), opts = {}) {
   try {
     external = externalRows(runsOf, t);
   } catch {}
-  return { now: now.toISOString(), active, external, recent: shown, recentMore, unreadMarks: marks, inbox, inboxDirs, undelivered: box.undelivered, newOutputs: box.newOutputs, assistantDrafts: box.assistantDrafts, assistant: asst && asst.dir ? { dir: asst.dir, current: asst.current, chats: asst.chats, more: asst.more } : null };
+  return { now: now.toISOString(), active, external, recent: shown, recentMore, unreadMarks: marks, inbox, inboxDirs, unseen: box.items.filter((i) => i.type === 'unseen'), undelivered: box.undelivered, newOutputs: box.newOutputs, assistantDrafts: box.assistantDrafts, assistant: asst && asst.dir ? { dir: asst.dir, current: asst.current, chats: asst.chats, more: asst.more } : null };
 }
 
 /** The rows of sessions open in a terminal outside domek.sh; idle = open, its turn is over. */
@@ -203,7 +203,9 @@ export function setUnreadMarkFor(key, on) {
 /**
  * The Inbox: everything that waits for the user, one list across projects. Every item has a
  * type (approval · input · missing_output · question – a live session asks with options; waiting – a live
- * session finished its turn, nobody has looked for a while and its last message asks the user something) and the
+ * session finished its turn and its last message asks the user something; unseen – it asks nothing, but nobody has
+ * looked for a while (248: every session "waiting" in the left column is here; no notification, no ping: the type is in
+ * neither EVENT_KINDS nor PING_KINDS)) and the
  * · not_delivered – a message to an agent that did not get there (src/appdata/messages.js; undelivered: the ids of all of them)
  * shared row fields (new outputs are left out – only what needs the user):
  * dir · project · source (where it comes from) · what (what is needed) · since.
@@ -237,6 +239,7 @@ export function inboxView(hub, liveTerms = []) {
   const shown = new Set(hub.dirs().filter((d) => !snapshotPending(hub).includes(d)));
   const titleOf = liveTitles();
   const seenPty = new Set();
+  const approving = new Set(); // terminals with an open approval – that is their row
   for (const t of terminalApprovals()) {
     const dir = t.meta.dir;
     if (!shown.has(dir)) continue;
@@ -250,22 +253,29 @@ export function inboxView(hub, liveTerms = []) {
         items.push({ type: 'question', key: `question:${t.key}:${a.id}`, dir, project: path.basename(dir), source, what: a.questions.map((q) => q.question).join(' · '), since: a.at || null, termKey: t.key, requestId: a.id, question: { id: a.id, questions: a.questions, since: a.at || null } });
         continue;
       }
+      if (source.pty) approving.add(source.pty);
       items.push({ type: 'approval', key: `approval:${t.key}:${a.id}`, dir, project: path.basename(dir), source, what: `${a.title || a.tool}`, since: a.at || null, termKey: t.key, requestId: a.id, approval: a });
     }
   }
-  // live sessions that wait for the user – a question with options (at once), an answer nobody has seen (after ~2 min)
+  // live sessions that wait for the user – a question with options, a last message that asks (at once), a finished turn
+  // nobody has looked at (after ~2 min)
   for (const t of Array.isArray(liveTerms) ? liveTerms : []) {
-    // a finished turn only when its last message asks something (asks: true – a serve without it: no entry)
     const waits = t?.waiting?.asks === true;
-    if (!t || !shown.has(t.dir) || seenPty.has(t.id) || (!waits && !t.question)) continue;
+    const question = Array.isArray(t?.question?.questions);
+    if (!t || !shown.has(t.dir) || seenPty.has(t.id) || (!t.waiting && !question)) continue;
+    if (!waits && !question && approving.has(t.id)) continue;
     seenPty.add(t.id);
     const agent = agentOf(t);
     const source = { kind: 'terminal', runId: t.runId || null, pty: t.id, title: titleOf(t), agent };
     const base = { dir: t.dir, project: path.basename(t.dir), source };
-    if (t.question && Array.isArray(t.question.questions)) {
+    if (question) {
       items.push({ ...base, type: 'question', key: `question:${t.id}:${t.question.id}`, what: t.question.questions.map((q) => q.question).join(' · '), since: t.question.since || new Date(t.lastAt || Date.now()).toISOString(), question: t.question });
     } else if (waits) {
-      items.push({ ...base, type: 'waiting', key: `waiting:${t.id}:${t.waiting.since}`, what: 'waits for your answer', since: t.waiting.since, text: t.waiting.text || '' });
+      // 237: quiet = still on screen / fresh – listed (Inbox, ⌘D), but no notification yet (inbox-events.js)
+      items.push({ ...base, type: 'waiting', key: `waiting:${t.id}:${t.waiting.since}`, what: 'waits for your answer', since: t.waiting.since, text: t.waiting.text || '', ...(t.waiting.question ? { asked: t.waiting.question } : {}), ...(t.waiting.quiet ? { quiet: true } : {}) });
+    } else {
+      const it = { ...base, type: 'unseen', key: `unseen:${t.id}:${t.waiting.since}`, what: 'finished – not looked at yet', since: t.waiting.since, text: t.waiting.text || '' };
+      items.push({ ...it, target: itemTarget(it) });
     }
   }
   items.sort((a, b) => String(a.since || '').localeCompare(String(b.since || '')));
@@ -338,8 +348,8 @@ export async function agentsCheck(hub) {
   return { ok: true, ...r };
 }
 
-/** Inbox counter: things that need the user (approval, question, input, missing output, a session that asks, an agent signed out, a message that did not arrive). */
-export const INBOX_ACTION = new Set(['approval', 'input', 'missing_output', 'question', 'waiting', 'agent', 'paid_api', 'not_delivered']);
+/** Inbox counter: things that need the user (approval, question, input, missing output, a session that asks or finished unseen, an agent signed out, a message that did not arrive). */
+export const INBOX_ACTION = new Set(['approval', 'input', 'missing_output', 'question', 'waiting', 'unseen', 'agent', 'paid_api', 'not_delivered']);
 
 export function inboxCounts(items) {
   const count = items.filter((i) => INBOX_ACTION.has(i.type)).length;

@@ -263,7 +263,7 @@
           if (!r?.ok) {
             if (!r?.gone) return; // the connection dropped again meanwhile – the next reconnect tries again
             openPtys.delete(id);
-            return emit('pty:exit', id, { exitCode: null, signal: null, returned: false, lost: true });
+            return emit('pty:exit', id, { exitCode: null, signal: null, lost: true });
           }
           if (r.reset) emit('pty:reset', id);
           openPtys.set(id, r.total);
@@ -501,8 +501,8 @@
     // task form
     formOptions: api('formOptions'),
     preview: api('preview'),
-    taskForm: api('taskForm'),
     saveTask: api('saveTask'),
+    newAutomation: api('newAutomation'),
     deleteTask: api('deleteTask'),
     cloneForm: api('cloneForm'),
     cloneSchedule: api('cloneSchedule'),
@@ -512,6 +512,7 @@
     renameSession: api('renameSession'),
     setUnreadMark: api('setUnreadMark'), // 183
     usage: api('usage'), // 184: tokens and cost
+    stats: api('stats'), // 246: Stats – usage and work hygiene (kept for offline per project)
     stopRun: api('stopRun'),
     copyResume: async (dir, runId) => {
       const r = await call('copyResume', dir, runId);
@@ -632,6 +633,11 @@
     assistantPings: api('assistantPings'),
     assistantPingReply: api('assistantPingReply'),
     assistantPingDismiss: api('assistantPingDismiss'),
+    // 228: sessions left alone – the panel's briefing
+    assistantStale: api('assistantStale'),
+    assistantStaleSnooze: api('assistantStaleSnooze'),
+    assistantStaleReply: api('assistantStaleReply'),
+    assistantStaleEnd: api('assistantStaleEnd'),
     // the log of messages sent to agents: list, dismiss one, report what never reached the server
     messageLog: api('messageLog'),
     messageLogRemove: api('messageLogRemove'),
@@ -695,7 +701,6 @@
     ptyKill: (id) => send({ t: 'pty:kill', id }),
     onPtyData: on('pty:data'),
     onPtyExit: on('pty:exit'),
-    onPtyReturned: on('pty:returned'),
     onPtyReset: on('pty:reset'),
     // "All projects" overview
     overview: api('overview'),
@@ -775,11 +780,11 @@
     pairingInfo: api('pairingInfo'),
     serveAddresses: api('serveAddresses'), // addresses without a pairing code (Settings → ntfy / Telegram)
     enableTailscaleServe: api('enableTailscaleServe'), // only from a browser on the server machine
-    // Settings → Phone & Remote → ntfy (src/ntfy.js)
+    // Settings → Notifications → More channels → ntfy (src/ntfy.js)
     ntfySettings: api('ntfySettings'),
     setNtfySettings: api('setNtfySettings'),
     ntfyTest: api('ntfyTest'),
-    // Settings → Phone & Remote → Telegram (src/telegram.js)
+    // Settings → Notifications → More channels → Telegram (src/telegram.js)
     telegramSettings: api('telegramSettings'),
     setTelegramSettings: api('setTelegramSettings'),
     telegramPair: api('telegramPair'),

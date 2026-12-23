@@ -1,6 +1,6 @@
 // Tabbed window manager, tab bar rendering, persistent session renaming, and hold-to-rename gestures.
 import { ctx } from './ctx.js';
-import { $, I, IS_MAC, fill, h, kbRow, patchKids, stateMark, swatch, toast, withSig } from './helpers.js';
+import { $, I, IS_MAC, busyBtn, fill, h, kbRow, patchKids, stateMark, swatch, toast, withSig } from './helpers.js';
 
 // ---------- windows in tabs (021) ----------
 // Every chat, terminal, run and the Inbox is a window in a tab; the first tab is the Overview of the selected project
@@ -12,7 +12,8 @@ import { $, I, IS_MAC, fill, h, kbRow, patchKids, stateMark, swatch, toast, with
 const TABS_KEY = 'zb.tabs';
 // two pinned tabs: All projects (026 – the start screen) and the Overview of the selected project
 // last: { dir: key } – the last active tab of every project (046), the bar shows only the selected project's tabs
-export const tabs = { list: [{ key: 'all', type: 'all' }, { key: 'overview', type: 'overview' }], active: 'all', shown: null, last: {} };
+// mru: tab keys, the most recently active first (229 e2: Option+N falls back to it when a project's last tab closed)
+export const tabs = { list: [{ key: 'all', type: 'all' }, { key: 'overview', type: 'overview' }], active: 'all', shown: null, last: {}, mru: [] };
 /** 182: the Assistant's folder – the Inbox's own tabs (its conversations); null while not known yet. */
 export const homeDir = () => window.zbAssistant?.dir?.() || ctx.state.home?.dir || null;
 /** 182: the bar shows the Inbox scope (the Inbox or an Assistant's conversation is active). */
@@ -37,12 +38,24 @@ export function tabKey(t) {
   if (t.type === 'diff') return `diff:${t.dir}:${t.staged ? 'staged' : 'work'}:${t.path}`; // a file can be in both
   return t.type; // overview, inbox
 }
+/**
+ * 240 e2: the history entry (`run` tab: the transcript, Continue in a live session) of a chat tab that ended – the
+ * old chat view is not where it goes on (chat.js endedChatToRun swaps the tab once the server said so). null for the
+ * Assistant's conversations (they keep their chat window) and anything that is not a chat with an id.
+ */
+export function oldChatAsRun(t) {
+  if (!t || t.type !== 'chat' || !t.history || !t.dir || !t.id || window.zbAssistant?.isDir?.(t.dir)) return null;
+  const run = { type: 'run', dir: t.dir, runId: t.id, ...(t.title ? { title: t.title } : {}), ...(t.agent ? { agent: t.agent } : {}) };
+  return { ...run, key: tabKey(run) };
+}
 const TAB_FIELDS = ['key', 'type', 'dir', 'id', 'runId', 'pty', 'agent', 'sid', 'title', 'path', 'staged', 'out', 'mode', 'linked', 'auto', 'history'];
 export function saveTabs() {
-  if (ctx.state.screenshot) return;
+  // 229 e2: not before app.js restored the saved tabs (tabs.ready) – the first refresh opens live sessions' tabs by
+  // itself, and saving then lost every project's last tab and the recent list of the reload
+  if (ctx.state.screenshot || !tabs.ready) return;
   try {
     const list = tabs.list.filter((t) => !isPinned(t)).map((t) => Object.fromEntries(TAB_FIELDS.filter((k) => t[k] != null).map((k) => [k, t[k]])));
-    localStorage.setItem(TABS_KEY, JSON.stringify({ list, active: tabs.active, last: tabs.last }));
+    localStorage.setItem(TABS_KEY, JSON.stringify({ list, active: tabs.active, last: tabs.last, mru: tabs.mru.slice(0, 100) }));
   } catch {}
 }
 export function loadTabs() {
@@ -105,6 +118,7 @@ export function activateTab(key) {
     reload = true;
   }
   window.zbTabs.remember(tabs.last, next, ctx.state.dir, homeDir());
+  tabs.mru = window.zbTabs.touch(tabs.mru, next.key);
   saveTabs();
   showWindow(next);
   ctx.paintHop(); // 221
@@ -242,7 +256,7 @@ function keepTabInBackground(t, row = null, afterAction = null) {
       ? { type: 'term', pty: tab.pty, dir: tab.dir, runId: tab.runId || ctx.terms.get(tab.pty)?.runId || row?.runId || null, agent: tab.agent, title: tab.title }
       : { type: 'chat', dir: tab.dir, id: tab.id, title: tab.title, agent: tab.agent };
     detachTab(tab.key, { dismiss: true, record: true, closedEntry: back, endEmpty: false });
-    toast(ctx.isByProject() ? 'Kept in background – under its project' : 'Kept in background – in Active', 'info', { action: { label: 'Reopen', run: () => openTab(back) } });
+    toast('Kept in background – under its project','info', { action: { label: 'Reopen', run: () => openTab(back) } });
   } else if (t || row) {
     ctx.dismissTab(row || t);
   }
@@ -430,8 +444,16 @@ async function saveRename(tg, name) {
 export function renameDlg(tg) {
   if (!tg) return;
   const input = h('input', { type: 'text', class: 'rename-input', maxlength: '120', value: tg.title || '', placeholder: 'Session name', 'aria-label': 'Session name', autofocus: true, enterkeyhint: 'done' });
-  const save = async () => {
-    if (await saveRename(tg, input.value)) ctx.closeModal();
+  // 235 e2 (Doherty): Save says "Saving…" at once (the typed name stays if it fails); Automatic name closes at once –
+  // nothing typed to lose, a failure comes as a toast
+  const saveBtn = h('button', { class: 'btn primary rename-save', onclick: () => save() }, 'Save');
+  const save = () =>
+    busyBtn(saveBtn, 'Saving…', async () => {
+      if (await saveRename(tg, input.value)) ctx.closeModal();
+    });
+  const auto = () => {
+    ctx.closeModal();
+    saveRename(tg, '');
   };
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.isComposing) {
@@ -443,7 +465,7 @@ export function renameDlg(tg) {
     ctx.dialogBox(
       'Rename session',
       [input, h('div', { class: 'dim small rename-hint' }, 'The name stays – the first prompt, the summary and Continue never change it. Empty = the automatic name again.')],
-      [h('button', { class: 'btn ghost', title: 'Back to the automatic name (first prompt)', onclick: async () => (await saveRename(tg, '')) && ctx.closeModal() }, 'Automatic name'), h('span', { class: 'spacer' }), h('button', { class: 'btn', onclick: ctx.closeModal }, 'Cancel'), h('button', { class: 'btn primary rename-save', onclick: save }, 'Save')],
+      [h('button', { class: 'btn ghost', title: 'Back to the automatic name (first prompt)', onclick: auto }, 'Automatic name'), h('span', { class: 'spacer' }), h('button', { class: 'btn', onclick: ctx.closeModal }, 'Cancel'), saveBtn],
       'small rename-dlg',
     ),
   );

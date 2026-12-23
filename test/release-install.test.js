@@ -157,6 +157,10 @@ test('release-archive (142): a domek package also gets the bridge zenoblue-X.Y.Z
 const state = { releases: null, sums: null, hits: [] };
 const server = http.createServer((req, res) => {
   state.hits.push(req.url);
+  // 247: no keep-alive – this server lives in the same process as runUpdate, whose spawnSync (npm install) stops the
+  // event loop. Blocked for about as long as the keep-alive timeout, fetch would take its pooled socket again while the
+  // server closes it (ECONNRESET → "no published domek release found").
+  res.setHeader('connection', 'close');
   const u = new URL(req.url, 'http://x');
   if (u.pathname === '/releases') {
     if (state.releases === null) return res.writeHead(404).end('{"message":"Not Found"}');

@@ -207,10 +207,10 @@ h1 { font-size: var(--fs-xl); font-weight: 650; letter-spacing: -0.01em; }
 .d-title { font-size: var(--fs-lg); font-weight: 650; letter-spacing: -0.005em; }
 /* chevrons of the folding sections (no glyphs) */
 .side-recent summary::before, .side-recent[open] summary::before, .all-sec > summary::before, .all-sec:not([open]) > summary::before,
-.all-activity > summary::before, .all-activity[open] > summary::before, .transcript summary::before, .transcript[open] summary::before {
+.transcript summary::before, .transcript[open] summary::before {
   content: ''; display: inline-block; width: 5px; height: 5px; margin: 0 8px 2px 2px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform var(--t-fast); color: var(--faint); font-size: 0;
 }
-.side-recent[open] summary::before, .all-sec[open] > summary::before, .all-activity[open] > summary::before, .transcript[open] summary::before { transform: rotate(45deg); margin-bottom: 4px; }
+.side-recent[open] summary::before, .all-sec[open] > summary::before, .transcript[open] summary::before { transform: rotate(45deg); margin-bottom: 4px; }
 /* the other folding sections had the browser's ▶ marker – the same chevron */
 .fp-adv > summary, .upd-log > summary, .io-editor > summary, .ag-details > summary, .err-details > summary { list-style: none; }
 .fp-adv > summary::-webkit-details-marker, .upd-log > summary::-webkit-details-marker, .io-editor > summary::-webkit-details-marker, .ag-details > summary::-webkit-details-marker, .err-details > summary::-webkit-details-marker { display: none; }
@@ -476,6 +476,13 @@ h1 { font-size: var(--fs-xl); font-weight: 650; letter-spacing: -0.01em; }
   #topbar .top-brand { display: inline-flex; }
   .win-btn { display: inline-flex; align-items: center; min-height: 40px; padding: 6px 12px; font-size: 14px; }
   .win-btn.none { display: none; }
+  /* 225: ☰, the name, live, Files and ⧉ fit one row on a 390 px phone (⧉ wrapped to a row of its own) */
+  #topbar, body.web #topbar { column-gap: 4px; }
+  #topbar .files-btn, #topbar .win-btn { padding-left: 8px; padding-right: 8px; }
+  #topbar .files-btn { margin-left: auto; }
+  /* 225: a toast sits above the message field / the bottom bar instead of covering them */
+  html.session-open #toast { bottom: calc(84px + env(safe-area-inset-bottom)); }
+  body:is([data-win='all'], [data-win='overview'], [data-win='inbox'], .mob-projects) #toast { bottom: calc(66px + env(safe-area-inset-bottom)); }
   .side-brand { order: -3; height: auto; padding: 0 8px 8px; margin: 0; border: 0; }
   .side-live { order: -2; border-top: 0; padding-top: 0; }
   .side-projects { order: -1; border-top: 1px solid var(--border); padding-top: 10px; }

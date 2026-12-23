@@ -1,6 +1,7 @@
 // Terminal on touch screens, Terminal | Messages mode switching, outgoing delivery/queue, clarify cards, and touch scroll.
 import { ctx } from './ctx.js';
 import { $, I, fill, h, mark, offline, toast } from './helpers.js';
+import { syncRoving } from './a11y-keys.js';
 
 // ---------- the terminal on touch screens + Terminal | Messages (014 e2) ----------
 const kit = window.ccsTermKit;
@@ -54,6 +55,7 @@ export function setTermMode(mode, byUser = false) {
       b.title = ctx.term.msgs === 'text' ? `The terminal’s text without frames and colours${key}` : ctx.term.msgs ? `Only the messages of this session – tool calls folded${key}` : 'Not available for this session';
     } else b.title = `The terminal itself${key}`;
   }
+  syncRoving($('termModes')); // 235: only the selected mode is in the Tab order, ←/→ switch
   $('termMsgs').classList.toggle('hidden', mode !== 'messages');
   ctx.paintTermState(); // 211: the ctx % shows in Messages only
   $('termStopBtn').classList.add('hidden'); // 063 G: Stop belongs to Messages – renderTermMsgs shows it for this session
@@ -793,9 +795,7 @@ export function renderTermMsgs() {
   ctx.term.mSig = sig;
   const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
   log.classList.remove('as-text');
-  // 069 L (P2-5): "With Claude" – the long /domek instruction it starts with is one short line here
-  const entries = ctx.term.helper ? ctx.term.mEntries.map((e) => (e.role === 'user' && /(DOMEK|ZENOBLUE|ZENOBOT)_RETURN_FILE/.test(String(e.text || '')) ? { ...e, text: ctx.HELPER_INTRO[ctx.term.helper.kind] } : e)) : ctx.term.mEntries;
-  const nodes = ctx.entryNodes(entries, ctx.term.mOpenTools, ctx.term.dir, sub);
+  const nodes = ctx.entryNodes(ctx.term.mEntries,ctx.term.mOpenTools, ctx.term.dir, sub);
   nodes.push(termOutNodes()); // 146: sent from here, not in the conversation yet (or not sent – Retry)
   // just sent: the text is not in the transcript yet – dots right away, the step once a tool call shows up
   const wait = asks.length || q ? null : ctx.workingNode(ctx.term.mSentAt && !ctx.term.mWorking ? [...ctx.term.mEntries, { role: 'user' }] : ctx.term.mEntries, working, who);
@@ -811,7 +811,6 @@ export function renderTermMsgs() {
   ctx.convStop($('termStopBtn'), !ctx.term.ended && !!(wait || asks.length || q), stopTitle);
   if (trust) nodes.push(h('div', { class: 'banner warn term-trust' }, mark('warning', `${ctx.agentInfo(ctx.term.agent).label} asks whether you trust ${ctx.isAsstTerm() ? 'the Assistant’s own folder (once)' : 'this folder'}. Answer it in Terminal first – until then nothing is sent.`), h('div', {}, h('button', { type: 'button', class: 'btn primary small', onclick: () => setTermMode('terminal', true) }, 'Open Terminal'))));
   else if (lost) nodes.push(h('div', { class: 'banner info term-lost' }, mark('info', `${who} isn’t saving this conversation, so Messages can’t show it – see Terminal.`), h('div', {}, h('button', { type: 'button', class: 'btn ghost small', onclick: () => setTermMode('terminal', true) }, 'Open Terminal'))));
-  else if (!ctx.term.mEntries.length && !noReply && ctx.term.helper) nodes.push(h('div', { class: 'chat-empty dim' }, ctx.term.helper.kind === 'add' ? 'Claude is starting – it asks what the automation should do and when. Answer here; once it saves the entry you see it.' : 'Claude is reading the recent runs – it proposes the changes here and saves them after you agree.'));
   else if (!ctx.term.mEntries.length && !noReply && !ctx.term.mOut?.length && ctx.isAsstTerm()) nodes.push(h('div', { class: 'chat-empty dim asst-empty' }, h('b', {}, 'Ask about any project'), h('br'), 'What is going on in my sessions? · What did we decide about the login last week? · Tell the session in api to run the tests. – Messages to sessions come back here as drafts: you send, edit or cancel them.'));
   else if (!ctx.term.mEntries.length && !noReply && !ctx.term.mOut?.length) nodes.push(h('div', { class: 'chat-empty dim' }, `No messages yet. What you type goes to the session in the terminal; its replies show up here.${ctx.term.mFound ? '' : ` A new session may first ask something only Terminal shows${NO_TRUST_PROMPT[ctx.term.agent] ? '' : ' (trust this folder, log in)'}.`}`));
   if (!ctx.term.ended) nodes.push(ctx.subsBar(sub));

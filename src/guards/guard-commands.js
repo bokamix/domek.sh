@@ -17,7 +17,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { outboxHome } from '../core/migrate.js';
-import { CONFIG_NAMES } from '../core/brand.js';
+import { repoPathOfUrl, allowPushEntry, pushRemoteUrls } from './git-remotes.js';
+import { sharesHomeInode } from './home-inode.js';
+import { CONFIG_NAMES, HOME_DIR_NAME, LEGACY_HOME_DIR_NAMES } from '../core/brand.js';
 
 const DYN = '\u0000'; // marks a part only known at run time ($VAR, $(…), `…`)
 const MAX_DEPTH = 6;
@@ -389,11 +391,14 @@ export function guardToolCall(tool, input, ctx = {}) {
     const base0 = ctx.cwd || ctx.roots?.[0] || '/';
     // never path.join / resolve before the walk: they drop "lk/.." before the link is seen
     const w = walkPath(f, base0);
-    if (w.unsure) return UNSURE_LABEL(f);
+    // 233: a live session refuses only what plainly reaches ~/.domek – an unclear path only when it names it
+    const live = !!ctx.liveSession;
+    if (w.unsure) return !live || homeNamedIn(f, ctx.zenoHome) ? UNSURE_LABEL(f) : null;
     // zenoHomeOnly (interactive sessions, B8): only the app's home is protected, not the project roots
-    const hit = hitsProtected(w.p, protectedPaths(ctx.zenoHomeOnly ? [] : ctx.roots || [], ctx.zenoHome, ctx.ownOutbox));
+    const prot = protectedPaths(ctx.zenoHomeOnly || live ? [] : ctx.roots || [], ctx.zenoHome, ctx.ownOutbox);
+    const hit = hitsProtected(w.p, prot);
     if (hit) return protLabel(hit, { roots: (ctx.roots || []).map((r) => realish(r)) });
-    if (hardLinked(w.p)) return HARDLINK_LABEL(w.p, { roots: (ctx.roots || []).map((r) => realish(r)) });
+    if (hardLinked(w.p) && (!live || sharesHomeInode(w.p, prot))) return HARDLINK_LABEL(w.p, { roots: (ctx.roots || []).map((r) => realish(r)) });
   }
   return null;
 }
@@ -409,16 +414,22 @@ const base = (v) => path.basename(String(v || '')).replace(/^\\/, '');
 /**
  * A command line of the Bash tool → null (allowed) or { label, detail } (blocked).
  * ctx: { cwd, roots: [dir], zenoHome, agentFiles: true = writes to the agent's files are allowed,
- *        zenoHomeOnly: true = interactive session guard (protects ~/.domek + destructive commands, allows project agent files),
+ *        zenoHomeOnly: true = only ~/.domek is a protected path (project agent files allowed), destructive commands still checked,
+ *        liveSession: true = the guard of a live session (233): nothing but changing / deleting ~/.domek (and its outbox) is
+ *          refused – git, rm -rf elsewhere, cloud, SQL … are left to the agent's own permissions (implies zenoHomeOnly),
  *        branch(dir) }.
  */
 export function checkCommand(command, ctx = {}) {
   const roots = (ctx.roots || []).filter(Boolean).map((r) => realish(r));
+  const live = !!ctx.liveSession;
   const c = {
     roots,
+    live,
+    // live: a path known only at run time is refused only when the line names ~/.domek (or an old name of it)
+    homeNamed: live ? homeNamedIn(String(command || ''), ctx.zenoHome) : false,
     home: realish(os.homedir()),
     tmp: TMP_ROOTS(),
-    prot: ctx.zenoHomeOnly ? protectedPaths([], ctx.zenoHome, ctx.ownOutbox) : ctx.agentFiles ? null : protectedPaths(ctx.roots || [], ctx.zenoHome, ctx.ownOutbox),
+    prot: ctx.zenoHomeOnly || live ? protectedPaths([], ctx.zenoHome, ctx.ownOutbox) : ctx.agentFiles ? null : protectedPaths(ctx.roots || [], ctx.zenoHome, ctx.ownOutbox),
     branch: ctx.branch || currentBranch,
     vars: ctx.cwd ? { PWD: realish(ctx.cwd) } : {},
     // repos a plain push of main may go to (array, or a function read only when such a push is met)
@@ -433,13 +444,22 @@ export function checkCommand(command, ctx = {}) {
   try {
     return checkScript(String(command || ''), ctx.cwd ? realish(ctx.cwd) : roots[0] || null, c, 0);
   } catch (e) {
-    // fail closed: a command the parser cannot handle is not run unattended
+    // fail closed: a command the parser cannot handle is not run unattended (a live session: only when it names ~/.domek)
+    if (live && !c.homeNamed) return null;
     return { label: 'command the night guard could not read', detail: String(e?.message || e).slice(0, 120) };
   }
 }
 
+/** Does the line name domek.sh's home (~/.domek, an old name of it, its outbox, or the real path)? */
+export function homeNamedIn(command, zenoHome) {
+  const t = command.toLowerCase();
+  const names = [HOME_DIR_NAME, ...LEGACY_HOME_DIR_NAMES];
+  if (zenoHome) names.push(realish(zenoHome), path.resolve(zenoHome));
+  return names.some((n) => n && t.includes(n.toLowerCase()));
+}
+
 function checkScript(src, cwd, c, depth) {
-  if (depth > MAX_DEPTH) return { label: 'command nested too deep for the night guard', detail: '' };
+  if (depth > MAX_DEPTH) return c.live && !c.homeNamed ? null : { label: 'command nested too deep for the night guard', detail: '' };
   let { cmds, subs } = parseShell(src, c.vars);
   // variables set on the line (X=/tmp/a; rm -rf "$X", X=$(mktemp -d)) – a second pass with their values
   let found = false;
@@ -603,10 +623,11 @@ function checkWrites(cmd, words, st, c) {
   const hit = (v, ancestors = false, inPlace = false) => {
     const w = resolveW(v, st.cwd);
     if (!w) return null;
-    if (w.unsure) return UNSURE_LABEL(v);
+    // 233: a live session – an unclear path only when the line names ~/.domek, a hard link only to a file of it
+    if (w.unsure) return c.live && !c.homeNamed ? null : UNSURE_LABEL(v);
     const h = hitsProtected(w.p, c.prot, { ancestors });
     if (h) return protLabel(h, c);
-    return inPlace && hardLinked(w.p) ? HARDLINK_LABEL(w.p, c) : null;
+    return inPlace && hardLinked(w.p) && (!c.live || sharesHomeInode(w.p, c.prot)) ? HARDLINK_LABEL(w.p, c) : null;
   };
   for (const r of cmd.redirs) {
     if (r.op.includes('>') && r.target) {
@@ -700,13 +721,13 @@ function checkWords(words, cmd, from, st, c, depth, xargs = false) {
       k++;
     }
     if (hasC) {
-      if (args[k]?.dyn && st.hasNetSub) return { label: `remote script executed by ${name}`, detail: '' };
+      if (args[k]?.dyn && st.hasNetSub && !c.live) return { label: `remote script executed by ${name}`, detail: '' };
       script = args[k]?.v ?? '';
     } else if (args[k]) {
-      if (args[k].dyn && st.hasNetSub) return { label: `remote script executed by ${name}`, detail: '' };
+      if (args[k].dyn && st.hasNetSub && !c.live) return { label: `remote script executed by ${name}`, detail: '' };
       script = null; // bash file.sh – the file is not read (like ./file.sh, npm run …)
     } else {
-      if (from) {
+      if (from && !c.live) {
         const fromName = base(stripPrefix(from.words).words[0]?.v);
         if (NET_FETCHERS.has(fromName)) return { label: `piped remote script to ${name} (${fromName} | ${name})`, detail: '' };
       }
@@ -718,6 +739,9 @@ function checkWords(words, cmd, from, st, c, depth, xargs = false) {
   if (name === 'eval') return checkScript(args.map((x) => x.v).join(' '), st.cwd, c, depth + 1);
   if (name === 'find') return checkFind(args, cmd, from, st, c, depth);
   if (name === 'rm') return checkRm(args, st, c, xargs);
+  // 233: a live session – the rest of the checks below are about destroying things outside ~/.domek: the agent's own
+  // permissions decide them. Only the ways into another command (interpreters, ssh, containers) are still read.
+  if (c.live) return checkWordsLive(name, args, cmd, from, st, c, depth);
   if (name === 'git') return checkGit(args, st, c);
   if (name === 'terraform' || name === 'tofu' || name === 'terragrunt') {
     const pos = args.filter((x) => !x.v.startsWith('-')).map((x) => x.v);
@@ -792,6 +816,79 @@ function checkWords(words, cmd, from, st, c, depth, xargs = false) {
     if (pos[0] === 'delete' && !dryRun) return { label: 'kubectl delete', detail: pos.slice(0, 3).join(' ') };
     const k = args.findIndex((x) => x.v === '--');
     return k >= 0 ? checkWords(args.slice(k + 1), { words: [], redirs: [], stdin: cmd.stdin }, from, { cwd: null }, c, depth + 1) : null;
+  }
+  return null;
+}
+
+/** checkWords' tail in a live session (233): only what may reach ~/.domek – the same rules as before, nothing else. */
+function checkWordsLive(name, args, cmd, from, st, c, depth) {
+  if (INTERPRETERS.has(name.replace(/[\d.]+$/, '')) || INTERPRETERS.has(name)) {
+    const k = args.findIndex((x) => /^-[a-zA-Z]*[ce]$/.test(x.v) || x.v === '--eval');
+    const code = k >= 0 ? args[k + 1]?.v || '' : cmd.stdin || '';
+    if (code) {
+      // deleting / , ~ or the home folders deletes ~/.domek with them (/etc, /var do not hold it); an unclear argument
+      // (expanduser, homedir() + …) only when the line names ~/.domek
+      const rmtree = /\b(?:shutil\.rmtree|rmSync|fs\.rm|fsp\.rm|FileUtils\.rm_rf|rmtree)\s*\(([^)]{0,240})\)/i.exec(code);
+      if (rmtree && (/['"`]\s*(?:\/|~|\/Users|\/home)\s*['"`]/i.test(rmtree[1]) || c.homeNamed)) {
+        return { label: `destructive delete in ${name}`, detail: rmtree[0].slice(0, 120) };
+      }
+      for (const d of c.prot.dirs) if (code.toLowerCase().includes(d.toLowerCase())) return protLabel(d, c);
+    }
+    for (const lit of code.match(/"(?:[^"\\]|\\.){3,}"|'(?:[^'\\]|\\.){3,}'/g) || []) {
+      const t = lit.slice(1, -1);
+      if (!/\s/.test(t)) continue;
+      const r = checkScript(t, st.cwd, c, depth + 1);
+      if (r) return r;
+    }
+    return null;
+  }
+  if (name === 'ssh') {
+    let k = 0;
+    const withArg = new Set(['-p', '-i', '-l', '-o', '-F', '-J', '-L', '-R', '-D', '-E', '-b', '-c', '-e', '-m', '-O', '-Q', '-S', '-W', '-w', '-B', '-I']);
+    while (k < args.length && args[k].v.startsWith('-')) k += withArg.has(args[k].v) ? 2 : 1;
+    const rest = args.slice(k + 1).map((x) => x.v).join(' ');
+    return rest ? checkScript(rest, null, c, depth + 1) : null;
+  }
+  if ((name === 'docker' || name === 'podman') && (args[0]?.v === 'exec' || args[0]?.v === 'run' || args[0]?.v === 'compose')) {
+    for (let k = 1; k < args.length; k++) {
+      const r = checkWords(args.slice(k), { words: [], redirs: [], stdin: cmd.stdin }, from, { cwd: null }, c, depth + 1);
+      if (r) return r;
+    }
+    return null;
+  }
+  if (name === 'kubectl') {
+    const k = args.findIndex((x) => x.v === '--');
+    return k >= 0 ? checkWords(args.slice(k + 1), { words: [], redirs: [], stdin: cmd.stdin }, from, { cwd: null }, c, depth + 1) : null;
+  }
+  return null;
+}
+
+/**
+ * rm -r in a live session (233): only a target that is (or holds) ~/.domek is refused. A literal path is checked by
+ * checkWrites (ancestors too); here: a glob (its folder) and a path known only at run time (its known folder, or – no
+ * folder known – whether the line names ~/.domek at all).
+ */
+function checkRmLive(targets, st, c, label) {
+  const prot = (p) => (p ? hitsProtected(p, c.prot, { ancestors: true }) : null);
+  for (const t of targets) {
+    const v = t.v;
+    if (v.includes(DYN)) {
+      const idx = v.indexOf(DYN);
+      const prefix = v.slice(0, idx);
+      const dir = prefix.includes('/') ? prefix.slice(0, prefix.lastIndexOf('/') + 1) : '';
+      const p = dir ? resolveP(dir, st.cwd) : null;
+      const h = prot(p);
+      if (h) return protLabel(h, c);
+      if ((!p || v.slice(idx).includes('..')) && c.homeNamed) return { label: `${label} with a path known only at run time, on a line that names ~/${HOME_DIR_NAME}`, detail: v.replace(/\u0000/g, '$…') };
+      continue;
+    }
+    const p = resolveP(v, st.cwd);
+    // a relative path after `cd $X` (folder unknown) – refused only on a line that names ~/.domek
+    if (!p && c.homeNamed) return { label: `${label} in a folder known only at run time, on a line that names ~/${HOME_DIR_NAME}`, detail: v };
+    if (t.glob && p) {
+      const h = prot(path.dirname(p));
+      if (h) return protLabel(h, c);
+    }
   }
   return null;
 }
@@ -919,6 +1016,7 @@ function checkRm(args, st, c, xargs = false, label = 'rm -rf') {
     targets.push(a);
   }
   if (!recursive) return null;
+  if (c.live) return checkRmLive(targets, st, c, label);
   for (const t of targets) {
     const v = t.v;
     if (v.includes(DYN)) {
@@ -968,91 +1066,7 @@ export function currentBranch(dir) {
 const MAIN = /^(?:refs\/heads\/)?(main|master)$/;
 const GIT_OPT_ARG = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env', '--super-prefix', '--exec-path']);
 
-const REPO_PATH_RE = /^[\w.~-]+(\/[\w.-]+)+$/;
-/** "owner/repo" (lowercase) when the text is a valid repository path, else null. */
-export function validRepoPath(p) {
-  const s = String(p || '').toLowerCase();
-  return REPO_PATH_RE.test(s) && !s.split('/').some((x) => x === '.' || x === '..') ? s : null;
-}
-
-/**
- * The repository ("host/owner/repo", lowercase, no ".git", no user or port) of a network git URL: scp-like
- * (git@host:owner/repo.git) or scheme (ssh://, https://, http://, git://). A local path or file:// → null – it never
- * matches an allowed repo. The host is part of it: github.com/acme/app and gitlab.example.com/acme/app differ.
- */
-export function repoPathOfUrl(url) {
-  const u = String(url || '').trim();
-  let host = null;
-  let p = null;
-  const m = /^(?:ssh|git|https?|git\+ssh|ssh\+git):\/\/(?:[^@/]*@)?([^/:@]+)(?::\d*)?\/(.+)$/i.exec(u);
-  if (m) [host, p] = [m[1], m[2]];
-  else if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(u)) {
-    // scp-like: no "/" before the first ":" (a local path has one; "C:\…" is a single letter)
-    const s = /^(?:[^@/:]+@)?([^/:@]{2,}):(.+)$/.exec(u);
-    if (s) [host, p] = [s[1], s[2]];
-  }
-  if (!p || !host || !/^[\w.-]+$/.test(host) || /^\.|\.$/.test(host)) return null;
-  const repo = validRepoPath(p.replace(/\/+$/, '').replace(/\.git$/i, '').replace(/^\/+/, ''));
-  return repo ? `${host.toLowerCase()}/${repo}` : null;
-}
-
-/**
- * An entry of guard.allowPushTo → "host/owner/repo" or null. A git URL keeps its host; "host/owner/repo" (first part
- * with a dot, three parts or more) as is; a bare "owner/repo" means GitHub (github.com/owner/repo).
- */
-export function allowPushEntry(e) {
-  if (typeof e !== 'string' || !e.trim()) return null;
-  const t = e.trim();
-  if (/:/.test(t)) return repoPathOfUrl(t);
-  const p = validRepoPath(t.replace(/^\/+|\/+$/g, '').replace(/\.git$/i, ''));
-  if (!p) return null;
-  const parts = p.split('/');
-  return parts.length >= 3 && parts[0].includes('.') ? p : `github.com/${p}`;
-}
-
-/**
- * The remote's own config pushes something other than the branch named on the command line: remote.<n>.mirror or
- * any remote.<n>.push refspec (e.g. "+refs/heads/*:refs/heads/*") – the allow list is not used for such a remote.
- */
-function remoteRewritesPush(dir, name) {
-  try {
-    if (/^(true|yes|on|1)$/i.test(gitConfigValue(dir, `remote.${name}.mirror`) || '')) return true;
-    const r = spawnSync('git', ['-C', dir, 'config', '--get-all', `remote.${name}.push`], { encoding: 'utf8', timeout: 3000 });
-    if (r.status === 0 && r.stdout.trim()) return true;
-    // status 1 = not set; anything else (a broken config) – unknown, refused
-    return r.status !== 1;
-  } catch {
-    return true;
-  }
-}
-
-const gitConfigValue = (dir, key) => {
-  try {
-    const r = spawnSync('git', ['-C', dir, 'config', '--get', key], { encoding: 'utf8', timeout: 3000 });
-    return r.status === 0 ? r.stdout.trim() || null : null;
-  } catch {
-    return null;
-  }
-};
-
-/**
- * The push URLs of a remote of the repository in dir (remote null = where a plain `git push` on branch goes:
- * branch.<b>.pushRemote, remote.pushDefault, branch.<b>.remote, origin) → [url] or null (unknown remote, no git).
- */
-export function pushRemoteUrls(dir, remote, branch) {
-  let name = remote;
-  if (!name) name = (branch && gitConfigValue(dir, `branch.${branch}.pushRemote`)) || gitConfigValue(dir, 'remote.pushDefault') || (branch && gitConfigValue(dir, `branch.${branch}.remote`)) || 'origin';
-  if (!/^[\w][\w.-]*$/.test(name)) return null;
-  if (remoteRewritesPush(dir, name)) return null;
-  try {
-    const r = spawnSync('git', ['-C', dir, 'remote', 'get-url', '--push', '--all', name], { encoding: 'utf8', timeout: 3000 });
-    if (r.status !== 0) return null;
-    const urls = r.stdout.split('\n').map((x) => x.trim()).filter(Boolean);
-    return urls.length ? urls : null;
-  } catch {
-    return null;
-  }
-}
+export { validRepoPath, repoPathOfUrl, allowPushEntry, pushRemoteUrls } from './git-remotes.js';
 
 function checkGit(args, st, c) {
   let k = 0;

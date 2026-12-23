@@ -51,6 +51,39 @@ test('a human text stays as it is (no Details)', () => {
   }
 });
 
+test('235 e2: Node, git and network errors from the server → a sentence + what to do, raw text in Details', () => {
+  const raw = "ENOENT: no such file or directory, open '/Users/x/proj/notes.md'";
+  const e = explain(`✗ ${raw}`);
+  assert.equal(e.text, '✗ A file or folder is missing');
+  assert.equal(e.details, raw);
+  assert.equal(plain("Error: EACCES: permission denied, open '/etc/x'"), 'No permission to change this file or folder – check who owns it, then try again');
+  assert.equal(short('ENOSPC: no space left on device, write'), 'The disk is full');
+  assert.equal(short("EEXIST: file already exists, mkdir '/a/b'"), 'It already exists');
+  assert.equal(short('connect ETIMEDOUT 149.154.167.220:443'), 'It took too long to answer');
+  assert.equal(short('getaddrinfo ENOTFOUND api.telegram.org'), 'Could not reach the other side');
+  assert.equal(short('fetch failed'), 'Could not reach the other side');
+  assert.equal(short('fatal: not a git repository (or any of the parent directories): .git'), 'This folder is not a git repository');
+  assert.equal(plain('spawn gh ENOENT'), '"gh" is not installed here – install it, then try again');
+  assert.equal(plain('spawn /opt/bin/hermes ENOENT'), 'Hermes Agent is not installed here – Settings → Agents installs it');
+});
+
+test('235 e2: a human sentence that mentions a system error stays as it is', () => {
+  for (const raw of ['File already exists: notes.md', 'could not write the file – permission denied', 'The folder is not a git repository – run git init', 'no such file or directory in the outbox', 'fetch failed twice – try later', 'Tests: ENOENT handling fixed']) {
+    const e = explain(raw);
+    assert.equal(e.text, raw);
+    assert.equal(e.details, null, raw);
+  }
+});
+
+test('235 e2: a missing value glued into a message ("✗ undefined") → a plain sentence, no Details', () => {
+  for (const raw of ['✗ undefined', 'null', '[object Object]']) {
+    const e = explain(raw);
+    assert.equal(e.details, null, raw);
+    assert.match(e.text, /Something went wrong$/);
+  }
+  assert.equal(plain('✗ undefined'), '✗ Something went wrong – try again');
+});
+
 test('the old humanError rules: no server, not installed', () => {
   assert.equal(plain('✗ Failed to fetch'), '✗ No connection to the server – try again when it is back');
   assert.equal(plain('"claude" not found in PATH'), 'Claude Code is not installed here – Settings → Agents installs it');

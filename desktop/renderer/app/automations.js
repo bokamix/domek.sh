@@ -42,7 +42,7 @@ export function autoStatus(s, p) {
     case 'invalid':
       [glyph, tone] = ['✗', 'err'];
       text = /^schedule/i.test(s.error || '') ? 'Schedule not understood – it cannot run' : 'It cannot run – check its settings';
-      action = act('Fix', () => ctx.taskDialog(s.id, { dir: p.dir }), s.error || 'Edit this automation');
+      action = act('Fix', () => ctx.taskDialog(s.id, { dir: p.dir }), s.error || 'Change it in the chat');
       break;
     case 'paused':
       [glyph, tone] = ['⏸', 'err'];
@@ -72,7 +72,8 @@ export function autoStatus(s, p) {
     case 'failing':
     case 'failed':
       [glyph, tone] = ['✗', 'err'];
-      action = p?.home ? openLast('Details', 'Open the last run') : act('Fix with Claude', () => ctx.improveTask(s), 'A Claude session that reads the failed runs and fixes the automation'); // 173 e2: no project session for the Inbox
+      // 243: the last run says what went wrong; its window has "Change it" (the chat) – no "Fix with Claude" session
+      action = openLast('Details', 'Open the last run – its error, and Change it');
       break;
     case 'notes':
       [glyph, tone] = ['⚠', 'note']; // 180
@@ -280,8 +281,8 @@ function renderTaskView(t) {
         'div',
         { class: 'tv-acts' },
         h('button', { class: 'btn primary run-now', disabled: !!s.error || live, title: s.error ? 'It cannot run until its settings are fixed' : live ? 'Already running' : 'Run it now, once (r)', 'data-act': ctx.runKey(p.dir, s.id), onclick: () => ctx.runNow(s, p.dir) }, I('play', 12), h('span', { class: 'tv-lbl' }, live ? 'Running…' : 'Run now')),
-        h('button', { class: 'btn ghost tv-edit', title: 'Edit this automation (e)', onclick: () => ctx.taskDialog(s.id, { dir: p.dir }) }, I('edit', 13), h('span', { class: 'tv-lbl' }, 'Edit')),
-        h('button', { class: 'btn ghost icon task-more', title: 'More – improve, duplicate, delete', 'aria-label': `More for ${s.name}`, 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'data-menu-key': `tv:${s.id}`, onclick: (e) => ctx.ctxMenu(e, ctx.taskMenuItems(s, p.dir), { below: true }) }, I('more')),
+        h('button', { class: 'btn ghost tv-edit', title: 'Edit this automation in the chat (e)', onclick: () => ctx.taskDialog(s.id, { dir: p.dir }) }, I('edit', 13), h('span', { class: 'tv-lbl' }, 'Edit')),
+        h('button', { class: 'btn ghost icon task-more', title: 'More – duplicate, delete', 'aria-label': `More for ${s.name}`, 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'data-menu-key': `tv:${s.id}`, onclick: (e) => ctx.ctxMenu(e, ctx.taskMenuItems(s, p.dir), { below: true }) }, I('more')),
       ),
     ),
     h(
@@ -557,6 +558,17 @@ function runFilesSection(r) {
   );
 }
 
+/**
+ * 240 e2: "Continue" of an ended chat (the old view: claude -p / hermes --oneshot per message) – the ref of a new live
+ * session that resumes the same conversation (`<bin> --resume <session id>`, terminal.js kind "external"), or null
+ * (still open, no session id, Antigravity, or no terminal on this server).
+ */
+export function oldChatContinue(r) {
+  if (!r || r.mode !== 'chat' || r.chatOpen || r.status === 'running' || !r.sessionId) return null;
+  if (ctx.state.web && !ctx.state.web.terminal) return null;
+  const agent = ctx.agentKnown(r.agent) ? r.agent : 'claude';
+  return `ext-${agent}-${r.sessionId}`;
+}
 export function renderDetail() {
   const d = $('detail');
   const ct = ctx.curTab();
@@ -649,7 +661,9 @@ export function renderDetail() {
     h(
       'div',
       { class: 'd-actions' },
-      r.mode === 'chat' ? h('button', { class: 'btn primary open-chat', title: 'Show the conversation and continue it', onclick: () => ctx.openChat(ctx.curDir(), r.id) }, r.chatOpen ? 'Open chat' : 'Open chat / continue') : null,
+      r.mode === 'chat' && r.chatOpen ? h('button', { class: 'btn primary open-chat', title: 'Show the conversation and continue it', onclick: () => ctx.openChat(ctx.curDir(), r.id) }, 'Open chat') : null,
+      // 240 e2: an ended chat (the old claude -p view) goes on as a live session – Terminal | Messages, the same conversation
+      oldChatContinue(r) ? h('button', { class: 'btn primary continue-session continue-chat', title: `the same conversation in a live session: ${ctx.agentInfo(r.agent).bin} --resume ${r.sessionId}`, onclick: () => ctx.openTerm('external', oldChatContinue(r)) }, I('terminal'), 'Continue', h('kbd', {}, 'o')) : null,
       // a terminal session: live → back to it; closed → Continue in place (--resume / a new shell under the saved output)
       // running, but its host is gone – Take over (stop the orphaned process, resume it in a new terminal)
       !r.live && r.canTakeOver && (!ctx.state.web || ctx.state.web.terminal) ? h('button', { class: 'btn primary take-over', title: r.detached === 'asleep' ? 'Open this session again in a new terminal' : `Stop the process left without a terminal and resume: ${ctx.agentInfo(r.agent).bin} --resume ${r.sessionId || ''}`, onclick: () => takeOver(r) }, I('terminal'), 'Take over', h('kbd', {}, 'o')) : null,
@@ -744,13 +758,12 @@ function renderRunResult(d, r, { sched, meta, rTitle, transcriptSec, hintBox }) 
     now = h(
       'div',
       { class: 'rv-now err' },
-      f.reason === 'timeout' ? h('div', { class: 'rv-now-txt' }, `It ran into the time limit${sched.timeoutMin ? ` of ${sched.timeoutMin} min` : ''}${f.catchUp ? ' – it was a catch-up, maybe right after the computer woke up' : ''}. Raise the limit in Edit, or let Claude find out why it takes so long.`) : null,
+      f.reason === 'timeout' ? h('div', { class: 'rv-now-txt' }, `It ran into the time limit${sched.timeoutMin ? ` of ${sched.timeoutMin} min` : ''}${f.catchUp ? ' – it was a catch-up, maybe right after the computer woke up' : ''}. Raise it in the chat – “give it 2 hours”.`) : null,
       h(
         'div',
         { class: 'rv-now-btns' },
-        ctx.projOf(ctx.curDir())?.home ? null : h('button', { class: 'btn primary fix-claude', title: 'A Claude session that starts from this run – its error and last steps – proposes a fix and changes the automation after you agree', onclick: () => ctx.improveTask(sched, r.id) }, I('sparkle', 13), 'Fix with Claude'),
+        h('button', { class: 'btn primary fix-change', title: 'Open this automation in the chat and say what to change (the time, the prompt, the time limit)', onclick: () => ctx.taskDialog(sched.id, { dir: ctx.curDir() }) }, I('edit', 13), f.reason === 'timeout' ? 'Change the limit…' : 'Change it…'),
         again('btn run-again'),
-        f.reason === 'timeout' ? h('button', { class: 'btn ghost', onclick: () => ctx.taskDialog(sched.id, { focus: 'timeoutMin' }) }, I('edit', 12), 'Edit limit…') : null,
       ),
     );
   } else if (f.note && sched) {
@@ -761,7 +774,7 @@ function renderRunResult(d, r, { sched, meta, rTitle, transcriptSec, hintBox }) 
       h(
         'div',
         { class: 'rv-now-btns' },
-        ctx.projOf(ctx.curDir())?.home ? null : h('button', { class: 'btn primary improve-prompt', title: 'A Claude session that starts from this run and its remark, and changes the prompt so it does not happen again', onclick: () => ctx.improveTask(sched, r.id) }, I('sparkle', 13), 'Improve the prompt'),
+        h('button', { class: 'btn primary improve-prompt', title: 'Open this automation in the chat and say how its prompt should change so it does not happen again', onclick: () => ctx.taskDialog(sched.id, { dir: ctx.curDir() }) }, I('edit', 13), 'Change the prompt…'),
         h('button', { class: 'btn not-a-problem', title: 'Keep it as accepted for this automation: this run and the same remark later count as plain ✓ – the verifier is told too', 'data-act': `note:${r.id}`, onclick: () => acceptRemark(r) }, I('check', 12), 'Not a problem'),
       ),
     );
@@ -780,7 +793,7 @@ function renderRunResult(d, r, { sched, meta, rTitle, transcriptSec, hintBox }) 
   const fold = (key, title, ...body) => h('details', { class: 'sec rv-fold', open: !!ctx.state.rvOpen.get(`${key}:${r.id}`), ontoggle: (e) => ctx.state.rvOpen.set(`${key}:${r.id}`, e.target.open) }, h('summary', { class: 'sec-title' }, title), ...body);
   const moreItems = [
     ...(sched && oc.tone !== 'err' && f.state !== 'stopped' ? [[ctx.menuItem('Run again', `Run “${sched.name}” now`, 'r'), () => ctx.runNow(sched, ctx.curDir())]] : []),
-    ...(sched && oc.tone !== 'err' && !f.note && !ctx.projOf(ctx.curDir())?.home ? [[ctx.menuItem('Improve with Claude…', 'A session that starts from this run', 'i'), () => ctx.improveTask(sched, r.id)]] : []),
+    ...(sched && oc.tone !== 'err' && !f.note ? [[ctx.menuItem('Edit the automation…', 'In the chat – “make it 8 in the morning”'), () => ctx.taskDialog(sched.id, { dir: ctx.curDir() })]] : []),
     [h('span', { class: 'mi danger' }, h('span', { class: 'mi-title' }, 'Delete entry…', h('kbd', {}, 'x')), h('span', { class: 'mi-sub' }, 'Removes this run from the history')), () => deleteRunDlg(r)],
   ];
   fill(

@@ -48,6 +48,18 @@ export function claudeSessionMessages(info, since = 0) {
   return { ok: true, source: 'claude', found: !!c.path || prev.length > 0 || !!br?.entries.length, from, entries: all.slice(from), next, total: all.length, working: moved && turnInProgress(cur), conv, context: c.path ? contextView(c.context) : null, ...bg };
 }
 
+/**
+ * 237: the background work of a live terminal's current conversation (the pages' Task[], live) – the part of
+ * claudeSessionMessages the session list needs, on the same cache (info.msgCache). null = no transcript (yet).
+ */
+export function claudeLiveBg(info) {
+  if (!info?.sessionId) return null;
+  const c = (info.msgCache ||= { path: null, key: '', entries: [], signals: [], firstKey: info.freshConversation ? '' : null });
+  readSegment(info, info.sessionId, c);
+  if (!c.path) return null;
+  return claudeSessionBg(c.entries, { transcriptPath: c.path, sessionId: info.sessionId, signals: c.signals, live: true }).bg;
+}
+
 /** One conversation's transcript into its cache { path, key, entries, signals } (re-read when size / mtime change). */
 function readSegment(info, id, c) {
   if (!c.path || !fs.existsSync(c.path)) {

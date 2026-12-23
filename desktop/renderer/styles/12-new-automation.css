@@ -1,0 +1,142 @@
+/* 234 (variant A3): New automation – a chat panel on the right (full screen on a phone). Light: no header bar, no
+   frames around messages, one accent (links), text 18 px, actions as links inside the text. */
+#modal:has(> .na-panel) { place-items: stretch end; }
+#modal > .dialog.na-panel {
+  width: min(600px, 100vw); height: 100%; max-height: none; border-radius: 0; border: 0; border-left: 1px solid var(--line-strong);
+  background: var(--raised); display: flex; flex-direction: column; overflow: hidden; padding: 0;
+  box-shadow: -24px 0 60px rgb(0 0 0 / calc(0.35 * var(--sh)));
+}
+#modal:not(.hidden) > .dialog.na-panel { animation: na-in var(--dur-base) var(--ease-out); }
+#modal.leaving > .dialog.na-panel { animation: na-out var(--dur-fast) var(--ease-in) both; }
+@keyframes na-in { from { transform: translateX(24px); opacity: 0; } }
+@keyframes na-out { to { transform: translateX(24px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { #modal > .dialog.na-panel { animation: none !important; } }
+.na-panel:focus { outline: none; }
+
+.na-top { display: flex; align-items: center; gap: 10px; padding: 18px 32px 0; color: var(--faint); font-size: 13.5px; flex: none; }
+.na-top .na-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.na-top .na-x { background: none; border: 0; color: var(--faint); font-size: 22px; line-height: 1; padding: 4px 6px; cursor: pointer; border-radius: 6px; }
+@media (hover: hover) {
+  .na-top .na-x:hover { color: var(--text); background: var(--sel); }
+  .na-lnk:hover { text-decoration-color: currentColor; }
+}
+.na-top .na-back { display: none; background: none; border: 0; color: var(--dim); padding: 0; cursor: pointer; }
+
+.na-msgs { flex: 1; min-height: 0; overflow-y: auto; padding: 44px 32px 8px; display: flex; flex-direction: column; gap: 22px; }
+.na-msgs.chat { padding-top: 12px; }
+.na-msgs.chat > :first-child { margin-top: auto; }
+.na-h1 { font-size: 27px; line-height: 1.25; font-weight: 600; letter-spacing: -0.015em; margin: 0 0 -14px; color: var(--text); }
+.na-sub { color: var(--dim); font-size: 16px; margin: 0 0 4px; }
+.na-meta { color: var(--faint); font-size: 14.5px; margin: 4px 0 0; }
+.na-pending { margin: -8px 0 0; min-height: 1em; }
+.na-updated { color: var(--faint); animation: na-updated-in 0.8s ease-out; }
+@keyframes na-updated-in { from { color: var(--accent, currentColor); } }
+@media (prefers-reduced-motion: reduce) { .na-updated { animation: none; } }
+
+.na-ideas { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.na-idea-btn {
+  all: unset; box-sizing: border-box; display: grid; grid-template-columns: 26px 1fr; gap: 0 8px; width: calc(100% + 28px);
+  padding: 14px; margin: 0 -14px; border-radius: 14px; font-size: 18px; line-height: 1.5; color: var(--text); cursor: pointer;
+}
+.na-idea.on .na-idea-btn, .na-idea-btn:focus-visible { background: var(--sel); }
+.na-idea-btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: -2px; }
+.na-n { color: var(--faint); font-size: 16px; padding-top: 2px; font-variant-numeric: tabular-nums; }
+.na-idea-txt b { font-weight: 600; }
+.na-add { color: var(--accent-text); font-size: 15px; margin-left: 4px; visibility: hidden; }
+.na-idea.on .na-add { visibility: visible; }
+.na-why { display: block; color: var(--faint); font-size: 14.5px; margin-top: 3px; }
+.na-or { color: var(--faint); font-size: 14.5px; margin: 10px 0 -12px; }
+
+.na-me { align-self: flex-end; max-width: 84%; background: var(--s3); border-radius: 18px 18px 6px 18px; padding: 10px 16px; font-size: 16px; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.na-ag { font-size: 18px; line-height: 1.6; color: var(--text); }
+.na-ag p { margin: 0; }
+.na-ag.old { opacity: 0.42; }
+.na-ag.na-err p { color: var(--dim); }
+.na-busy p { color: var(--faint); font-size: 16px; }
+.na-ok { color: var(--ok); }
+.na-warn { color: var(--warn); }
+.na-ag b { font-weight: 600; }
+.na-ag code { font-family: var(--mono); font-size: 0.86em; background: var(--s3); border-radius: 5px; padding: 1px 5px; }
+.na-was { color: var(--faint); }
+.na-chg { color: var(--text); background: color-mix(in srgb, var(--ok) 20%, transparent); border-radius: 4px; padding: 0 3px; }
+
+.na-acts { margin: -6px 0 0; font-size: 16px; color: var(--faint); }
+.na-more { margin: 0; color: var(--faint); font-size: 15.5px; line-height: 1.9; }
+.na-sep { margin: 0 8px; color: var(--faint); }
+.na-lnk {
+  all: unset; cursor: pointer; color: var(--accent-text); text-decoration: underline; text-underline-offset: 4px;
+  text-decoration-color: color-mix(in srgb, var(--accent-text) 45%, transparent);
+}
+.na-lnk.q { color: var(--dim); text-decoration-color: color-mix(in srgb, var(--dim) 40%, transparent); }
+.na-lnk:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 3px; border-radius: 3px; }
+
+.na-card { background: var(--s3); border-radius: 18px; padding: 22px 24px 20px; margin-top: 12px; }
+.na-sent { font-size: 19px; line-height: 1.6; margin: 0 0 12px !important; }
+.na-problem { color: var(--warn); font-size: 16px; line-height: 1.5; margin: 0 0 10px !important; }
+.na-alts { font-size: 16px; margin: 0 0 12px !important; }
+.na-details { margin: 0 0 16px; font-size: 15.5px; }
+.na-details summary { list-style: none; display: inline; font-size: 15.5px; }
+.na-details summary::-webkit-details-marker { display: none; }
+.na-details[open] summary { display: none; }
+.na-det { margin: 4px 0 0; display: grid; grid-template-columns: 120px 1fr; gap: 8px 16px; }
+.na-det dt { color: var(--faint); }
+.na-det dd { margin: 0; }
+/* 243: the automation being edited – its sentence, then Details */
+.na-cur .na-details { margin: 10px 0 0; }
+.na-det .na-prompt { white-space: pre-wrap; }
+.na-hand { margin-top: 10px !important; }
+.dup-body { display: flex; flex-direction: column; gap: 14px; }
+.dup-body p { margin: 0; }
+.na-prompt { color: var(--dim); white-space: pre-wrap; max-height: 9em; overflow-y: auto; font-size: 14.5px; }
+.na-row { display: flex; align-items: center; gap: 20px; }
+.na-row .na-r { margin-left: auto; color: var(--faint); font-size: 14px; }
+.na-btn {
+  all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; height: 42px; padding: 0 22px; border-radius: 999px;
+  font-size: 16px; font-weight: 600; background: var(--accent-fill); color: var(--on-accent);
+}
+.na-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.na-btn .na-kbd { color: inherit; opacity: 0.6; font-weight: 400; }
+
+.na-comp {
+  display: flex; align-items: flex-end; gap: 10px; margin: 0 24px; flex: none; background: var(--s3); border: 1px solid var(--line-strong);
+  border-radius: 20px; padding: 12px 12px 12px 20px; min-height: 56px;
+}
+.na-msgs .na-comp { margin: 0; }
+.na-comp:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+.na-input {
+  flex: 1; resize: none; border: 0; outline: none; background: none; color: var(--text); font: 17px/1.45 var(--font); padding: 4px 0;
+  min-height: 30px; max-height: 160px;
+}
+.na-comp .na-input, .na-comp .na-input:focus, .na-comp .na-input:focus-visible { outline: none; box-shadow: none; border: 0; background: none; }
+.na-input::placeholder { color: var(--faint); }
+.na-send {
+  all: unset; cursor: pointer; width: 32px; height: 32px; border-radius: 50%; background: var(--line-strong); color: var(--dim); flex: none;
+  display: flex; align-items: center; justify-content: center; font-size: 15px;
+}
+.na-comp:focus-within .na-send { background: var(--accent-fill); color: var(--on-accent); }
+.na-hint { padding: 10px 32px 18px; color: var(--faint); font-size: 13px; display: flex; gap: 18px; flex: none; align-items: center; }
+.na-hint .na-r { margin-left: auto; }
+.na-kbd { font: 12px var(--mono); color: var(--dim); }
+
+/* phone (A3-p): full screen, ‹ back, targets ≥ 44 px, the field 16 px+ (no zoom on focus) */
+@media (max-width: 600px) {
+  #modal:has(> .na-panel) { place-items: stretch; }
+  #modal > .dialog.na-panel { width: 100vw; border-left: 0; padding-bottom: env(safe-area-inset-bottom); }
+  .na-top { padding: calc(14px + env(safe-area-inset-top)) 20px 6px; font-size: 15px; min-height: 44px; }
+  .na-top .na-back { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; margin-left: -12px; }
+  .na-top .na-x { display: none; }
+  .na-msgs { padding: 20px 20px 8px; gap: 18px; }
+  .na-h1 { font-size: 24px; }
+  .na-ag { font-size: 17.5px; }
+  .na-idea-btn { font-size: 17px; min-height: 44px; }
+  .na-acts, .na-more { font-size: 16.5px; line-height: 2.6; }
+  .na-lnk { display: inline-block; min-height: 44px; line-height: 44px; }
+  .na-acts .na-lnk, .na-more .na-lnk { line-height: 1.6; padding: 10px 0; min-height: 0; }
+  .na-comp { margin: 0 14px 14px; }
+  .na-input { font-size: 17px; }
+  .na-send { width: 44px; height: 44px; }
+  .na-btn { height: 48px; flex: 1; justify-content: center; }
+  .na-hint { display: none; }
+  .na-det { grid-template-columns: 1fr; gap: 2px 0; }
+  .na-det dd { margin-bottom: 8px; }
+}

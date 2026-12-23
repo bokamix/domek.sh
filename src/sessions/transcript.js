@@ -9,6 +9,12 @@ export function short(v, n = 120) {
 /** The most telling argument of a tool call (command, file, pattern, URL…), shortened. */
 export function toolArg(input = {}) {
   input = input && typeof input === 'object' ? input : {};
+  // 232 e2: AskUserQuestion → its question (more than one: "+ n more"), ExitPlanMode → the plan's first line – never raw JSON
+  if (Array.isArray(input.questions) && input.questions.length) {
+    const q = input.questions.map((x) => (typeof x === 'string' ? x : x?.question || x?.header || '')).filter(Boolean);
+    if (q.length) return short(q.length > 1 ? `${q[0]} (+${q.length - 1} more)` : q[0], 90);
+  }
+  if (typeof input.plan === 'string' && input.plan.trim()) return short(input.plan.trim().split('\n').find((l) => l.trim()).replace(/^#+\s*/, ''), 90);
   const key =
     input.command ?? input.file_path ?? input.path ?? input.pattern ?? input.url ?? input.query ?? input.description ?? input.prompt ?? input.code ?? input.image_url;
   return key !== undefined ? short(key, 90) : short(input, 90);

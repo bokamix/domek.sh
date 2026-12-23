@@ -1,5 +1,9 @@
 # Configuration
 
+`domek.json` is a plain file you may edit by hand – that is also the way to change what the app's *New automation* chat
+does not (agent, model, inputs and outputs, pinned files, webhook, the folder, the verifier's model); the app picks the
+change up on its own. Where the file is: the table below (by default under `~/.domek/`, not in the folder).
+
 ## When do schedules run?
 
 **Closing the `domek` window does not stop your automations.** When you open `domek`, it starts a background daemon
@@ -28,7 +32,7 @@ system is fully awake (`pmset -g systemstate` lists Graphics; where that cannot 
 after the last sleep; whatever it says: ticks on time for 15 minutes), and a run in progress does not count the time the computer slept towards its `timeoutMin` (the
 run records it as `sleptMs`). A run that is on time is not held back.
 
-**Stop** in the app / TUI ends a run as **stopped** (grey) – not an error: it is not verified, does not count towards
+**Stop** in the app ends a run as **stopped** (grey) – not an error: it is not verified, does not count towards
 the failure counters, trends or the auto-pause.
 
 A run lives independently of the window: closing `domek` does not stop a working Claude; the result shows up in the
@@ -38,7 +42,7 @@ history.
 
 ### Where it is (and where the history is)
 
-Adding a folder (Add folder in the app, `a` in the dashboard, `domek init`, `domek add`) writes **nothing into the
+Adding a folder (Add folder in the app, `domek init`, `domek add`) writes **nothing into the
 folder**. The project's `domek.json` and its data (history `runs/`, `state.json`, the lock, uploads, webhook
 requests `inputs/<run>/request.json`, logs) live in `~/.domek/projects/<name>-<hash>/` – `<hash>` comes from the
 folder's full path, `project.json` there names the folder. The files the agent gives back (the outbox of runs and chat
@@ -51,7 +55,7 @@ Once the outside folder holds data, a `.domek/` that appears in the project late
 
 | You want | How |
 |---|---|
-| `domek.json` in the folder (to commit it, share it with the team) | the app: tick **Keep automations in the project folder** in *Add a folder*; the TUI: the same box in `a` (Tab to it, Space); the CLI: `domek init --in-project` (or `domek add … --in-project`) for a new project. An existing one: the app's **Project settings** (`c`, or the project menu) – the same box moves the file; the CLI: `domek location project` |
+| `domek.json` in the folder (to commit it, share it with the team) | the app: tick **Keep automations in the project folder** in *Add a folder*; the CLI: `domek init --in-project` (or `domek add … --in-project`) for a new project. An existing one: the app's **Project settings** (`c`, or the project menu) – the same box moves the file; the CLI: `domek location project` |
 | move it back out of the folder | untick the box in **Project settings**, or `domek location home` |
 | see where it is | **Project settings** in the app, or `domek location` (`--path`: only the path – for scripts and agents) |
 
@@ -97,6 +101,8 @@ disk, add it again (the old history stays in the old `~/.domek/projects/…` fol
 | `command` | no | per-task CLI override; for a `hermes` task the Hermes CLI (default `hermes`), for `antigravity` the Antigravity CLI (default `agy`, tests: `$DOMEK_AGY_BIN`) |
 | `timeoutMin` | no | minutes after which a run is stopped and marked as an error (default `60`, `0` = no limit) |
 | `catchUp` | no | `true` – catch up one missed run after startup (once the computer is fully awake) |
+| `readOnly` | no | `true` – **only reading** (Claude Code only): the run gets just the Read, Grep, Glob and Bash tools, `permissionMode` is replaced by `dontAsk`, and the run's hook refuses every call that is not reading – Bash only with read-only commands (`git log` / `show` / `diff` / `status`…, `ls`, `cat`, `grep`, `find`… with no writing to files), no Write / Edit, no other MCP servers – whatever your own Claude Code settings allow ([details](verification-and-permissions.md#permissions-for-unattended-runs)). Cannot be combined with your own `--settings` / `--bare` in `command`. Written by the app's *New automation* chat for every idea or sentence that needs nothing more; default `false` |
+| `notBefore` | no | a date and time (ISO, e.g. `"2026-12-20T12:01:05.000Z"`): scheduled runs due before it are skipped (not counted as missed). The *New automation* chat sets it when the first run would fall inside the 10-second undo window; Run now ignores it |
 | `allowAgentFiles` | no | `true` – the task may change the agent's files (`domek.json`, `AGENTS.md`, `CLAUDE.md`, `.agents/`, `.claude/settings*.json`, `.mcp.json`); default `false`: they are protected and put back after a Claude run (see *Permissions for unattended runs*). Also in `"defaults"` |
 | `pauseAfterErrors` | no | turn the task off after this many failures in a row (default `5`, `0` = never; also in `"defaults"` and `~/.domek/config.json`). A failure = the run did not deliver (error, time limit, the verifier found it not done); a verifier remark ⚠, your Stop, missed and skipped runs do not count, and neither do transient failures – the plan's usage limit / 429, the API down or overloaded (5xx), no network, the agent logged out (shown as "the agent is logged out"), a run interrupted by a restart or sleep, a start that failed for a system reason (these neither count nor reset the streak). The reason is kept in `.domek/state.json` and shown with the task; turning the task on again resumes it and counts from zero |
 | `verify` | no | `false` turns off post-run verification (on by default) |
@@ -113,18 +119,12 @@ Top-level `"command"` – see below; `"defaults"` sets defaults for all tasks; `
 [project journal](projects.md#project-journal) for this folder.
 `"mainAgent"`: `"claude"` | `"hermes"` | `"antigravity"` – the agent [check domek](projects.md#check-domek), Apply and Discuss use (Antigravity: they run on Claude Code) (default: `mainAgent` in
 `~/.domek/config.json`, else `"claude"`).
-`"guard": { "allowPushTo": ["owner/repo"] }` – repositories a live session (a terminal of the app or of `domek serve`)
-may push `main` / `master` to; the [session guard](verification-and-permissions.md#permissions-for-unattended-runs)
-refuses such a push otherwise. Entries are `owner/repo` (a GitHub repository), `host/owner/repo` (another host) or a
-git URL; a remote is matched by host and path of its push URLs (`git remote get-url --push --all <remote>`, ssh or
-https), and every one of them must be on the list. Only a plain push of `main` by remote name: `--force`, `+refspec`,
-`--delete` / `:main`, `--mirror`, `--all`, `--prune`, another branch pushed onto `main`, a URL or a remote known only at
-run time, a remote with `mirror` or `push` refspecs in its git config, and a line that may change a remote or the git
-config first (`git remote`, `git config`, `-c`, `GIT_*` / `HOME=` / `XDG_CONFIG_HOME=` variables, `cd .git`) stay
-refused, and so does a push to any repository not on the list. The list is used only while `domek.json` is the file you
-approved: an edit made outside domek.sh (by hand, by git or by an agent) turns it off until you approve the project again
-(the refusal says so). Automation runs ignore it – they never push `main`. Not set (the default) = every push to `main`
-refused, as before.
+`"guard": { "allowPushTo": ["owner/repo"] }` – **not used any more** (since 233). It let live sessions push `main` /
+`master` past the session guard; now the [session guard](verification-and-permissions.md#permissions-for-unattended-runs)
+protects only `~/.domek` and leaves `git push` to Claude Code's own permissions (permission mode, allow / deny rules),
+and automation runs never used the list (they never push `main`). The field is still read and validated, so an existing
+`domek.json` with it keeps working; it simply has no effect. To keep an agent from pushing `main` in a live session, use
+Claude Code's own rules, e.g. `"permissions": { "deny": ["Bash(git push:*)"] }` in `.claude/settings.json`.
 `"allowPaidApi": true` – Claude automations of this project may be billed to an API key (`ANTHROPIC_API_KEY`,
 `apiKeyHelper`, a Console `/login` key) or use extra usage (paid credits beyond the plan). Without it (the default) such
 a run is stopped as soon as its first line shows the source, ends as an error that does not count toward the auto-pause,
@@ -155,11 +155,13 @@ in `waiting_input`, and your answer resumes the latest Hermes session (`--resume
 every resume) with "Input <name>: …". State: `~/.domek/io/<runId>/`;
 answer files: `.domek/inputs/<runId>/`.
 
-**The Inbox** (app and web UI, left column; ☰ on a phone) lists only what needs you, grouped: *Sessions ask* (a question
+**The Inbox** (app and web UI, left column; ☰ on a phone) lists only what needs you. On top a numbered list of the
+decisions – approvals, questions and sessions that ask, with the Assistant's one-sentence summary and quick replies, and
+sessions left alone (see [the app](desktop-app.md), 241); what is not in that list keeps its card, grouped: *Sessions ask* (a question
 with options), *Needs your answer* (questions of runs – a text field, one button per option, or a file from your
-phone/computer, uploaded up to 25 MB), *Approvals*, *Asks you* (a live Claude / Hermes session finished its turn ~2 min
-ago, nobody looked, and its last message asks you something – a question, "which option…", "please confirm…"; a plain
-report like "Done, the tests pass." stays only a "waiting for you" state in Active) *Missing outputs* (Run again /
+phone/computer, uploaded up to 25 MB), *Approvals*, *Asks you* (a live session finished its turn and its
+last message asks you something – a question, "which option…", "please confirm…"; a plain report like "Done, the tests
+pass." that nobody has looked at for ~2 min is a row of the list too, without any notification), *Missing outputs* (Run again /
 Dismiss) and *Not delivered* (a message of yours that did not reach its agent: Send again to the same conversation, Open
 conversation, Copy, Dismiss – see [Messages sent to agents](data-and-logs.md#messages-sent-to-agents)). New outputs are not in the Inbox – the run's window shows them. The counter (left column, ☰, the tab title
 `(N)`, the PWA badge) counts every item. A run waiting for you is amber ("waiting for you", not an error) in Active, the history and its window,
@@ -178,7 +180,8 @@ project, or by editing `"command"` in the file.
 
 ### Agents
 
-Each task picks the agent that runs it with `"agent"` (or in the form: TUI, app and browser UI):
+Each task picks the agent that runs it with `"agent"` in `domek.json` (or `domek add --agent`; the app's chat keeps the
+agent an automation has – change it here by hand):
 
 - **`claude`** (default) – Claude Code, `claude -p` with the project's `"command"`.
 - **`hermes`** – [Hermes Agent](https://hermes-agent.nousresearch.com) by Nous Research, run as
@@ -225,8 +228,8 @@ Each task picks the agent that runs it with `"agent"` (or in the form: TUI, app 
   Claude Code, as for the other agents. Tests point at a fake home with `DOMEK_AGY_HOME`.
 
 The **verifier always runs on Claude Code** (the project's `"command"`), whatever agent ran the task. Without Claude
-Code installed, verification is skipped and the run gets a ⚠ warning saying so. "Add with Claude" / "Improve with
-Claude" also stay on Claude – they only edit `domek.json`.
+Code installed, verification is skipped and the run gets a ⚠ warning saying so. The app's *New automation* chat (which
+also edits automations) asks Claude too – it only writes `domek.json`.
 
 ### Schedule format (local time)
 
@@ -263,6 +266,12 @@ Claude Code, or Hermes Agent in its one-shot mode; a Google Antigravity project 
 |---|---|---|
 | `journalHours` | `3` | a new entry at most this often (hours); `0` = the journal is off in every project. |
 | `journalModel` | `"haiku"` | the Claude model that writes the entries (`sonnet`, `opus`, … or a full `claude-…` name; an unknown name → `haiku`). Hermes Agent writes with its own default model. |
+
+## Question check in `~/.domek/config.json`
+
+| Field | Default | What it does |
+|---|---|---|
+| `asksModel` | `true` | when a live Claude Code session ends its turn and the built-in check does not see a question in its last message, a small model (`journalModel`, `haiku` by default; only the last ~1500 characters, at most one call per turn, at most 2 at a time, `--max-budget-usd 0.05`) decides whether it waits for your decision. If it does, the session shows as **waiting for you** in Active, the Inbox and ⌘D. `false` = only the built-in check (also `DOMEK_NO_ASKS_MODEL=1`). A failed call counts as "asks nothing". Calls and cost: **Settings → Diagnostics**. Hermes Agent and Antigravity sessions use only the built-in check. |
 
 ## Security settings in `~/.domek/config.json`
 

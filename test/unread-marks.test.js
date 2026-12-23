@@ -70,8 +70,8 @@ test('activeView carries unreadMarks (the desktop app and serve read the same fi
 });
 
 test('setUnreadMark is in all four places (serve, desktop main, preload, web page)', () => {
-  assert.match(read('src/server/serve.js'), /setUnreadMark: \(key, on\) => data\.setUnreadMarkFor\(key, on\)/);
-  assert.match(read('desktop/main.js'), /handle\('ccs:setUnreadMark', \(_e, key, on\) => data\.setUnreadMarkFor\(key, on\)\)/);
+  assert.match(read('src/server/serve.js'), /setUnreadMark: \(key, on\) => \{\s*const r = data\.setUnreadMarkFor\(key, on\);\s*if \(r\.ok && !on && ptys\?\.markRead\(key\)\) inboxNow\(\);/);
+  assert.match(read('desktop/main.js'), /handle\('ccs:setUnreadMark', async \(_e, key, on\) => \{\s*const r = data\.setUnreadMarkFor\(key, on\);\s*if \(!r\.ok \|\| on \|\| host\.markRead\(key\)\) return r;/);
   assert.match(read('desktop/preload.cjs'), /setUnreadMark: \(key, on\) => ipcRenderer\.invoke\('ccs:setUnreadMark', key, on\)/);
   assert.match(read('desktop/renderer/web-api.js'), /setUnreadMark: api\('setUnreadMark'\)/);
 });

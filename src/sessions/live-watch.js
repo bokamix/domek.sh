@@ -10,7 +10,8 @@ export const WORKING_MS = 5000;
 export function termsSig(terms, now = Date.now()) {
   const rows = (Array.isArray(terms) ? terms : []).map((x) => {
     const working = typeof x?.busy === 'boolean' ? x.busy : !!(x?.lastAt && now - x.lastAt < WORKING_MS);
-    const waiting = x?.waiting ? (x.waiting.since ?? true) : !!x?.trust; // 223: + the folder-trust question
+    // 223: + the folder-trust question; 237: + whether it asks (the small model may answer later) and is quiet
+    const waiting = x?.waiting ? `${x.waiting.since ?? true}|${x.waiting.asks ? 1 : 0}|${x.waiting.quiet ? 1 : 0}` : !!x?.trust;
     return [x?.id ?? null, x?.dir ?? null, x?.runId ?? null, x?.title ?? null, !!x?.sleeping, waiting, working];
   });
   rows.sort((a, b) => String(a[0]).localeCompare(String(b[0])));

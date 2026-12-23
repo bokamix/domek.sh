@@ -121,6 +121,7 @@ test('hermesEntries: bubbles and folded tools, no reasoning; an unanswered clari
   const stale = hermesEntries(rows.map((r) => ({ ...r, timestamp: 1000 })), 2000);
   assert.equal(stale.question, null);
   assert.equal(hermesEntries(rows.map((r) => ({ ...r, timestamp: 3000 })), 2000).question.id, 'c2');
+  assert.equal(hermesEntries(rows.map((r) => ({ ...r, timestamp: 1765000000.25 }))).question.at, 1765000000250, 'the row’s seconds → ms');
   // Hermes keeps 4 choices at most (MAX_CHOICES) – "Other" is the 5th row
   assert.equal(clarifyQuestions({ question: 'x', choices: ['1', '2', '3', '4', '5', '6'] })[0].choices.length, 4);
   // older single-question shape, choices trimmed, open-ended
@@ -161,6 +162,7 @@ test('hermesSessionMessages: rows from state.db, "working" only once they move, 
   assert.equal(r.total, 4, 'the open clarify call is the card, not an entry');
   assert.equal(r.working, true);
   assert.equal(r.question.id, 'c2');
+  assert.ok(Math.abs(r.question.at - Date.now()) < 60_000, 'asked at its row’s time, in ms (248: the Inbox’s order)');
   assert.equal(r.question.questions[0].choices.length, 3);
   // a session id that is not this PTY's → nothing of it is shown
   r = await hermesSessionMessages({ agent: 'hermes', tty: '/dev/ttys903', startedAt: start }, 0);

@@ -160,7 +160,7 @@ function newTermInst() {
       }
       if (k === 'v') return false;
     }
-    return !ctx.tabShortcut(e);
+    return !ctx.tabShortcut(e) && !ctx.projShortcut(e) && !ctx.decisionsShortcut(e); // 229: Option/Alt+1..9 – a project (palette.js catches it first); 230: ⌘D (decisions.js)
   });
   // fit only while shown: a hidden window would resize its PTY to nothing; debounced – one fit after a keyboard /
   // window animation, not one per frame (each is a resize of the program's screen)
@@ -304,14 +304,12 @@ export const TERM_AGENT = { claude: 'Claude Code', hermes: 'Hermes Agent', antig
 function showTermInfo(inst, r, kind) {
   Object.assign(inst, { id: r.id, ended: false, kind: r.kind, msgs: r.messages || null, runId: r.runId || null, dir: r.dir || inst.dir || ctx.state.dir, agent: r.agent || 'claude', head: { cwd: r.cwd, title: r.title } });
   const k = kind || r.kind;
-  // a "With Claude" session opened on another screen (attached here): the same short intro and "New automation saved"
-  if (!inst.helper && (r.kind === 'add' || r.kind === 'improve')) inst.helper = { kind: r.kind, dir: inst.dir, task: r.helperTask || null, ids: new Set((ctx.state.dir === inst.dir ? ctx.state.proj?.schedules || [] : []).map((s) => s.id)) };
   // a session's head says its live state (working / waiting for you / idle – paintTermState); what happens to it
-  // when it ends goes to the tooltip. Add / improve with Claude keeps its one-line instruction.
+  // when it ends goes to the tooltip.
   const shell = inst.agent === 'shell';
   inst.resumed = k === 'continue' || k === 'resume' || /\(continued\)\s*$/.test(r.title || '');
   const sess = k === 'attach' || k === 'continue' || k === 'resume' || k === 'session' || k === 'branch' || k === 'pr-review';
-  inst.stateText = sess ? '' : 'saves → returns here automatically';
+  inst.stateText = ''; // 243: "saves → returns here automatically" was the With Claude sessions' line – they are gone
   inst.stateTip = !sess ? '' : shell ? (k === 'continue' ? 'Continued – a new shell under the saved output. Kept in the history, not summarized.' : 'Kept in the history, not summarized.') : 'Summarized in the history when it ends – can be continued later.';
   if (inst === term) paintTermHead();
 }
@@ -369,16 +367,10 @@ export async function openTerm(kind, ref) {
   showTermInfo(inst, r, kind);
   // the start view – the one picked last, else the phone Messages, the Mac Terminal
   if (term === inst && (kind === 'session' || kind === 'branch' || kind === 'pr-review')) ctx.setTermMode(ctx.pickTermMode());
-  // 069 L (P2-5): "With Claude" (add / improve) – a conversation, so the phone starts in Messages, not the raw terminal;
-  // what the project had before, to find the new entry once the skill saved it (onPtyReturned → helperReturned)
-  if (kind === 'add' || kind === 'improve') {
-    inst.helper = { kind, dir, task: kind === 'improve' ? String(ref ?? '').split('\n')[0] : null, ids: new Set((ctx.state.dir === dir ? ctx.state.proj?.schedules || [] : []).map((s) => s.id)) };
-    if (term === inst && ctx.isPhone()) ctx.setTermMode('messages');
-  }
   // a program that prints nothing for a while: its (empty) screen rather than a skeleton forever
   inst.loadT = setTimeout(() => termLoaded(inst), 4000);
   ctx.openTab({ type: 'term', pty: r.id, dir: dir || null, runId: inst.runId, agent: inst.agent, title: r.title });
-  if (kind === 'session' || kind === 'branch' || kind === 'pr-review' || kind === 'continue' || kind === 'external' || kind === 'add' || kind === 'improve') ctx.refresh(); // add / improve have a history entry too
+  if (kind === 'session' || kind === 'branch' || kind === 'pr-review' || kind === 'continue' || kind === 'external') ctx.refresh();
 }
 const START_LABEL = { claude: 'Starting Claude Code', hermes: 'Starting Hermes', antigravity: 'Starting Antigravity', codex: 'Starting Codex', shell: 'Opening shell' };
 function startLabel(kind, ref) {

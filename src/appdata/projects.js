@@ -15,6 +15,7 @@ import { learnStamp } from '../core/learn.js';
 import { foldMissed, taskState } from '../core/autostate.js';
 import { assistantRaw } from '../sessions/assistant-env.js';
 import { usageView } from '../core/usage.js';
+import { statsView } from '../core/stats.js';
 import { isKnown, isAssistantDir, canApprove, pendingDirs, snapshotPending, isPending, iso, when } from './guards.js';
 import { runSummary, withExternal } from './runs.js';
 import { exampleList } from './examples.js';
@@ -22,6 +23,17 @@ import { projectJournal, projectMainAgent, projectReview } from './review.js';
 
 /** Tokens and cost – today / 7 days / 30 days, by project and by agent (src/usage.js; fresh: skip the memo). */
 export const usageFor = (opts) => usageView({ fresh: !!(opts && typeof opts === 'object' && opts.fresh) });
+
+/**
+ * 246: Stats – usage plus the work-hygiene measures, all projects or one (src/core/stats.js). Read-only: it only
+ * filters what the overall view shows anyway, so a project no longer registered (still in the history) can be opened.
+ */
+export function statsFor(opts) {
+  const o = opts && typeof opts === 'object' ? opts : {};
+  const project = typeof o.project === 'string' && o.project ? o.project : null;
+  if (project && (project.length > 4096 || !path.isAbsolute(project))) return { ok: false, error: 'not a project folder' };
+  return statsView({ project, fresh: !!o.fresh, format: o.export === 'csv' || o.export === 'json' ? o.export : null });
+}
 
 /** Header + sidebar: daemon, discovery, every registered project with ✓/⚠/✗ counts. */
 export function snapshot(hub, now = new Date()) {

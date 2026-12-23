@@ -5,5 +5,5 @@ a **name**, **when** and a **prompt**. At the scheduled time domek.sh runs `clau
 folder, saves the result to the run history, has a small agent **verify** that the task was actually done, and lets
 you **jump into the session** (`claude --resume`) to continue the conversation.
 
-`domek` opens a terminal UI (similar in feel to Claude Code) with a **dashboard of all your projects**: every folder
-with a `domek.json` on your disk is found automatically.
+`domek app` opens the desktop app (`domek serve`: the same in a browser and on the phone) with **all your projects**:
+every folder with a `domek.json` on your disk is found automatically. Every action also has a `domek` command.

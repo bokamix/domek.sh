@@ -11,19 +11,17 @@
 // ({ before, limit, project }); each entry carries its project (a coloured label; its sources open in that project),
 // a chip row filters by project (on the server: the pages are the filtered ones), Now sums what no project has written
 // up yet; Update now and Build history stay in the projects.
-// 218: the "Active" chip – only what lives now: the app's Active list (the left column's, ctx.active()) + external
-// sessions the server flags as live. Its rows come from that list, not from the journal: a session opened long ago shows
-// too, and a finished one leaves within a refresh.
+// 218: a session that lives now has a "live" badge in its entry – by the app's Active list (the left column's,
+// ctx.active()) + external sessions the server flags as live. 244 e2: the Timeline is the journal, not a second list of
+// sessions – no "Active" / "Conversations" filters and no session rows under Now (they are in the Sessions card).
 'use strict';
 
 (function () {
-  let C = null; // ctx from app.js: h, I, relTime, fullDate, agentIcon, agentName, openSource, updateNow, reduceMotion, isPhone, swatch, active, openActive, stateMark, unreadOf, plainTitle, patchKids, withSig
+  let C = null; // ctx from app.js: h, I, relTime, fullDate, agentIcon, agentName, openSource, updateNow, reduceMotion, isPhone, swatch, active, patchKids, withSig
   const views = new Map(); // dir → view state
 
   const FILTERS = [
     ['all', 'All', null],
-    ['active', 'Active', 'live'],
-    ['conv', 'Conversations', 'chat'],
     ['auto', 'Automations', 'clock'],
     ['commits', 'Commits', 'branch'],
   ];
@@ -64,56 +62,50 @@
   function typesOf(d) {
     return { conv: d?.sessions?.length || 0, auto: d?.runs?.length || 0, commits: d?.commits?.length || 0 };
   }
-  /** Does an entry (or Now) have something to show under the filter? dir: the folder of its sources. */
-  const shows = (v, d, dir) => (v.filter === 'all' ? true : v.filter === 'active' ? !!d && [...(d.sessions || []), ...(d.runs || [])].some((x) => v.live.has(x, x.dir || dir)) : typesOf(d)[v.filter] > 0);
+  /** Does an entry (or Now) have something to show under the filter? */
+  const shows = (v, d) => v.filter === 'all' || typesOf(d)[v.filter] > 0;
 
   // ---------- 218: what lives now ----------
   /**
-   * The live items of the timeline. act: the app's Active answer (null = not loaded yet) – the one definition of "live"
+   * What of the timeline is live. act: the app's Active answer (null = not loaded yet) – the one definition of "live"
    * for everything domek.sh runs: a stale flag in the loaded journal never keeps an ended session. An external session is
    * live when it is in that list or flagged: the project's row (runs: its `active`) or, without one, `live` of a source.
-   * dir: one folder (null = all). sources: [{ dir, x }] – the sessions of the loaded Now and entries.
-   * → { loaded, sessions, runs, n, has(x, dir), sig } (rows in the order of the Active list, one per session)
+   * dir: one folder (null = all). sources: [{ dir, x }] – the sessions of the loaded entries.
+   * → { n: how many (one per session), has(x, dir), sig }
    */
   function liveModel({ act = null, dir = null, runs = [], sources = [] } = {}) {
     const loaded = Array.isArray(act?.active);
-    const out = { loaded, sessions: [], runs: [], n: 0 };
     const keys = new Set();
+    const refs = [];
     const id = (d, ref) => `${d}\n${ref}`;
-    const put = (kind, d, ref, item) => {
+    const put = (d, ref) => {
       if (!ref || keys.has(id(d, ref))) return;
       keys.add(id(d, ref));
-      out[kind].push({ ref, dir: d, ...item });
+      refs.push(id(d, ref));
     };
     for (const a of loaded ? act.active : []) {
       if (!a || (dir && a.dir !== dir)) continue;
       const ext = a.sessionId ? `ext-${a.agent || 'claude'}-${a.sessionId}` : null;
-      put(a.type === 'run' ? 'runs' : 'sessions', a.dir, a.runId || ext || a.pty, { agent: a.agent, title: a.title, at: a.startedAt || null, state: a.state, project: a.project, assistant: !!a.home, row: a });
+      put(a.dir, a.runId || ext || a.pty);
       if (ext) keys.add(id(a.dir, ext)); // the same session under its external key
     }
     const known = new Map(); // external sessions of the shown project – its list is fresher than the journal's answer
     for (const r of runs) {
       if (r?.kind !== 'external' || !dir) continue;
       known.set(id(dir, r.id), !!r.active);
-      if (r.active) put('sessions', dir, r.id, { kind: 'external', agent: r.agent, sessionId: r.sessionId, title: r.name, recap: r.summary || null, at: r.startedAt || r.lastAt || null });
+      if (r.active) put(dir, r.id);
     }
     const flagged = (x, d) => (known.has(id(d, x.ref)) ? known.get(id(d, x.ref)) : x.kind === 'external' || !loaded ? !!x.live : false);
-    for (const { dir: d, x } of sources) if (x?.ref && flagged(x, d)) put('sessions', d, x.ref, { ...x });
-    out.n = out.sessions.length + out.runs.length;
-    out.has = (x, d) => !!x && (keys.has(id(d, x.ref)) || flagged(x, d));
-    out.sig = JSON.stringify([loaded, [...out.sessions, ...out.runs].map((x) => [x.dir, x.ref, x.state || null, x.title])]);
-    return out;
+    for (const { dir: d, x } of sources) if (x?.ref && flagged(x, d)) put(d, x.ref);
+    return { n: refs.length, has: (x, d) => !!x && (keys.has(id(d, x.ref)) || flagged(x, d)), sig: JSON.stringify([loaded, refs]) };
   }
   /** The live ones first, each part in its order – before a list is cut to its first few. */
   const liveFirst = (list, isLive) => [...list.filter((x) => isLive(x)), ...list.filter((x) => !isLive(x))];
 
   function liveOf(v) {
     const sources = [];
-    for (const x of v.now?.detail?.sessions || []) sources.push({ dir: x.dir || v.dir, x });
     for (const en of v.entries) for (const x of en.detail?.sessions || []) sources.push({ dir: en.dir || v.dir, x });
-    const m = liveModel({ act: C.active?.() || null, dir: v.multi ? v.proj : v.dir, runs: v.multi ? [] : v.project?.runs || [], sources });
-    m.sig += [...m.sessions].map((x) => (x.row && C.unreadOf?.(x.row) ? '1' : '0')).join('');
-    return m;
+    return liveModel({ act: C.active?.() || null, dir: v.multi ? v.proj : v.dir, runs: v.multi ? [] : v.project?.runs || [], sources });
   }
   const ekey = (en) => en.key || en.id; // 173: the global timeline's entries are keyed by project + id
   const ALL = '\u0000all'; // the global view's state key (never a folder)
@@ -186,7 +178,7 @@
 
   function checkSentinel(v) {
     const s = v.root?.querySelector('.tl-sentinel');
-    if (!s || !v.hasMore || v.loadingMore || v.filter === 'active' || !v.root.isConnected) return;
+    if (!s || !v.hasMore || v.loadingMore || !v.root.isConnected) return;
     const r = s.getBoundingClientRect();
     if (r.top < window.innerHeight + 400) load(v, { more: true });
   }
@@ -200,7 +192,7 @@
     return C.withSig(
       h(
         'button',
-        { type: 'button', class: `tl-chip tl-c-${k}${on ? ' on' : ''}`, 'data-row': `tl-chip:${k}`, 'aria-pressed': on ? 'true' : 'false', title: k === 'active' ? 'Only what is open or running right now' : null, onclick: () => ((v.filter = k), v.nodes.clear(), draw(v)) },
+        { type: 'button', class: `tl-chip tl-c-${k}${on ? ' on' : ''}`, 'data-row': `tl-chip:${k}`, 'aria-pressed': on ? 'true' : 'false', onclick: () => ((v.filter = k), v.nodes.clear(), draw(v)) },
         icon ? h('span', { class: 'tl-chip-dot' }) : null,
         label,
         n != null ? h('span', { class: 'tl-chip-n' }, String(n)) : null,
@@ -245,12 +237,11 @@
   }
 
   function header(v, p) {
-    const counts = { active: 0, conv: 0, auto: 0, commits: 0 };
+    const counts = { auto: 0, commits: 0 };
     for (const e of v.entries) {
       const t = typesOf(e.detail);
       for (const k in counts) counts[k] += t[k] ? 1 : 0;
     }
-    counts.active = v.live.n; // the live items themselves, not entries
     const sub = v.multi ? `${v.total ? plural(v.total, 'entry', 'entries') : 'No entries yet'} · ${v.proj ? v.projects.find((x) => x.dir === v.proj)?.name || 'one project' : 'all projects'}` : v.total ? `${plural(v.total, 'entry', 'entries')}${v.writer ? ` · written by ${writerText(v.writer.agent, v.writer.model, v.writer.fallback ? v.writer.wanted : null)}` : ''}` : v.writer ? `Written by ${writerText(v.writer.agent, v.writer.model, v.writer.fallback ? v.writer.wanted : null)}` : '';
     return h(
       'header',
@@ -263,69 +254,11 @@
         v.multi ? null : bfPill(v),
       ),
       projChips(v),
-      h('div', { class: 'tl-chips', 'data-patch': 'chips', role: 'group', 'aria-label': 'Show' }, FILTERS.map(([k, label, icon]) => chip(v, k, label, icon, k === 'all' ? null : k === 'active' && v.live.loaded ? counts.active : counts[k] || null))),
-    );
-  }
-
-  /** 218: Now under "Active" – every live session and run, no limit. */
-  function activeNode(v) {
-    const L = v.live;
-    const parts = [];
-    if (L.sessions.length) parts.push(plural(L.sessions.length, 'conversation'));
-    if (L.runs.length) parts.push(plural(L.runs.length, 'automation run'));
-    const np = new Set([...L.sessions, ...L.runs].map((x) => x.dir)).size;
-    const where = v.multi && !v.proj ? 'in any project' : 'in this project';
-    const title = !L.loaded && !L.n ? 'Checking what is active…' : L.n ? `${L.n} active now` : 'Nothing is active right now';
-    const sub = L.n ? `${parts.join(' · ')}${v.multi && np > 1 ? ` in ${np} projects` : ''}` : L.loaded ? `No open sessions and no automations running ${where}.` : '';
-    return h(
-      'li',
-      { class: `tl-now tl-now-active${L.n ? ' fresh' : ''}`, 'data-patch': 'now-active' },
-      h('div', { class: 'tl-gutter' }, h('span', { class: 'tl-time' }, 'Now')),
-      C.withSig(h('span', { class: 'tl-node tl-node-now', 'data-keep': 'node', 'aria-hidden': 'true' }, h('i'))),
-      h(
-        'div',
-        { class: 'tl-card tl-now-card', 'data-patch': 'card' },
-        h('div', { class: 'tl-now-head' }, h('div', { class: 'tl-now-text', role: 'status' }, h('div', { class: 'tl-now-title' }, title), sub ? h('div', { class: 'tl-now-sub' }, sub) : null)),
-        L.n
-          ? h(
-              'div',
-              { class: 'tl-detail', 'data-patch': 'live' },
-              L.sessions.length ? h('div', { class: 'tl-src tl-c-conv', 'data-patch': 'live-conv' }, L.runs.length ? liveHead('Conversations', L.sessions.length) : null, L.sessions.map((x) => activeRow(v, x))) : null,
-              L.runs.length ? h('div', { class: 'tl-src tl-c-auto', 'data-patch': 'live-auto' }, liveHead('Automations', L.runs.length), L.runs.map((x) => activeRow(v, x, true))) : null,
-            )
-          : null,
-      ),
-    );
-  }
-  const liveHead = (text, n) => h('div', { class: 'tl-src-h' }, h('span', { class: 'tl-chip-dot' }), text, h('span', { class: 'tl-src-n' }, String(n)));
-  /** One live item – the state in the app's words (stateMark); a click opens it as its row in the left column does. */
-  function activeRow(v, x, run = false) {
-    const unread = !!x.row && !!C.unreadOf?.(x.row);
-    const [tone, word] = OUTCOME[x.state === 'waiting' ? 'waiting' : 'running'];
-    const title = C.plainTitle(x.title) || (run ? 'Run' : 'Session');
-    const name = v.multi ? v.projects.find((p) => p.dir === x.dir) : null;
-    const tag = v.multi && !v.proj && (name?.name || x.project) ? projTag(name?.name || x.project, name ? name.assistant : x.assistant) : null;
-    const today = x.at && dayKey(x.at) === dayKey(new Date().toISOString());
-    const when = !x.at ? '' : today ? hm(x.at) : new Date(x.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-    return C.withSig(
-      h(
-        'button',
-        { type: 'button', class: `tl-row ${run ? 'tl-run' : 'tl-sess'} tl-active-row`, 'data-row': `tl-live:${x.dir}:${x.ref}`, title: `Open – ${title}`, onclick: () => (x.row ? C.openActive(x.row) : C.openSource(x.dir, x)) },
-        run ? h('span', { class: `tl-st tl-st-${tone}`, 'aria-hidden': 'true' }) : h('span', { class: 'tl-row-ic' }, C.agentIcon(x.agent)),
-        h(
-          'span',
-          { class: 'tl-row-main' },
-          h('span', { class: 'tl-row-title' }, tag, title, !run && !x.state ? h('span', { class: 'tl-live' }, 'live') : null),
-          run ? h('span', { class: `tl-row-sub tl-tone-${tone}` }, word) : x.state || x.recap ? h('span', { class: 'tl-row-sub' }, x.state ? C.stateMark(x.state, { unread }) : x.recap) : null,
-        ),
-        when ? h('span', { class: 'tl-row-when', title: `Started ${C.fullDate(x.at)}` }, when) : null,
-      ),
-      x.row ? { ...x.row, lastAt: null } : x,
+      h('div', { class: 'tl-chips', 'data-patch': 'chips', role: 'group', 'aria-label': 'Show' }, FILTERS.map(([k, label, icon]) => chip(v, k, label, icon, counts[k] || null))),
     );
   }
 
   function nowNode(v) {
-    if (v.filter === 'active') return activeNode(v);
     const n = v.now;
     const busy = !v.multi && (v.running || C.busy(v.dir));
     const parts = [];
@@ -333,13 +266,14 @@
     if (n?.counts?.runs) parts.push(plural(n.counts.runs, 'run'));
     if (n?.counts?.commits) parts.push(plural(n.counts.commits, 'commit'));
     const fresh = parts.length > 0;
-    if (!shows(v, n?.detail, v.dir) && !busy) return null;
+    if (!shows(v, n?.detail) && !busy) return null;
     const btn = h(
       'button',
       { type: 'button', class: `btn ${fresh ? 'primary-soft' : 'ghost'} tiny tl-update`, disabled: busy || !v.enabled, title: 'Write a new entry now – about what happened since the last one', onclick: () => C.updateNow(v.dir) },
       I(busy ? 'loader' : 'sparkle', 13),
       busy ? 'Writing…' : 'Update now',
     );
+    // 244 e2: the conversations are only counted here – their rows are in the Sessions card
     const items = fresh ? detailBody(v, n.detail, { compact: true }) : null;
     const np = n?.projects?.length || 0;
     const sub = v.multi
@@ -390,28 +324,25 @@
     const tag = (x) => (v.multi && compact && x.project ? projTag(x.project, x.assistant) : null);
     if (!d) return null;
     const live = (x) => v.live.has(x, x.dir || dir);
-    // 218: Active keeps the live sources only; Now puts them first, before its list is cut
-    const pick = (list) => (v.filter === 'active' ? list.filter(live) : compact ? liveFirst(list, live) : list);
-    d = { sessions: pick(d.sessions || []), runs: pick(d.runs || []), commits: v.filter === 'active' ? [] : d.commits };
-    const f = v.filter === 'active' ? 'all' : v.filter;
+    if (compact) d = { sessions: [], runs: liveFirst(d.runs || [], live), commits: d.commits }; // Now: live runs before the cut
+    const f = v.filter;
     const max = compact ? 4 : Infinity;
     const groups = [];
-    if ((f === 'all' || f === 'conv') && d.sessions?.length) {
+    if (f === 'all' && d.sessions?.length) {
       groups.push(
         h(
           'div',
           { class: 'tl-src tl-c-conv' },
-          compact ? null : h('div', { class: 'tl-src-h' }, h('span', { class: 'tl-chip-dot' }), 'Conversations', h('span', { class: 'tl-src-n' }, String(d.sessions.length))),
-          d.sessions.slice(0, max).map((x) =>
+          h('div', { class: 'tl-src-h' }, h('span', { class: 'tl-chip-dot' }), 'Conversations', h('span', { class: 'tl-src-n' }, String(d.sessions.length))),
+          d.sessions.map((x) =>
             h(
               'button',
               { type: 'button', class: `tl-row tl-sess${x.gone ? ' gone' : ''}`, disabled: !!x.gone, title: x.gone ? 'This session was removed from the history' : `Open – ${x.title}`, onclick: (e) => (e.stopPropagation(), C.openSource(x.dir || dir, x)) },
               h('span', { class: 'tl-row-ic' }, C.agentIcon(x.agent)),
-              h('span', { class: 'tl-row-main' }, h('span', { class: 'tl-row-title' }, tag(x), x.title || 'Session', live(x) ? h('span', { class: 'tl-live' }, 'live') : null), x.recap ? h('span', { class: 'tl-row-sub' }, x.recap) : null),
+              h('span', { class: 'tl-row-main' }, h('span', { class: 'tl-row-title' }, x.title || 'Session', live(x) ? h('span', { class: 'tl-live' }, 'live') : null), x.recap ? h('span', { class: 'tl-row-sub' }, x.recap) : null),
               x.at ? h('span', { class: 'tl-row-when' }, hm(x.at)) : null,
             ),
           ),
-          d.sessions.length > max ? h('div', { class: 'tl-row-more' }, `+${d.sessions.length - max} more`) : null,
         ),
       );
     }
@@ -474,10 +405,10 @@
     const open = v.open.has(id);
     const t = typesOf(en.detail);
     const on = (en.detail?.sessions || []).filter((x) => v.live.has(x, en.dir || v.dir)).map((x) => x.ref); // the live badges
-    const sig = JSON.stringify([id, en.to, en.title, en.summary, open, v.filter, en.detail, on, v.filter === 'active' ? v.live.sig : null, C.isPhone()]);
+    const sig = JSON.stringify([id, en.to, en.title, en.summary, open, v.filter, en.detail, on, C.isPhone()]);
     const kept = v.nodes.get(id);
     if (kept && kept.sig === sig) return kept.el;
-    const lead = v.filter !== 'all' && v.filter !== 'active' ? v.filter : t.conv ? 'conv' : t.auto ? 'auto' : t.commits ? 'commits' : 'none';
+    const lead = v.filter !== 'all' ? v.filter : t.conv ? 'conv' : t.auto ? 'auto' : t.commits ? 'commits' : 'none';
     const toggle = (byKey = false) => {
       if (open) v.open.delete(id);
       else (v.open.add(id), (v.unfold = id)); // only the entry just opened unfolds (animated)
@@ -519,7 +450,7 @@
   }
 
   function days(v) {
-    const shown = v.entries.filter((e) => shows(v, e.detail, e.dir || v.dir));
+    const shown = v.entries.filter((e) => shows(v, e.detail));
     const out = [];
     let cur = null;
     for (const en of shown) {
@@ -629,10 +560,9 @@
     if (!v.root || !C) return;
     const p = v.project;
     v.live = liveOf(v);
-    const active = v.filter === 'active'; // 218: no paging through the whole journal for it – Now has every live item
     const list = days(v);
-    const filtered = v.filter !== 'all' && !active && !list.length && v.entries.length;
-    const end = active ? null : v.loadingMore
+    const filtered = v.filter !== 'all' && !list.length && v.entries.length;
+    const end = v.loadingMore
       ? h('div', { class: 'tl-sentinel loading' }, h('span', { class: 'tl-spin' }, I('loader', 14)), 'Loading older entries…')
       : v.hasMore
         ? h('div', { class: 'tl-sentinel' }, h('button', { type: 'button', class: 'btn ghost tiny', onclick: () => load(v, { more: true }) }, 'Load older entries'))
@@ -643,7 +573,7 @@
       header(v, p),
       v.error ? h('div', { class: 'tl-err tl-err-top' }, I('warning', 13), h('span', {}, v.error)) : null,
       v.enabled === false ? h('div', { class: 'tl-off' }, 'The journal is off for this project ("journal": false in domek.json, or journalHours 0).') : null,
-      h('ol', { class: 'tl-rail', 'data-patch': 'rail' }, active ? [nowNode(v), list] : v.first && v.loading ? skeleton() : [v.enabled === false ? null : nowNode(v), list, bfNode(v)]),
+      h('ol', { class: 'tl-rail', 'data-patch': 'rail' }, v.first && v.loading ? skeleton() : [v.enabled === false ? null : nowNode(v), list, bfNode(v)]),
       filtered ? h('div', { class: 'tl-empty' }, `No entries with ${FILTERS.find((x) => x[0] === v.filter)[1].toLowerCase()} in what is loaded.`, v.hasMore ? ' Older ones load as you scroll.' : '') : null,
       end,
     ];
@@ -661,13 +591,13 @@
       });
     if (v.io) v.io.disconnect();
     const s = v.root.querySelector('.tl-sentinel');
-    if (s && v.hasMore && !active && 'IntersectionObserver' in window) {
+    if (s && v.hasMore && 'IntersectionObserver' in window) {
       v.io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && load(v, { more: true }), { rootMargin: '0px 0px 400px 0px' });
       v.io.observe(s);
     }
   }
 
-  /** 218: drawn again only when a live item came, went or changed its state (called on every refresh of the page). */
+  /** 218: drawn again only when a live item came or went (called on every refresh of the page). */
   function redrawLive(v) {
     if (!v.root.firstChild || liveOf(v).sig !== v.live.sig) draw(v);
   }

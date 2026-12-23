@@ -503,7 +503,7 @@ test('108: an Antigravity session whose conversation was not found is kept with 
   p.close();
 });
 
-test('066: a live Antigravity in Active – working while its answer runs, then waiting for you (Inbox only when it asks); clean title', { skip }, async (t) => {
+test('066: a live Antigravity in Active – working while its answer runs, then waiting for you (in the Inbox: a question or a finished session); clean title', { skip }, async (t) => {
   const { dir, hub } = await setup();
   const host = createTermHost(loadPty(), hub);
   t.after(() => host.killAll()); // a failed assertion must not leave its PTY alive: the file would never end
@@ -524,11 +524,11 @@ test('066: a live Antigravity in Active – working while its answer runs, then 
   const item = appdata.inboxView(hub, host.terms.list()).items.find((i) => i.source?.pty === s.id);
   assert.equal(item?.type, 'waiting');
   assert.equal(item.source.agent, 'antigravity');
-  // an answer that asks nothing → still "waiting for you" in Active, but no Inbox entry
+  // an answer that asks nothing → "waiting for you" in Active and a finished session in the Inbox (248)
   host.terms.write(s.id, 'thanks\r');
   await until(() => row()?.waiting && row().waiting.asks === false && /echo: thanks/.test(row().waiting.text), LIMIT, 'a plain answer');
   assert.equal(active().state, 'waiting');
-  assert.ok(!appdata.inboxView(hub, host.terms.list()).items.some((i) => i.source?.pty === s.id));
+  assert.deepEqual(appdata.inboxView(hub, host.terms.list()).items.filter((i) => i.source?.pty === s.id).map((i) => i.type), ['unseen']);
   host.terms.write(s.id, 'q\r');
   await until(() => !host.list().some((t) => t.id === s.id), LIMIT, 'session ended');
 });

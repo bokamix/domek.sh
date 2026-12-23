@@ -22,10 +22,16 @@ settings), `hooks.json` (webhook tokens, 0600), `update-check.json` (last new-ve
 `logs/` ([diagnostic logs](#diagnostic-logs-errors-and-performance)), `messages/` ([messages sent to agents](#messages-sent-to-agents)).
 Both data folders are created private (`0700`).
 
+**Stats** (the app's Stats screen, `stats` in the API – `src/core/stats.js`) has no file of its own: it is counted on
+demand (cached 30 s) from `~/.domek/history/` (tokens, cost, run states, start / end times – entries of the last 61
+days, for the comparison with the 30 days before), the Assistant's `pings/` (when a decision appeared and when it was
+answered – the newest 100 closed ones of all projects are kept; an export says from which day they are
+counted) and `stale/` (sessions left alone) in its data folder. No model is called.
+
 ## Diagnostic logs (errors and performance)
 
 Every domek.sh process (the background daemon, `domek serve`, the desktop app's main process and its window, the
-browser / phone page, the TUI and the CLI) writes its errors and slow spots into **`~/.domek/logs/`** (or
+browser / phone page and the CLI) writes its errors and slow spots into **`~/.domek/logs/`** (or
 `$DOMEK_HOME/logs`). Only on this machine – nothing is sent anywhere, unless you send a bug report yourself (its
 summary of recent errors, see [Reporting bugs](#reporting-bugs)).
 
@@ -36,7 +42,7 @@ summary of recent errors, see [Reporting bugs](#reporting-bugs)).
   ```
 
   `lvl`: `error`, `warn`, `slow` (a call over 300 ms – with `ms`), `info` / `debug` (only with `DOMEK_DEBUG=1`).
-  `proc`: `daemon`, `serve`, `desktop-main`, `renderer` (the app window), `web` (a browser / the phone), `tui`, `cli`, `mcp`.
+  `proc`: `daemon`, `serve`, `desktop-main`, `renderer` (the app window), `web` (a browser / the phone), `cli`, `mcp` (older logs may also show `tui`, the terminal dashboard that is gone now).
   `src`: where it happened – `api` (a `domek serve` method), `ipc` (a desktop app method), `tick` (the scheduler loop),
   `engine` / `hub`, `spawn` (an agent did not start), `pty` (a terminal), `uncaught` / `unhandledRejection` (a crash),
   `window` / `promise` / `console` / `render` (the page). The same event repeated within a minute is one line with

@@ -2,7 +2,7 @@
 // src/sessions/message-log.js, src/appdata/messages.js). A row leads back to its conversation, also of an ended session.
 // Nothing here sends by itself, and Send again keeps the message's id, so it is typed once. The text is shown as text.
 import { ctx } from './ctx.js';
-import { I, OFFLINE_TEXT, act, h, keep, mark, offline, patchKids, toast } from './helpers.js';
+import { I, OFFLINE_TEXT, act, errShort, h, keep, mark, offline, patchKids, toast } from './helpers.js';
 
 const STATE = { failed: ['Not delivered', 'err'], unconfirmed: ['Not confirmed', 'muted'], pending: ['On its way', 'muted'], arrived: ['Delivered', 'ok'] };
 const open = new Set(); // ids of the rows shown whole
@@ -239,7 +239,7 @@ function paintLog() {
   }
   const l = log.list;
   const note = (t, cls = 'dim') => keep(h('div', { class: `small ml-note ${cls}` }, t), 'ml-note');
-  paint(log.el.querySelector('.ml-list'), [log.error ? note(`✗ ${log.error}`, 'err') : !l ? note('Loading…') : !l.length ? note(NONE[log.filter]) : null, (l || []).map(row), l?.length >= LIMIT ? keep(h('div', { class: 'dim small' }, `The newest ${LIMIT}. More in a terminal: domek logs --messages --all -n 1000`), 'ml-end') : null]);
+  paint(log.el.querySelector('.ml-list'), [log.error ? note(errShort(`✗ ${log.error}`), 'err') : !l ? note('Loading…') : !l.length ? note(NONE[log.filter]) : null, (l || []).map(row), l?.length >= LIMIT ? keep(h('div', { class: 'dim small' }, `The newest ${LIMIT}. More in a terminal: domek logs --messages --all -n 1000`), 'ml-end') : null]);
 }
 /** Every message sent to an agent and what became of it (also when nothing was lost). */
 export function openMessageLog() {

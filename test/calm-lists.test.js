@@ -70,7 +70,7 @@ test('one session state: working · waiting for you · done (unread) · sleeping
 
 test('wiring: the lists ask calmRows, the state mark and the connection marker are in the page', () => {
   const app = readRendererApp();
-  for (const id of ['main:sessions', 'main:hist', 'all:recent', 'all:tiles', 'side:active', 'side:needs', 'side:projects', 'side:recent']) assert.ok(app.includes(`'${id}'`), id);
+  for (const id of ['main:sessions', 'all:recent', 'all:tiles', 'side:projects', 'side:recent']) assert.ok(app.includes(`'${id}'`), id);
   assert.match(app, /function stateMark\(/);
   assert.match(app, /Offline · as of/); // 153: the marker says from when the data on screen is
   assert.match(fs.readFileSync(new URL('../desktop/renderer/index.html', import.meta.url), 'utf8'), /id="connMark"/);

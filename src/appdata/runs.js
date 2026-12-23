@@ -12,7 +12,7 @@ import * as external from '../sessions/external.js';
 import { externalNames } from '../core/names.js';
 import { renameSession } from '../files/rename.js';
 import { runIOInfo } from '../mcp/io.js';
-import { runFacts, similarNotes, runVerdict } from '../core/autostate.js';
+import { runFacts, similarNotes } from '../core/autostate.js';
 import { isKnown, isAssistantDir, isPending, findRun, pidBelongsToRun, when, oneLineTitle, liveSessionPrompt } from './guards.js';
 
 /**
@@ -294,27 +294,4 @@ export function stopRunning(dir, runId) {
   if (stopProcess(r)) return { ok: true };
   takeStopMark(dir, r.id);
   return { ok: false, error: 'could not stop the process' };
-}
-
-/**
- * The run "Fix with Claude" was opened from, as text for the improve prompt – what went wrong (the
- * error or the verifier's remark, once), the end of the agent's answer and the last steps of its transcript.
- */
-export function focusRunText(dir, r) {
-  const v = runVerdict(r);
-  const tail = (s, n) => (s.length > n ? `…${s.slice(-n)}` : s);
-  const lines = [`Run ${r.id} (${r.trigger || 'schedule'}, started ${r.startedAt || '?'}${r.finishedAt ? `, finished ${r.finishedAt}` : ''}), process status: ${r.status}`];
-  if (v.state === 'failed') lines.push(`What went wrong: ${String(r.error || v.error || '').slice(0, 1500) || v.reason}`);
-  if (r.verify?.state === 'done' && r.verify.summary && r.verify.summary !== r.error) lines.push(`The verifier (${r.verify.status}): ${String(r.verify.summary).slice(0, 1000)}`);
-  if (r.verify?.suggestions?.length) lines.push(`The verifier's suggestions: ${r.verify.suggestions.join(' | ')}`);
-  if (r.missingOutputs?.length) lines.push(`Missing required outputs: ${r.missingOutputs.join(', ')}`);
-  if (r.result) lines.push(`The agent's final answer (end):\n${tail(String(r.result), 1500)}`);
-  try {
-    const steps = transcriptLines(readStream(dir, r.id).events)
-      .filter((t) => t.kind !== 'info')
-      .slice(-15)
-      .map((t) => `${t.kind === 'tool' ? '→' : t.kind === 'error' ? '✖' : ' '} ${String(t.text).slice(0, 300)}`);
-    if (steps.length) lines.push(`Its last steps:\n${steps.join('\n')}`);
-  } catch {}
-  return lines.join('\n');
 }

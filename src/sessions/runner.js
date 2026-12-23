@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import os from 'node:os';
 import { TASK_AGENTS } from '../core/config.js';
 import { commandParts } from '../agents/meta.js';
 import { adapterOf } from '../agents/index.js';
@@ -12,7 +11,7 @@ import { saveRun, readRun, applyResult, finishAgent } from '../core/store-runs.j
 import { hermesArgs, AGY_MODES, antigravityArgs, codexEffort, codexPermissionArgs, codexArgs, outsideDataDirs, antigravityRunArgs, codexRunArgs, hermesRunArgs, claudeRunArgs } from './run-args.js';
 import { ownRun, validSessionId, NOT_OWN } from '../core/runmeta.js';
 import { awakeTimer } from '../server/wake.js';
-import { defaultCommand, globalConfig, privateDir } from '../core/registry.js';
+import { defaultCommand, privateDir } from '../core/registry.js';
 import { runFiles, runFilesText } from '../files/taskfiles.js';
 import { dataInProject } from '../core/migrate.js';
 import { cleanAgentEnv } from '../agents/agent-env.js';
@@ -147,7 +146,7 @@ export function startRun(projectDir, schedule, { trigger = 'schedule', scheduled
     schedule: String(schedule.schedule),
     model: schedule.model || null,
     effort: schedule.effort || null,
-    permissionMode: schedule.permissionMode || 'auto',
+    permissionMode: schedule.readOnly === true ? 'dontAsk' : schedule.permissionMode || 'auto', // 234: readOnly runs ask nothing
     verifyCfg: { enabled: schedule.verify !== false, model: schedule.verifyModel || 'haiku', check: schedule.check || null },
     trigger,
     ...(inputFile ? { inputFile } : {}),
@@ -160,6 +159,7 @@ export function startRun(projectDir, schedule, { trigger = 'schedule', scheduled
     ...(agent !== 'claude' ? { verifyCommand: schedule.claudeCommand || defaultCommand() } : {}),
     timeoutMin: schedule.timeoutMin > 0 ? schedule.timeoutMin : null,
     allowAgentFiles: schedule.allowAgentFiles === true, // 095 (after extra: never from the caller)
+    readOnly: schedule.readOnly === true, // 234: Read / Grep / Glob and read-only git only (run-args.js)
     sessionId,
     startedAt: new Date().toISOString(),
     finishedAt: null,
@@ -210,7 +210,18 @@ function launch(projectDir, run, { prompt, resume, create = false }) {
   try {
     io = runIO(run.id);
   } catch {}
-  const [bin, args] = agentArgs(projectDir, run, { resume, io: adapterOf(run).run.io ? io : null, prompt });
+  let bin, args;
+  try {
+    [bin, args] = agentArgs(projectDir, run, { resume, io: adapterOf(run).run.io ? io : null, prompt });
+  } catch (e) {
+    // 234: a readOnly run without its read-only hook is never started (run-args.js throws)
+    run.status = 'error';
+    run.error = e.message;
+    run.finishedAt = new Date().toISOString();
+    settleIO(projectDir, run);
+    saveRun(projectDir, run, { launch: create });
+    return { run, done: Promise.resolve(run) };
+  }
   const outPath = runFile(projectDir, run.id, 'jsonl');
   const errPath = runFile(projectDir, run.id, 'err');
   const out = fs.openSync(outPath, 'a');
@@ -455,71 +466,6 @@ export const shq = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${String(s).replac
 export function resumeCommand(run) {
   const parts = resumeArgv(run);
   return `cd ${shq(run.cwd)} && ${parts.map(shq).join(' ')}`;
-}
-
-/** Copies text to the clipboard (macOS pbcopy / Linux xclip|wl-copy). */
-export function copyToClipboard(text) {
-  for (const [bin, args] of [['pbcopy', []], ['wl-copy', []], ['xclip', ['-selection', 'clipboard']]]) {
-    const r = spawnSync(bin, args, { input: text });
-    if (!r.error && r.status === 0) return true;
-  }
-  return false;
-}
-
-/**
- * Opens the session in a new terminal window/tab. Order: tmux (new window) → iTerm → Terminal.app (macOS).
- * Returns { ok, where, error }.
- */
-/**
- * Runs a command in a new terminal window/tab, so domek.sh stays open as the control panel.
- * Order: "terminal" template from ~/.domek/config.json → tmux → iTerm → Ghostty → Terminal.app → .command file.
- * argv: [bin, ...args]. Returns { ok, where, error }.
- */
-export function openInTerminal({ cwd, argv, title = 'domek.sh' }) {
-  const cmd = `cd ${shq(cwd)} && ${argv.map(shq).join(' ')}`;
-  const osa = (script) => spawnSync('osascript', ['-e', script], { encoding: 'utf8' });
-  const asStr = (x) => '"' + x.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
-  const tpl = globalConfig().terminal;
-  if (tpl) {
-    // e.g. "open -na Ghostty --args -e zsh -lc {cmd}" or "wezterm start -- zsh -lc {cmd}"
-    const r = spawnSync('/bin/sh', ['-c', String(tpl).split('{cmd}').join(shq(cmd))], { encoding: 'utf8', env: cleanAgentEnv() });
-    return r.status === 0 ? { ok: true, where: 'new terminal window' } : { ok: false, error: (r.stderr || '').trim() || 'the "terminal" command from config.json failed' };
-  }
-  if (process.env.TMUX) {
-    const r = spawnSync('tmux', ['new-window', '-c', cwd, '-n', title.slice(0, 30), ...argv], { encoding: 'utf8' });
-    return r.status === 0 ? { ok: true, where: 'new tmux window' } : { ok: false, error: r.stderr || 'tmux' };
-  }
-  if (process.platform !== 'darwin') return { ok: false, error: 'new windows work in tmux, on macOS, or with "terminal" in ~/.domek/config.json' };
-  if (process.env.TERM_PROGRAM === 'iTerm.app') {
-    const r = osa(`tell application "iTerm"
-  activate
-  tell current window to create tab with default profile
-  tell current session of current window to write text ${asStr(cmd)}
-end tell`);
-    if (r.status === 0) return { ok: true, where: 'new iTerm tab' };
-  }
-  if (process.env.TERM_PROGRAM === 'ghostty') {
-    const r = spawnSync('open', ['-na', 'Ghostty', '--args', `--working-directory=${cwd}`, '-e', '/bin/zsh', '-lc', cmd], { encoding: 'utf8' });
-    if (r.status === 0) return { ok: true, where: 'new Ghostty window' };
-  }
-  const r = osa(`tell application "Terminal"
-  activate
-  do script ${asStr(cmd)}
-end tell`);
-  if (r.status === 0) return { ok: true, where: 'new Terminal.app window' };
-  // last resort: a .command file opened by the system
-  try {
-    const file = path.join(os.tmpdir(), `ccs-${Date.now()}.command`);
-    fs.writeFileSync(file, `#!/bin/zsh -l\n${cmd}\n`, { mode: 0o755 });
-    const o = spawnSync('open', [file]);
-    if (o.status === 0) return { ok: true, where: 'new terminal window' };
-  } catch {}
-  return { ok: false, error: (r.stderr || '').trim() || 'could not open a terminal' };
-}
-
-/** Opens a run's session in a new terminal window. */
-export function openInNewWindow(run) {
-  return openInTerminal({ cwd: run.cwd, argv: resumeArgv(run), title: `⏰ ${run.name}` });
 }
 
 /**

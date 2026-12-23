@@ -6,7 +6,7 @@ Start with the [README](../README.md) for the short version. Everything in detai
 |---|---|
 | [Overview](overview.md) | how an automation works: `domek.json` → scheduled run → verification → `--resume` |
 | [Install](install.md) | the installer, its options, the desktop app, updating, uninstalling |
-| [Usage](usage.md) | the terminal UI (dashboard, keys, adding and duplicating automations, sessions) and **all CLI commands** |
+| [Usage](usage.md) | adding and duplicating automations, approval and **all CLI commands** |
 | [Agents driving domek.sh](mcp.md) | `domek mcp` – an MCP server so agents can run tasks and talk to other agents |
 | [Agents](agents.md) | Claude Code, Hermes Agent, Google Antigravity: install and sign in |
 | [The app window](desktop-app.md) | desktop app and web UI layout: Inbox, Active, tabs, files, changes; dictation |

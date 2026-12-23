@@ -8,6 +8,7 @@ import { uploadsDir } from '../files/uploads.js';
 import { inputsDir, IO_TOOLS, ASSISTANT_RUN_TOOLS, ASSISTANT_RUN_DENIED } from '../mcp/io.js';
 import { taskFilesDir } from '../files/taskfiles.js';
 import { runSettingsEnabled, deferEnabled, writeRunSettings } from '../guards/run-settings.js';
+import { READ_ONLY_BASH_PREFIXES } from '../guards/read-only.js';
 
 const CLAUDE_ONLY_MODELS = new Set(['haiku', 'sonnet', 'opus', 'fable', 'opusplan', 'default']);
 
@@ -19,7 +20,11 @@ export function hermesArgs(schedule) {
   return args;
 }
 
-export const AGY_MODES = { auto: 'auto', acceptEdits: 'accept-edits', plan: 'plan' };
+/** 234: a "readOnly" automation's built-in tools (--tools) and the only Bash commands it may run (--allowedTools). */
+export const READ_ONLY_TOOLS = ['Read', 'Grep', 'Glob', 'Bash'];
+// (what these may not do – git log --output=, find -delete, sort -o, > file … – the run's read-only hook refuses)
+export const READ_ONLY_BASH = READ_ONLY_BASH_PREFIXES.map((c) => `Bash(${c}:*)`);
+export const AGY_MODES ={ auto: 'auto', acceptEdits: 'accept-edits', plan: 'plan' };
 
 export function antigravityArgs(run, { prompt, resume = false, addDirs = [] } = {}) {
   const args = ['--output-format', 'stream-json'];
@@ -88,14 +93,24 @@ export function claudeRunArgs({ projectDir, run, resume, io, pre }) {
   const args = [...pre, '-p', '--output-format', 'stream-json', '--verbose'];
   if (resume) args.push('--resume', run.sessionId);
   else args.push('--session-id', run.sessionId, '--name', `⏰ ${run.name}`);
-  if (io) args.push('--mcp-config', io.mcpConfig, '--allowedTools', [...IO_TOOLS, ...(io.assistant ? ASSISTANT_RUN_TOOLS : [])].join(','));
+  // 234: "only reading" – the built-in tools are cut to READ_ONLY_TOOLS and nothing is asked (dontAsk); the run's
+  // PreToolUse hook (src/guards/read-only.js) refuses every call that is not reading – over any allow rule of the user's
+  // own Claude Code settings. Without that hook (the task's own --settings / --bare) the run is not started.
+  const ro = run.readOnly === true;
+  if (ro && !runSettingsEnabled(run, pre)) throw new Error('this automation may only read, but its command has its own --settings or --bare, so domek.sh cannot enforce that – remove them from "command"');
+  if (ro) args.push('--tools', READ_ONLY_TOOLS.join(','));
+  const allowed = [...(io ? [...IO_TOOLS, ...(io.assistant ? ASSISTANT_RUN_TOOLS : [])] : []), ...(ro ? ['Read', 'Grep', 'Glob', ...READ_ONLY_BASH] : [])];
+  if (io) args.push('--mcp-config', io.mcpConfig);
+  if (allowed.length) args.push('--allowedTools', allowed.join(','));
   if (io?.assistant) args.push('--disallowedTools', ASSISTANT_RUN_DENIED.join(','));
   for (const d of outsideDataDirs(projectDir, run, io)) args.push('--add-dir', d);
-  args.push('--permission-mode', run.permissionMode || 'auto');
+  args.push('--permission-mode', ro ? 'dontAsk' : run.permissionMode || 'auto');
   if (runSettingsEnabled(run, pre)) {
     try {
       args.push('--settings', writeRunSettings(run, { projectDir, defer: deferEnabled(run, pre) }));
-    } catch {}
+    } catch (e) {
+      if (ro) throw new Error(`this automation may only read, but its read-only settings could not be written: ${e.message}`);
+    }
   }
   if (run.model) args.push('--model', run.model);
   if (run.effort) args.push('--effort', run.effort);

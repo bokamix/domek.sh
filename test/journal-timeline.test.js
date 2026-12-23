@@ -128,6 +128,8 @@ test('a Hermes project: the entry is written by Hermes one-shot (instructions on
   assert.ok(call.argv.includes('--oneshot'));
   assert.ok(!call.argv.includes('-m'), 'no model given → Hermes default');
   assert.ok(call.input.includes(J.JOURNAL_JSON_NOTE) && call.input.includes('MARK1'));
+  const { SUMMARY_SYSTEM, TASKS } = await import('../src/notify/summaries.js');
+  assert.ok(call.input.startsWith(SUMMARY_SYSTEM) && call.input.includes(`\n---\n\n${TASKS.journal}\n`), '242: the one prompt of the summaries');
   const e = J.readJournal(dir).at(-1);
   assert.equal(e.title, 'By Hermes');
   assert.deepEqual(e.points, ['x', 'y']);

@@ -26,6 +26,7 @@ import { listExternal, knownSessionIds, externalSession } from './external.js';
 import { openOutsideFor, openOutsideVersion } from './external-live.js';
 import { isKnownModel, defaultHermesCommand } from '../core/config.js';
 import { runOutcome } from '../core/autostate.js';
+import { PROFILES, SUMMARY_SYSTEM, TASKS, normalizeSummary, redactInput, recordCost, takeCall } from '../notify/summaries.js';
 
 // ---------- 169: who writes the entries – the project's main agent ----------
 // Claude Code: `claude -p --json-schema`, a cheap model (journalModel, default haiku). Hermes Agent: its one-shot mode
@@ -34,7 +35,7 @@ import { runOutcome } from '../core/autostate.js';
 // (Antigravity – no one-shot mode without tools) and a Hermes that is not installed → Claude Code.
 export const JOURNAL_AGENTS = ['claude', 'hermes'];
 export const journalAgentFor = (main) => (JOURNAL_AGENTS.includes(main) ? main : 'claude');
-export const JOURNAL_MODEL_DEFAULT = 'haiku';
+export const JOURNAL_MODEL_DEFAULT = PROFILES.journal.model; // haiku
 
 /**
  * Who writes the next entry. opts: agent (the project's main agent), command (its Claude Code command), hermesCommand,
@@ -391,6 +392,9 @@ function sourcesOf(c) {
 }
 
 // ---------- the model call (Claude haiku, detached – like session.js startRecap) ----------
+// 242 e2: the prompt (SUMMARY_SYSTEM + TASKS.journal), the redaction, the result (normalizeSummary) and the ledger are the
+// one generator's (src/notify/summaries.js). Only the call stays here: a detached process with its answer in a file, read
+// by a later tick – it outlives the app, so it cannot wait in that module's in-process slots.
 
 const ENTRY_SCHEMA = JSON.stringify({
   type: 'object',
@@ -402,19 +406,11 @@ const ENTRY_SCHEMA = JSON.stringify({
   required: ['title', 'summary', 'points'],
 });
 
-export const JOURNAL_SYSTEM = `You keep the journal of a software project. You get what happened in the project since the previous journal entry: conversations with coding agents (Claude Code, Hermes Agent) – their summaries or shortened excerpts –, runs of scheduled automations and git commits.
-Write the next journal entry: what happened in this period.
-title: a headline of at most 10 words – the main thing of the period.
-summary: 1–3 sentences: what was worked on and what came out of it (results, decisions, problems).
-points: 0–6 short items: concrete things done, decided, broken or left open; no item that only repeats the title.
-Write about the project, not about the agents ("Added the login form", not "Claude added the login form"). Do not repeat what the previous entry already says and do not invent anything that is not in the material.
-Write in the language the user used in the conversations (if unsure, the language of the previous entry).`;
-
 /** Hermes has no system-prompt / schema flags in one-shot mode: the instructions and the answer's shape go first on stdin. */
 export const JOURNAL_JSON_NOTE = 'Answer with ONE JSON object and nothing else: {"title": "…", "summary": "…", "points": ["…"]}. Use no tools.';
 
 /** The cost cap of one Claude call (--max-budget-usd); Build history's limit is a sum of these. */
-export const CALL_BUDGET_USD = 0.1;
+export const CALL_BUDGET_USD = PROFILES.journal.budgetUsd; // 0.10
 
 /** argv of the journal's model call (without the binary) for a writer (journalWriter). */
 export function journalArgs(writer, pre = [], usageFile = null) {
@@ -432,7 +428,7 @@ export function journalArgs(writer, pre = [], usageFile = null) {
     '--strict-mcp-config',
     '--max-budget-usd', CALL_BUDGET_USD.toFixed(2),
     '--model', writer.model || JOURNAL_MODEL_DEFAULT,
-    '--system-prompt', JOURNAL_SYSTEM,
+    '--system-prompt', SUMMARY_SYSTEM,
     '--tools', '',
     '--json-schema', ENTRY_SCHEMA,
   ];
@@ -443,6 +439,10 @@ function startJob(dir, st, { from, to, collected, prev, writer, now, backfill = 
   const err = fs.openSync(filePath(dir, 'journal.err'), 'w');
   const [bin, ...pre] = commandParts(writer.command);
   const args = journalArgs(writer, pre, writer.agent === 'hermes' ? filePath(dir, 'journal.usage') : null);
+  // 242: counted before the call, as every summary – a failed or stopped one too; its cost follows (finalizeJob)
+  try {
+    takeCall('journal', now.getTime());
+  } catch {}
   let child;
   try {
     child = spawn(bin, args, { cwd: dir, stdio: ['pipe', out, err], detached: true, env: cleanAgentEnv(process.env, { DOMEK_JOURNAL: '1' }) });
@@ -454,8 +454,10 @@ function startJob(dir, st, { from, to, collected, prev, writer, now, backfill = 
   saveState(dir, st);
   child.on('error', () => {});
   child.stdin.on('error', () => {});
-  const input = buildInput(dir, collected, from, to, prev, writer.agent === 'hermes' ? HERMES_INPUT_MAX : LIMITS.input);
-  child.stdin.end(writer.agent === 'hermes' ? `${JOURNAL_SYSTEM}\n\n${JOURNAL_JSON_NOTE}\n\n---\n\n${input}` : input);
+  // 242: secrets out of every line, as in the other summaries (src/notify/summaries.js – the one generator's redaction)
+  const max = (writer.agent === 'hermes' ? HERMES_INPUT_MAX : LIMITS.input) - TASKS.journal.length - 1; // the TASK line counts too
+  const input = `${TASKS.journal}\n${redactInput(buildInput(dir, collected, from, to, prev, max))}`;
+  child.stdin.end(writer.agent === 'hermes' ? `${SUMMARY_SYSTEM}\n\n${JOURNAL_JSON_NOTE}\n\n---\n\n${input}` : input);
   child.unref();
 }
 
@@ -502,6 +504,11 @@ export function readAnswer(text) {
   return { done: true, entry: so, costUsd: result.total_cost_usd ?? null, sessionId: result.session_id || null, result };
 }
 
+/** The call's cost in the summaries' daily ledger, on the day it started: what the agent said, else its whole cap. */
+const costInLedger = (job, costUsd = null) => recordCost('journal', Number.isFinite(costUsd) ? costUsd : CALL_BUDGET_USD, ms(job.at) || ms(job.startedAt));
+
+const SUMMARY_MAX = 4000; // an entry is kept for good: its summary is not cut to a card's length
+
 const countsOf = (c) => ({ sessions: c.sessions.length + c.external.length, runs: c.runs.length, commits: c.commits.length });
 
 /** Reads the model's answer once it is done → 'running' | 'added' | 'failed'. */
@@ -520,8 +527,11 @@ function finalizeJob(dir, st, now, procAlive) {
       process.kill(job.pid);
     } catch {}
   }
-  const so = ans.entry;
+  const so = normalizeSummary(ans.entry, { summaryMax: SUMMARY_MAX });
+  // Hermes has no schema: an answer in the shared prompt's other fields (did / stopped) is a summary too
+  const summary = so ? so.summary || [so.did, so.stopped].filter(Boolean).join(' ') : '';
   st.job = null;
+  costInLedger(job, ans.costUsd);
   // Build history: the call counts against its limit – its cost when the agent says it, else its whole cap
   const bf = job.backfill && st.backfill ? st.backfill : null;
   if (bf) {
@@ -531,15 +541,15 @@ function finalizeJob(dir, st, now, procAlive) {
   }
   // the journal's own Hermes session is remembered – collectSince never reports it as a conversation of the folder
   if (ans.sessionId && job.agent === 'hermes') st.ownSessions = [...(st.ownSessions || []), String(ans.sessionId)].slice(-200);
-  if (so && typeof so.summary === 'string' && (so.summary.trim() || so.title?.trim())) {
+  if (summary || so?.title) {
     const entry = {
       id: `j-${job.to.replace(/[-:T.Z]/g, '').slice(0, 14)}`,
       at: iso(now),
       from: job.from,
       to: job.to,
-      title: oneLine(so.title || so.summary, 120),
-      summary: String(so.summary).trim(),
-      points: (Array.isArray(so.points) ? so.points : []).map((p) => oneLine(p, 300)).filter(Boolean).slice(0, 6),
+      title: so.title || oneLine(summary, 120),
+      summary,
+      points: so.points || [],
       sources: job.sources,
       counts: job.counts,
       agent: job.agent || 'claude', // 169: who wrote it (entries before it: Claude)
@@ -561,7 +571,7 @@ function finalizeJob(dir, st, now, procAlive) {
   try {
     err = fs.readFileSync(filePath(dir, 'journal.err'), 'utf8').trim().split('\n').slice(-2).join(' ');
   } catch {}
-  const why = res ? (so ? 'the answer had no summary' : res.subtype && res.subtype !== 'success' ? res.subtype : job.agent === 'hermes' ? 'the agent did not answer with the entry as JSON' : res.result || 'no entry in the answer') : null;
+  const why = res ? (ans.entry ? 'the answer had no summary' : res.subtype && res.subtype !== 'success' ? res.subtype : job.agent === 'hermes' ? 'the agent did not answer with the entry as JSON' : res.result || 'no entry in the answer') : null;
   const message = oneLine(`could not write the entry: ${why || err || (age >= JOB_MAX_MS ? 'the model did not answer in time' : 'the model exited without a result')}`, 300);
   if (bf) {
     // a failed day is skipped (not retried); two in a row stop Build history
@@ -738,6 +748,7 @@ function backfillRequest(dir, st, req, { now, enabled, log }) {
       try {
         process.kill(st.job.pid); // the entries already written stay
       } catch {}
+      costInLedger(st.job); // what it used is unknown: its cap
       st.job = null;
     }
     endBackfill(bf, 'stopped', now);

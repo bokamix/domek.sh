@@ -70,7 +70,10 @@ export const FORM_OPTIONS = {
     dontAsk: 'everything that needs approval is denied',
     plan: 'read and plan only, no changes',
     bypassPermissions: 'WARNING: no restrictions at all',
+    // 234: not a Claude Code mode – the entry's readOnly (the form shows it as one more choice here)
+    readOnly: 'only reading: files, git history and read-only commands – domek.sh refuses every edit and every command that writes. Claude Code only',
   },
+  modeLabels: { readOnly: 'read only' },
   schedulePlaceholder: 'daily 9:00 · weekdays 8:30 · mon,fri 10:00 · every 30m · once 2026-12-01 09:00 · cron',
 };
 
@@ -106,7 +109,7 @@ export function taskForm(hub, dir, id) {
   // What the task gets when it leaves a field alone (defaults / global config) – the form's placeholders
   const inherited = formInherited(e.lastGood?.config);
   return s
-    ? { editId: s.id, name: s.name, schedule: String(s.schedule), prompt: s.prompt, agent: s.agent || 'claude', permissionMode: s.permissionMode, model: s.model || '', effort: s.effort || '', verify: s.verify !== false, check: s.check || '', catchUp: !!s.catchUp, enabled: s.enabled, outputs: s.outputs || [], inputs: s.inputs || [], files: s.files || [], timeoutMin: s.timeoutMin, pauseAfterErrors: s.pauseAfterErrors, inputWaitMinutes: s.inputWaitMinutes, verifyModel: s.verifyModel, cwd: s.cwd || '', webhook: !!s.webhook, inherited }
+    ? { editId: s.id, name: s.name, schedule: String(s.schedule), prompt: s.prompt, agent: s.agent || 'claude', permissionMode: s.permissionMode, model: s.model || '', effort: s.effort || '', verify: s.verify !== false, check: s.check || '', catchUp: !!s.catchUp, enabled: s.enabled, outputs: s.outputs || [], inputs: s.inputs || [], files: s.files || [], timeoutMin: s.timeoutMin, pauseAfterErrors: s.pauseAfterErrors, inputWaitMinutes: s.inputWaitMinutes, verifyModel: s.verifyModel, cwd: s.cwd || '', webhook: !!s.webhook, readOnly: s.readOnly === true, inherited }
     : { editId: null, name: '', schedule: '', prompt: '', agent: e.lastGood?.config?.defaults?.agent || 'claude', permissionMode: 'auto', model: '', effort: '', verify: true, check: '', catchUp: false, enabled: true, outputs: [], inputs: [], files: [], ...inherited, cwd: '', webhook: false, ...(example || {}), inherited };
 }
 
@@ -170,6 +173,9 @@ function formExtras(v, cur = {}) {
   const o = {};
   for (const k of ['timeoutMin', 'pauseAfterErrors', 'inputWaitMinutes', 'verifyModel', 'cwd']) if (v[k] !== undefined) o[k] = v[k];
   if (v.webhook !== undefined) o.webhook = v.webhook === true;
+  // 234: the new-automation chat's "only reading" and its undo window (undefined leaves the file alone)
+  if (v.readOnly !== undefined) o.readOnly = v.readOnly === true;
+  if (v.notBefore !== undefined) o.notBefore = typeof v.notBefore === 'string' && !Number.isNaN(Date.parse(v.notBefore)) ? v.notBefore : null;
   if (typeof o.cwd === 'string' && o.cwd && o.cwd !== (cur.cwd || '') && (path.isAbsolute(o.cwd) || o.cwd.split(/[\\/]/).includes('..'))) return { error: 'folder: a subfolder of the project, e.g. "packages/web"' };
   return o;
 }
@@ -238,7 +244,8 @@ export function cloneTask(hub, dir, id, opts = {}) {
       Object.assign(values, extras);
     }
     const target = engineOf(hub, toDir); // throws for a target waiting for approval
-    const r = cloneSchedule(src.projectDir, id, { toDir: target.projectDir, values, enable: opts.enable === true });
+    // 243: the app's Duplicate sends only a name (and the project) – the rest is copied as it is
+    const r = cloneSchedule(src.projectDir, id, { toDir: target.projectDir, values, enable: opts.enable === true, ...(typeof opts.name === 'string' && opts.name.trim() ? { name: opts.name.trim().slice(0, 80) } : {}) });
     // a task with its own command may put the target back to "waiting for approval" – the clone is written anyway
     try {
       target.reload();

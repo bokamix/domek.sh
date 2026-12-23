@@ -1,6 +1,7 @@
 // Chat attachments, linked files & image lightbox, chat input/send/queue, viewport keyboard layout, and dictation wiring.
 import { ctx } from './ctx.js';
 import { $, I, fill, h, mark, offline, toast } from './helpers.js';
+import { extViaTerminal } from './conversation.js';
 
 const kit = window.ccsTermKit;
 
@@ -410,6 +411,7 @@ export async function chatSendNow(overrideText = null) {
   }
   // an external session's own work (in its terminal) does not block: it is taken over here first (036 e2)
   if ((!text && !ready.length) || (!C.id && !C.ext) || (C.busy && !C.ext) || C.sending || C.pending != null) return;
+  if (C.ext && extViaTerminal(C.ext.agent)) return; // 240: goes on only in a terminal (Continue in Terminal) – no field
   if (C.ext && C.info?.active && !C.takeover) {
     // open in a terminal outside domek.sh: the confirmation first – the text stays in the field
     C.confirm = true;
@@ -459,6 +461,7 @@ export async function chatSendNow(overrideText = null) {
         if (ctx.tabs.active === was) ctx.tabs.active = t.key;
         if (ctx.tabs.shown === was) ctx.tabs.shown = t.key;
         for (const d in ctx.tabs.last) if (ctx.tabs.last[d] === was) ctx.tabs.last[d] = t.key;
+        ctx.tabs.mru = ctx.tabs.mru.map((k) => (k === was ? t.key : k));
         ctx.saveTabs();
         ctx.renderTabbar();
       }

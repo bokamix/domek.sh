@@ -23,7 +23,7 @@ test('the project list is patched, its rows carry a signature; the "next run" cl
   const s = fnBody('renderSidebar');
   assert.match(s, /patchKids\(\$\('projects'\), \[/);
   assert.doesNotMatch(s, /fill\(\s*\$\('projects'\),\s*q \? null/);
-  assert.match(s, /return tickTimes\(withSig\(row, p, isPin\)\)/);
+  assert.match(s, /tickTimes\(withSig\(row, p, isPin, isExpanded, pill\)\)/);
   // 160: the next run is the row's one sign (projSignal) – still built empty, the row's signature without the clock
   assert.match(s, /next: next \? p\.next : ''/);
   assert.match(fnBody('projSignal'), /'data-next': next \}\)/, 'the span is built empty – tickTimes fills it after withSig');
@@ -31,7 +31,7 @@ test('the project list is patched, its rows carry a signature; the "next run" cl
 
 test('160: a project row – the arrow place always kept, one sign at most, one line; the footer in one row', () => {
   const s = fnBody('renderSidebar');
-  assert.match(s, /: treeMode\s*\? chevSlot\(\)/, 'a project without sessions keeps the arrow place');
+  assert.match(s, /: chevSlot\(\);/, 'a project without sessions keeps the arrow place');
   assert.doesNotMatch(s, /class: 'counts'/);
   assert.doesNotMatch(s, /tree-pill/);
   assert.doesNotMatch(s, /'needs approval'\)/, 'needs approval is a sign, not a second line');
@@ -43,16 +43,14 @@ test('160: a project row – the arrow place always kept, one sign at most, one 
   for (const id of ['phoneBtn', 'learnBtn', 'feedbackBtn', 'settingsBtn', 'sideStatus']) assert.ok(foot.includes(`id="${id}"`), id);
 });
 
-test('Active, Recent and the Inbox row are patched; their clocks are filled after the signature', () => {
+test('Recent and the Inbox row are patched (241: no Needs you); their clocks are filled after the signature', () => {
   const s = fnBody('renderLive');
-  assert.match(s, /patchKids\(\$\('active'\), \[/);
+  assert.doesNotMatch(s, /\$\('active'\)/, '240 e2: no flat Active list (Classic)');
+  assert.doesNotMatch(s, /needsEl|needsYou/, '241: no Needs you under the Inbox – the Inbox is the one place');
   assert.match(s, /patchKids\(\s*\$\('recent'\)/);
   assert.match(s, /patchKids\(\$\('inboxRow'\), \[/);
-  // 151 e2: + its unread "done", and calmGone (a row kept by a frozen list after its session left)
-  assert.match(s, /tickTimes\(withSig\(row, \{ \.\.\.a, lastAt: null \}, on(, unread)?\)\)/, "a chat's lastAt moving does not rebuild its row");
   assert.match(s, /\n  ticks\(\);/, 'kept rows get their clocks moved after a rebuild pass');
   assert.match(s, /return calmGone\(tickTimes\(withSig\(row, a\)\), gone\)/);
-  assert.match(s, /'data-since': a\.startedAt \|\| null \}\)/);
   const t = fnBody('tickTimes');
   for (const k of ['since', 'ago', 'next']) assert.match(t, new RegExp(`\\[data-${k}\\]`));
 });

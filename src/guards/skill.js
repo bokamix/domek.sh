@@ -9,7 +9,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { envVar, SKILL_NAME, LEGACY_SKILL_NAMES } from '../core/brand.js';
-import { projectConfigPath } from '../core/migrate.js';
 import { homeDir } from '../core/registry.js';
 
 export { SKILL_NAME };
@@ -85,42 +84,4 @@ export function uninstallSkill(agent = 'claude') {
 
 function removeLegacySkills(agent) {
   for (const n of LEGACY_SKILL_NAMES) fs.rmSync(path.join(skillsDir(agent), n), { recursive: true, force: true });
-}
-
-/** Extra CLI args for the "add with Claude" session: no multiple-choice dialogs, plain chat only. */
-export const ADD_WITH_CLAUDE_ARGS = ['--disallowedTools=AskUserQuestion']; // single token: the flag is variadic
-
-/** First message for a session that improves an existing automation using the verifier's notes from recent runs. */
-export function improveWithClaudePrompt(dir, schedule, runs, focus = null) {
-  const notes = runs
-    .filter((r) => r.verify?.state === 'done')
-    .slice(0, 5)
-    .map((r) => {
-      const v = r.verify;
-      const lines = [`- run ${r.startedAt} – ${v.status.toUpperCase()}: ${v.summary || r.error || ''}`];
-      if (v.steps?.length) lines.push(`  steps: ${v.steps.join(' → ')}`);
-      if (v.suggestions?.length) lines.push(`  suggestions: ${v.suggestions.join(' | ')}`);
-      return lines.join('\n');
-    })
-    .join('\n');
-  // 063 E: "Fix with Claude" on a failed run – the errors of the recent failed runs, also those without a verdict
-  const errors = runs
-    .filter((r) => (r.status === 'error' || r.status === 'interrupted') && r.verify?.state !== 'done' && r.error)
-    .slice(0, 3)
-    .map((r) => `- run ${r.startedAt} – ${String(r.status).toUpperCase()}: ${String(r.error).slice(0, 500)}`)
-    .join('\n');
-  return `/${SKILL_NAME} Improve the automation "${schedule.name}" (id: ${schedule.id}) in ${projectConfigPath(dir)}, based on what happened in its recent runs (verifier notes below). Propose the concrete changes (prompt, check, permission mode, model, schedule) in one plain message, apply them after I agree, keep the id, validate with domek list, then run \`touch "$DOMEK_RETURN_FILE"\` to take me back to the dashboard.${focus ? `\n\nStart from this run – I opened this session from it:\n${String(focus).slice(0, 6000)}` : ''}\n\nRecent runs:\n${notes || '(no verified runs yet – review the prompt itself)'}${errors ? `\n\nRecent failed runs:\n${errors}` : ''}`;
-}
-
-/**
- * First message for an interactive Claude session that adds an automation. 081: Claude does not open with a
- * questionnaire – it looks at the project first and its first answer is 2–4 concrete proposals with a schedule
- * (the user picks a number or writes their own). helperKind (external.js) recognises the session by
- * "I want to add a new scheduled automation" + DOMEK_RETURN_FILE – keep both (external.js helperKind also knows the older spellings of the variable).
- */
-export function addWithClaudePrompt(dir, draft = '') {
-  const d = String(draft || '').trim().slice(0, 6000);
-  // 217: "With Claude" in the New automation form – the idea is there already, so no list of proposals first
-  if (d) return `/${SKILL_NAME} I want to add a new scheduled automation for this folder (${dir}). I started filling in the form – the draft is at the end. Look around the project quickly (README, the existing automations: \`domek list --dir .\`) and make your FIRST message a short plain message: the automation as you would set it up here (name, when it runs, what the agent does, where the result ends up), what you would change in my draft and why, and at most 2 questions if something is really unclear. Plain chat only – no question dialogs. After my OK, follow the skill: add the entry to this project's config file – the one at \`domek location --path --dir .\` (it is usually outside this folder, in ~/.domek; never create a domek.json here on your own) – then validate it. This session was opened from the domek dashboard: once the entry is saved and validated, give me a short summary and then run \`touch "$DOMEK_RETURN_FILE"\` – that closes this session and takes me back to the dashboard.\n\nMy draft:\n${d}`;
-  return `/${SKILL_NAME} I want to add a new scheduled automation for this folder (${dir}). Don't ask me what it should do yet – first look around quickly (README, ROADMAP / topics/ / TODO files if there are any, \`git log --oneline -20\`, the existing automations: \`domek list --dir .\`) and make your FIRST message a numbered list of 2–4 concrete automations that would really help in this project – none that duplicates an existing one. For each: a short name, what the agent does and where the result ends up, and when it runs (e.g. "weekdays 9:00"). End with one line: reply with a number (you can adjust it, e.g. "2, but at 8:00") or describe your own. Plain chat only – no question dialogs. After I choose, follow the skill: show the entry and, after my OK, add it to this project's config file – the one at \`domek location --path --dir .\` (it is usually outside this folder, in ~/.domek; never create a domek.json here on your own) – then validate it. This session was opened from the domek dashboard: once the entry is saved and validated, give me a short summary and then run \`touch "$DOMEK_RETURN_FILE"\` – that closes this session and takes me back to the dashboard.`;
 }

@@ -2,13 +2,16 @@
 import { ctx } from './ctx.js';
 import { automationsEmpty } from './automation-examples.js';
 import { $, HIST_FILTERS, I, OFFLINE_TEXT, act, calmGone, calmPill, calmRows, cost, fill, h, histFilter, kbRow, keep, mark, noteScroll, offline, outInfo, patchKids, pill, setHistFilter, skel, stateMark, swatch, toast, withSig } from './helpers.js';
+import { bf, briefCoverage, briefItems, briefSupported, goToItem, inboxItemsNow, loadBrief, onBrief, setUnseen } from './briefing.js';
+import { briefList } from './brief-list.js';
+import { DECISION_TYPES, inboxCount, newestFirst } from './decisions-model.js';
 
 // ---------- All projects (026): Next runs · Projects · Recent activity of every project ----------
 // One call (api overview, src/overview.js – cached ~2 s on the server) per refresh while the window is shown. The first
 // history page comes again every time; pages loaded with "Load more" are kept and merged by project + id.
 const ALL_PAGE = 30;
 const allv = { data: null, extra: [], extraFilter: null, more: false, nextBefore: null, loading: false, sig: null, open: {}, err: null };
-/** Pages loaded for another filter (changed here or in a project's All activity – the filter is shared) are dropped. */
+/** Pages loaded for another filter (the filter is remembered; a project's Sessions list has its own, 244) are dropped. */
 function allPagesFor(filter) {
   if (allv.extraFilter === filter) return;
   allv.extra = [];
@@ -222,7 +225,7 @@ export function setPilotMore(where, on) {
   } catch {}
 }
 /** what the sections show beyond the view's own data – part of a view's signature */
-const pilotSig = () => [ctx.liveSig(), (ctx.state.act?.recent || []).map((a) => [a.dir, a.runId, a.title, a.finishedAt]), ctx.state.act?.inbox || 0, ctx.state.act?.inboxDirs, ctx.unreadSig()];
+const pilotSig = () => [ctx.liveSig(), (ctx.state.act?.recent || []).map((a) => [a.dir, a.runId, a.title, a.finishedAt]), ctx.state.act?.inbox || 0, ctx.state.act?.inboxDirs, ctx.unreadSig(), briefSupported() && bf.loaded ? [briefItems().map((it) => it.key), [...bf.busy], offline()] : null];
 function pilotOpen(x) {
   const it = x.item;
   if (x.kind === 'live') return ctx.openActive(it);
@@ -249,10 +252,23 @@ function pilotRow(x, chip) {
   );
   return ctx.tickTimes(withSig(row, { ...it, lastAt: null }, x.kind, unread, chip));
 }
-/** The three sections – of every project (dir null, rows with the project's avatar) or of one. */
+/**
+ * The three sections – of every project (dir null, rows with the project's avatar) or of one. The element's liveIds:
+ * the run ids of the live rows listed here – sessions and automation runs going on (244 e2: the project's Sessions card
+ * does not repeat the sessions; zbPilot.sessionCard).
+ */
 export function pilotSections(scroller, dir, runs) {
   const act = ctx.state.act;
   const s = window.zbPilot.sections({ active: act?.active, recent: act?.recent, runs, dir, inboxCount: act?.inbox, inboxDirs: act?.inboxDirs });
+  // 241: the start screen's "Needs you" is the Inbox's list – the same rows with their actions (brief-list.js), not the
+  // waiting sessions again (a session of no row – a lost host, no ping yet – keeps its row); what else waits in the
+  // Inbox (missing outputs, a signed-out agent…) is one row under it
+  const brief = !dir && briefSupported() && bf.loaded ? briefItems() : null;
+  if (brief) {
+    const ids = new Set(brief.flatMap((it) => [it.target?.pty, it.target?.runId, it.target?.chatId, it.stale?.target?.pty, it.stale?.target?.runId]).filter(Boolean));
+    s.needs = s.needs.filter((x) => !(x.item.pty && ids.has(x.item.pty)) && !(x.item.runId && ids.has(x.item.runId)));
+    s.inbox = Math.max(0, ctx.inboxTotal() - brief.length);
+  }
   // one calm list over the three (a row moving between them keeps its slot while the view is scrolled)
   const all = [...s.needs.map((x) => ({ ...x, sec: 'needs' })), ...s.working.map((x) => ({ ...x, sec: 'working' })), ...s.done.map((x) => ({ ...x, sec: 'done' }))];
   // one id per view (its ctx is the project) – a list left frozen in one project must not feed the pill in another
@@ -263,7 +279,7 @@ export function pilotSections(scroller, dir, runs) {
           'div',
           { class: 'pilot-row pilot-inbox', ...kbRow('pilot:inbox'), title: 'Open the Inbox – questions, approvals, missing outputs', onclick: () => ctx.openTab({ type: 'inbox', title: 'Inbox' }) },
           h('span', { class: 'side-ic' }, I('inbox', 16)),
-          h('span', { class: 'pilot-main' }, h('span', { class: 'pilot-title' }, 'Inbox'), h('span', { class: 'pilot-sub dim' }, dir ? 'something of this project waits for you' : `${s.inbox} waiting for you`)),
+          h('span', { class: 'pilot-main' }, h('span', { class: 'pilot-title' }, 'Inbox'), h('span', { class: 'pilot-sub dim' }, dir ? 'something of this project waits for you' : brief ? `${s.inbox} more – missing outputs, messages, sign-ins` : `${s.inbox} waiting for you`)),
           dir ? null : h('span', { class: 'badge warn' }, String(s.inbox)),
           I('chevron-right', 16),
         ),
@@ -273,7 +289,7 @@ export function pilotSections(scroller, dir, runs) {
     : null;
   const sec = (id, title, empty, extra = null) => {
     const list = rows.filter((x) => x.tag === id);
-    const n = list.length + (extra ? 1 : 0);
+    const n = id === 'needs' && brief ? brief.length + list.length + (inboxRow ? 1 : 0) : list.length + (extra ? 1 : 0);
     return h(
       'section',
       { class: `pilot-sec pilot-${id}${n ? '' : ' is-empty'}`, 'data-patch': `pilot-${id}` },
@@ -282,7 +298,42 @@ export function pilotSections(scroller, dir, runs) {
       list.map((x) => calmGone(pilotRow(x.item, !dir), x.gone)),
     );
   };
-  return h('div', { class: 'pilot', 'data-patch': 'pilot' }, sec('needs', 'Needs you', 'nothing right now', inboxRow), sec('working', 'Working now', 'nothing running'), sec('done', 'Done recently', 'nothing in the last 24 h'));
+  const needsExtra = brief?.length ? [pilotBriefSlot(), inboxRow] : inboxRow;
+  const el = h('div', { class: 'pilot', 'data-patch': 'pilot' }, sec('needs', 'Needs you', 'nothing right now', needsExtra), sec('working', 'Working now', 'nothing running'), sec('done', 'Done recently', 'nothing in the last 24 h'));
+  el.liveIds = new Set(rows.filter((x) => !x.gone && x.item.kind === 'live' && x.item.item.runId).map((x) => x.item.item.runId));
+  return el;
+}
+// 241: a phone's Projects tab – on top of the projects, "Needs you" is the Inbox's list (index.html #sideBrief;
+// shown by CSS on that tab only), its own list of rows
+const sideV = { list: null, n: null };
+export function renderSideBrief() {
+  const box = $('sideBrief');
+  if (!box) return;
+  const items = briefSupported() && bf.loaded ? briefItems() : [];
+  box.classList.toggle('hidden', !items.length);
+  if (!sideV.list) {
+    sideV.list = briefList({ goTo: goToItem, changed: renderSideBrief });
+    sideV.n = h('span', { class: 'dim pilot-n' });
+    box.replaceChildren(h('div', { class: 'pilot-head', role: 'heading', 'aria-level': '2' }, h('span', { class: 'pilot-h' }, 'Needs you'), sideV.n), sideV.list.el);
+  }
+  sideV.n.textContent = String(items.length);
+  sideV.list.render(items);
+}
+// 241: the start screen's list – its own list of rows (brief-list.js). The view is built anew and patched in
+// (patchKids): it gets an empty slot each time – patchKids keeps the slot already on the page (data-keep, the same
+// signature) and mountPilotBrief puts the list in it, so the list never leaves the page (a reply typed keeps focus)
+const pilotV = { list: null };
+function pilotBriefSlot() {
+  const b = h('div', { class: 'ib-brief pilot-brief', 'data-keep': 'pilot-brief' });
+  b.zbSig = 'pilot-brief';
+  return b;
+}
+function mountPilotBrief(root) {
+  const box = root.querySelector('.pilot-brief');
+  if (!box) return;
+  pilotV.list ||= briefList({ goTo: goToItem, changed: () => pilotV.list.render(briefItems()) });
+  if (pilotV.list.el.parentNode !== box) box.replaceChildren(pilotV.list.el);
+  pilotV.list.render(briefItems());
 }
 /** "More" – the rest of a view, folded; open / closed remembered per view ('all' · 'proj'). */
 export function pilotMore(where, ...kids) {
@@ -300,7 +351,7 @@ export function pilotMore(where, ...kids) {
         else if (ctx.state.proj && ctx.state.snap) ctx.renderMain();
       },
     },
-    keep(h('summary', { class: 'pilot-more-sum' }, h('span', {}, 'More'), h('span', { class: 'dim pilot-more-what' }, where === 'all' ? 'Next runs · Projects · Recent activity · limits' : window.zbTimeline ? 'Automations · Sessions · Suggestions · All activity' : 'Automations · Sessions · Recently · Suggestions · All activity')), 'sum', where),
+    keep(h('summary', { class: 'pilot-more-sum' }, h('span', {}, 'More'), h('span', { class: 'dim pilot-more-what' }, where === 'all' ? 'Next runs · Projects · Recent activity · limits' : window.zbTimeline ? 'Automations · Sessions · Suggestions' : 'Automations · Sessions · Recently · Suggestions')), 'sum', where),
     ...kids,
   );
 }
@@ -348,6 +399,7 @@ export function renderAll(force = false) {
   // 152: the phone's sections need only Active – shown while the overview loads (and offline, from its last state)
   if (!v && phone && (ctx.state.snap?.projects || []).length) {
     patchKids(el, [head, pilotSections(el, null, []), withSig(h('div', { class: 'none dim', 'data-keep': 'all-wait' }, allv.err ? mark('error', allv.err) : skel(2)), allv.err)]);
+    mountPilotBrief(el);
     ctx.tickTimes(el);
     return calmPill(el);
   }
@@ -376,7 +428,7 @@ export function renderAll(force = false) {
   const before = { top: el.scrollTop, h: el.scrollHeight };
   const grid = h('div', { class: 'all-grid', 'data-patch': 'all-grid' }, h('div', { class: 'all-col', 'data-patch': 'all-col1' }, next, projs), h('div', { class: 'all-col', 'data-patch': 'all-col2' }, recent));
   // 152: the phone's start – what needs you, what works, what just finished; the rest (and the limits) under More
-  if (phone) patchKids(el, [head, pilotSections(el, null, rows), pilotMore('all', ctx.learnHint(), limitsBar(v?.limits) ? keep(h('div', { class: 'pilot-limits' }, limitsBar(v?.limits)), 'limits', v?.limits) : null, grid)]);
+  if (phone) (patchKids(el, [head, pilotSections(el, null, rows), pilotMore('all', ctx.learnHint(), limitsBar(v?.limits) ? keep(h('div', { class: 'pilot-limits' }, limitsBar(v?.limits)), 'limits', v?.limits) : null, grid)]), mountPilotBrief(el));
   else patchKids(el, [head, ctx.allContinueEl, ctx.learnHint(), grid]);
   if (el.scrollTop !== before.top || (before.top && el.scrollHeight !== before.h)) noteScroll('all-render', { from: Math.round(before.top), to: Math.round(el.scrollTop), h0: before.h, h: el.scrollHeight });
   ctx.tickTimes(el);
@@ -406,6 +458,7 @@ export async function showInbox() {
   if (entering) {
     inboxV.hello = helloNode(); // 173: once per entry – never on the 2.5-second re-render
     window.zbTimeline?.globalView({ refresh: true });
+    if (briefSupported()) loadBrief(true).then(() => ctx.tabs.active === 'inbox' && renderInbox()); // 241: a full look at the sessions left alone, as ⌘D does
   }
   renderInbox();
   await inboxPoll();
@@ -435,8 +488,9 @@ function inboxSlots() {
   const box = $('inbox');
   let sl = inboxV.slots;
   if (!sl || sl.top.parentNode !== box) {
-    sl = inboxV.slots = { top: h('div', { class: 'ib-top' }), hello: h('div', { class: 'ib-hello-slot' }), dyn: h('div', { class: 'ib-dyn' }), nd: h('div', { class: 'ib-nd' }), auto: h('div', { class: 'ib-auto', id: 'ib-auto' }), tl: h('div', { class: 'ib-tl' }) };
-    box.replaceChildren(sl.top, sl.hello, sl.dyn, sl.nd, sl.auto, sl.tl);
+    // 241: brief – the numbered list of what waits for you (its own part: an answer typed in a row survives the re-render)
+    sl = inboxV.slots = { top: h('div', { class: 'ib-top' }), hello: h('div', { class: 'ib-hello-slot' }), brief: h('section', { class: 'ib-brief hidden', 'aria-label': 'What waits for you' }), dyn: h('div', { class: 'ib-dyn' }), nd: h('div', { class: 'ib-nd' }), auto: h('div', { class: 'ib-auto', id: 'ib-auto' }), tl: h('div', { class: 'ib-tl' }) };
+    box.replaceChildren(sl.top, sl.hello, sl.brief, sl.dyn, sl.nd, sl.auto, sl.tl);
   }
   return sl;
 }
@@ -456,8 +510,16 @@ export async function inboxPoll(force = true) {
     if (home) ((inboxV.homeSig = sig), (inboxV.homeAt = Date.now()));
     if (home && !home.missing) ctx.state.home = home;
     inboxV.items = Array.isArray(r?.items) ? r.items : [];
+    if (Array.isArray(r?.items)) setUnseen(r.items); // 248: the rows and the count from the same answer
     inboxV.error = null;
     inboxV.loaded = true;
+    // 241: a new question / approval – its ping is made on the server as it sees the item: ask for it soon, so the item
+    // moves into the list instead of waiting as a card for the next 30-second look
+    // (a dismissed ping stays a card – then at most one look per 15 s)
+    if (briefSupported() && bf.loaded && Date.now() - (inboxV.briefAt || 0) > 15000) {
+      const { covered } = briefCoverage(inboxV.items);
+      if (inboxV.items.some((i) => DECISION_TYPES.has(i.type) && !covered.has(i.key))) ((inboxV.briefAt = Date.now()), loadBrief());
+    }
   } catch (e) {
     inboxV.error = e.message || 'Could not load Inbox';
   }
@@ -488,13 +550,14 @@ async function inboxDecide(it, decision) {
   await inboxPoll();
   ctx.refresh();
 }
-const INBOX_TYPE = { approval: 'Approval', input: 'Question', question: 'Question', waiting: 'Asks you', missing_output: 'Missing output', output: 'New output', agent: 'Signed out', paid_api: 'Paid API' };
+const INBOX_TYPE = { approval: 'Approval', input: 'Question', question: 'Question', waiting: 'Asks you', unseen: 'Finished', missing_output: 'Missing output', output: 'New output', agent: 'Signed out', paid_api: 'Paid API' };
 const INBOX_GROUPS = [
   ['agent', 'Agents'], // an agent signed out for unattended runs – one card, not one per automation
   ['question', 'Sessions ask'],
   ['input', 'Needs your answer'],
   ['approval', 'Approvals'],
   ['waiting', 'Asks you'],
+  ['unseen', 'Finished – not looked at yet'], // 248: rows of the list on top; cards only while that list is not there
   ['missing_output', 'Missing outputs'],
   ['paid_api', 'Paid API'], // 093
 ];
@@ -504,7 +567,7 @@ export const fmtSize = (n) => (n == null ? '' : n < 1024 ? `${n} B` : n < 1024 *
 const answerDrafts = new Map();
 const answerBusy = new Set();
 /** True while the user types in an answer form (a re-render would take the focus away). */
-export const typingAnswer = () => !!document.activeElement?.matches?.('.answer-form textarea, .inbox-reply textarea, #inbox .hq-text');
+export const typingAnswer = () => !!document.activeElement?.matches?.('.answer-form textarea, .inbox-reply textarea, #inbox .hq-text, #inbox .ap-own-in');
 
 /** Sends an answer: { text } | { choice } | a file (upload, ≤ 25 MB). → true when sent */
 async function sendAnswer(runId, requestId, answer) {
@@ -733,7 +796,7 @@ function waitingItem(it) {
     'div',
     { class: 'inbox-item glow-waiting type-waiting', 'data-key': it.key },
     sessionItemHead(it),
-    h('div', { class: 'approval-head' }, `${who} finished and asks you`),
+    h('div', { class: 'approval-head' }, it.type === 'unseen' ? `${who} finished – you have not looked yet` : `${who} finished and asks you`),
     it.text ? h('blockquote', { class: 'inbox-said' }, it.text) : null,
     h('div', { class: 'inbox-reply' }, ta, h('button', { class: 'btn primary reply-send', disabled: busy, 'data-act': `inbox:${it.key}:send`, title: 'Send to the session – like Send in Messages', onclick: send }, I('enter'), 'Send')),
     h('div', { class: 'approval-btns' }, h('span', { class: 'spacer' }), openSessionBtn(it)),
@@ -786,7 +849,7 @@ function agentInboxItem(it) {
 function inboxItem(it) {
   if (it.type === 'agent') return agentInboxItem(it);
   if (it.type === 'approval') return approvalItem(it);
-  if (it.type === 'waiting') return waitingItem(it);
+  if (it.type === 'waiting' || it.type === 'unseen') return waitingItem(it);
   if (it.type === 'question') return questionItem(it);
   const busy = inboxV.busy.has(it.key);
   const openRun = h('button', { class: 'btn ghost open-run', onclick: () => openRunOf(it) }, 'Open run');
@@ -930,7 +993,7 @@ export function automationsCard(p, { home = false } = {}) {
         h(
           'div',
           { class: 'tmain' },
-          // 063 E (P3-10): the name opens the automation (edit); the rest of the row selects it (its runs in All activity)
+          // 063 E (P3-10): the name opens the automation (edit); the rest of the row selects it (its runs in Sessions, 244)
           h('div', { class: 'tname', title: s.name }, h('button', { type: 'button', class: 'tn-text', title: `${s.name}\nEdit this automation (e)`, onclick: (e) => (e.stopPropagation(), ctx.taskDialog(s.id, { dir: p.dir })) }, s.name)),
           h(
             'div',
@@ -949,20 +1012,88 @@ export function automationsCard(p, { home = false } = {}) {
           { class: 'tacts', onclick: (e) => e.stopPropagation() },
           h('button', { class: 'btn ghost icon run-now', disabled: !!s.error || live, title: s.error ? 'It cannot run until its settings are fixed' : live ? 'Already running – the status line opens it' : 'Run it now, once (r)', 'aria-label': `Run ${s.name} now`, 'data-act': ctx.runKey(p.dir, s.id), onclick: () => ctx.runNow(s, p.dir) }, I('play', 14)),
           // 063 E (P2-3): Edit · Improve · Duplicate · Delete in one menu – nothing destructive on the row itself
-          h('button', { class: 'btn ghost icon task-more', title: 'More – edit, improve, duplicate, delete', 'aria-label': `More for ${s.name}`, 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'data-menu-key': `task:${s.id}`, onclick: (e) => ctx.ctxMenu(e, ctx.taskMenuItems(s, p.dir), { below: true }) }, I('more')),
+          h('button', { class: 'btn ghost icon task-more', title: 'More – edit, duplicate, delete', 'aria-label': `More for ${s.name}`, 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'data-menu-key': `task:${s.id}`, onclick: (e) => ctx.ctxMenu(e, ctx.taskMenuItems(s, p.dir), { below: true }) }, I('more')),
         ),
       ), p.dir, s, runs, sel);
     }),
     p.schedules.some((s) => s.state?.history?.length) ? keep(ctx.histLegend(), 'legend') : null,
   );
 }
+// ---------- 241: the top of the Inbox – the numbered list of what waits for you (the one place of decisions) ----------
+// The open pings (an approval, a question, a session that asks), the finished sessions nobody has looked at (248: with them
+// every session "waiting" in the left column is here) and the sessions left alone, one row per session, the
+// same items in the same order as ⌘D – the newest first, 248 (briefing.js / decisions-model.js) and drawn as the phone's sheet draws them
+// (brief-list.js). An Inbox item with an open ping is a row here and no card below; the rest (no ping yet, a dismissed
+// ping, missing outputs, a signed-out agent…) keeps its card under the list.
+const WORDS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
+const itemOfRow = (it) => (it.ping?.key ? inboxV.items.find((x) => x.key === it.ping.key) : null);
+/** What a row of the list cannot say in one sentence: the approval's command and "Always in this session". */
+function rowDetail(it) {
+  const x = itemOfRow(it);
+  if (!x || x.type !== 'approval') return null;
+  const a = x.approval || {};
+  const busy = inboxV.busy.has(x.key);
+  return {
+    sig: [x.key, a.detail || '', a.extra || '', busy, !!x.deferRun],
+    node: () =>
+      h(
+        'div',
+        { class: 'ib-bf-detail' },
+        a.detail ? h(a.file ? 'div' : 'pre', { class: a.file ? 'approval-file' : 'approval-cmd' }, a.detail) : null,
+        a.extra ? h('pre', { class: 'approval-extra' }, a.extra) : null,
+        x.deferRun ? h('div', { class: 'dim small approval-note' }, 'The automation paused here and continues after your decision.') : null,
+        !x.deferRun && (x.termKey || x.chatId) ? h('button', { type: 'button', class: 'bf-a ib-bf-always', disabled: busy || offline(), title: `allow ${a.tool || 'this'} for the rest of this ${x.termKey ? 'session' : 'chat'}`, onclick: () => inboxDecide(x, 'always') }, 'Always in this session') : null,
+      ),
+  };
+}
+function inboxBriefList() {
+  return (inboxV.list ||= briefList({ goTo: goToItem, changed: () => renderInboxBrief(), detail: rowDetail }));
+}
+/** The Inbox's rows: the list's, less the ones left to their card (a form the row cannot answer – coverage). */
+const inboxRows = () => {
+  if (!briefSupported() || !bf.loaded) return [];
+  const { cardRows } = briefCoverage(inboxV.items);
+  return briefItems().filter((it) => !cardRows.has(it.key));
+};
+function renderInboxBrief() {
+  const sl = inboxV.slots;
+  if (!sl) return;
+  const list = inboxBriefList();
+  const items = list.render(inboxRows()); // the rows drawn (248: a new one may wait while the list is held)
+  const n = items.length;
+  sl.brief.classList.toggle('hidden', !n);
+  if (!n) return;
+  let p = inboxV.bfParts;
+  if (!p || p.list !== list.el || list.el.parentNode !== sl.brief) {
+    p = inboxV.bfParts = { head: h('h2', { class: 'bf-h ib-bf-h' }), list: list.el, start: list.watch(h('button', { type: 'button', class: 'btn primary bf-start' })) };
+    sl.brief.replaceChildren(p.head, p.list, p.start);
+  }
+  p.head.textContent = n === 1 ? 'One thing waits for you.' : `${WORDS[n] || n} things wait for you. The newest is on top.`;
+  p.start.textContent = `Start with ${items[0].project || 'the newest'}`;
+  p.start.title = 'Open the session at the top of the list – the newest one waiting for you';
+  p.start.onclick = () => goToItem(items[0]);
+}
+onBrief((ev) => {
+  if (ev.type === 'act' && ev.r && (ev.r.ok || ev.r.gone) && !briefItems().some((it) => it.key === ev.key)) (inboxV.list?.forget(ev.key), pilotV.list?.forget(ev.key), sideV.list?.forget(ev.key));
+  renderSideBrief();
+  if (ctx.tabs.active === 'inbox' && !$('inbox').classList.contains('hidden')) renderInbox();
+  if (ctx.isPhone() && !$('allp').classList.contains('hidden')) renderAll(); // the phone's start: its Needs you
+  else if (pilotV.list) pilotV.list.render(briefItems());
+});
 export function renderInbox() {
-  const items = inboxV.items;
+  const all = inboxItemsNow(inboxV.items);
+  const { covered } = briefCoverage(all); // 241: rows of the list on top – no card below
+  const items = newestFirst(all.filter((i) => !covered.has(i.key))); // 248: the newest first in each group of cards
   ctx.retitleTab(ctx.tabOf('inbox'), 'Inbox');
   const ZA = window.zbAssistant;
   const sig = JSON.stringify([inboxV.loaded, inboxV.error || '', items.map((i) => i.key), [...inboxV.busy], [...answerBusy], ZA?.inboxSig() || '']);
   const sl = inboxSlots();
   if (inboxV.hello && inboxV.hello.parentNode !== sl.hello) sl.hello.replaceChildren(inboxV.hello);
+  renderInboxBrief();
+  const rows = inboxRows();
+  const briefN = rows.length;
+  // the same count as the left column's (the server counts no new outputs – they are shown by their run)
+  const total = inboxCount({ inbox: all.filter((i) => i.type !== 'output').length, drafts: ZA?.pendingCount() || 0, items: rows });
   ctx.renderNotDelivered(sl.nd, items.filter((i) => i.type === 'not_delivered')); // 214 e2: patched in place, its own part
   // 173 e2: the Inbox's automations – the same card as a project's Overview, patched in place (a switch keeps focus)
   if (ctx.state.home) {
@@ -974,16 +1105,17 @@ export function renderInbox() {
     const tl = window.zbTimeline.globalView();
     if (tl.parentNode !== sl.tl) sl.tl.replaceChildren(tl);
   }
-  if ((sig === inboxV.sig || typingAnswer()) && sl.dyn.childElementCount) {
+  if ((sig + total + briefN === inboxV.sig || typingAnswer()) && sl.dyn.childElementCount) {
     for (const el of $('inbox').querySelectorAll('[data-since]')) el.textContent = `${ctx.since(el.dataset.since)} ago`;
     return;
   }
-  inboxV.sig = sig;
+  inboxV.sig = sig + total + briefN;
   setTimeout(() => ctx.syncGlow($('inbox')), 0);
   fill(
     sl.top,
-    h('div', { class: 'd-head' }, ctx.backBtn('inbox'), h('div', { class: 'd-title' }, 'Inbox', h('span', { class: 'dim' }, ` ${items.length + (ZA?.pendingCount() || 0)}`)), h('button', { class: 'x', title: 'Close this tab (Cmd/Ctrl+W) – the Inbox stays in the left column', 'aria-label': 'Close the Inbox tab', onclick: () => ctx.closeTab('inbox') }, I('close'))),
-    h('div', { class: 'dim small inbox-note' }, 'Only what needs you, from all projects: sessions that ask you something, approvals, questions of automation runs, missing outputs, messages that did not arrive.', window.ccs.messageLog ? [' ', h('button', { type: 'button', class: 'linkish ib-all-msgs', title: 'Every message sent to an agent in the last 30 days and what became of it', onclick: () => ctx.openMessageLog() }, 'All messages')] : null),
+    h('div', { class: 'd-head' }, ctx.backBtn('inbox'), h('div', { class: 'd-title' }, 'Inbox', h('span', { class: 'dim' }, ` ${total}`)), h('button', { class: 'x', title: 'Close this tab (Cmd/Ctrl+W) – the Inbox stays in the left column', 'aria-label': 'Close the Inbox tab', onclick: () => ctx.closeTab('inbox') }, I('close'))),
+    // 232 e2: the explanation is its own span – a phone with nothing waiting drops it (only "All messages" stays)
+    h('div', { class: `dim small inbox-note${!inboxV.loaded || total ? '' : ' ib-none'}` }, h('span', { class: 'inbox-note-txt' }, 'Only what needs you, from all projects: sessions that ask you something or finished while you were away, approvals, questions of automation runs, sessions left alone, missing outputs, messages that did not arrive.'), window.ccs.messageLog ? [' ', h('button', { type: 'button', class: 'linkish ib-all-msgs', title: 'Every message sent to an agent in the last 30 days and what became of it', onclick: () => ctx.openMessageLog() }, 'All messages')] : null),
   );
   fill(
     sl.dyn,
@@ -995,7 +1127,7 @@ export function renderInbox() {
       ? h('div', { class: 'banner err' }, mark('error', inboxV.error), h('button', { type: 'button', class: 'btn ghost small', onclick: () => ((inboxV.error = null), inboxPoll()) }, 'Retry'))
       : !inboxV.loaded
         ? skel(3)
-        : items.length || ZA?.pendingCount()
+        : items.length || ZA?.pendingCount() || briefN
           ? INBOX_GROUPS.map(([type, title]) => {
               const g = items.filter((i) => i.type === type);
               if (!g.length) return null;

@@ -1,5 +1,7 @@
-// guard.allowPushTo: a live session may push main to a repository on the project's list; every other push to main,
-// any force / delete / mirror push and a push to any other repository stay refused.
+// guard.allowPushTo: the guard's rule (checkCommand) still knows the list – a plain push of main to a repository on it;
+// every other push to main, any force / delete / mirror push and a push to any other repository stay refused. Since 233
+// no live session uses the rule (its hook leaves git to Claude Code's own permissions) and automation runs never passed
+// the list, so the field is not used by domek.sh today; these tests keep the rule correct while it stays in the code.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -202,7 +204,7 @@ test('pushRemoteUrls reads push URLs (pushurl included) and the default push rem
   assert.equal(real('git push origin main'), null);
 });
 
-test('session hook honours guard.allowPushTo only from the approved domek.json', async () => {
+test('233: the session hook does not judge pushes at all – with or without guard.allowPushTo, approved or not', async () => {
   const { approveProject } = await import('../src/core/registry.js');
   const p = path.join(tmp, 'hookproj');
   fs.mkdirSync(p);
@@ -211,42 +213,23 @@ test('session hook honours guard.allowPushTo only from the approved domek.json',
   git(p, 'remote', 'add', 'prod', 'git@github.com:acme/app.git');
   const key = newTerminalKey();
   writeTerminalHooks(key, { dir: p, title: 'Push' });
-  const runFull = async (command) => {
+  const run = async (command) => {
     let out = '';
     await runApproveHook(['--term', key, '--guard'], {
       stdin: async () => JSON.stringify({ hook_event_name: 'PreToolUse', cwd: p, tool_name: 'Bash', tool_input: { command } }),
       write: async (s) => (out += s),
     });
-    return out ? JSON.parse(out).hookSpecificOutput : null;
+    return out ? JSON.parse(out).hookSpecificOutput.permissionDecision : null;
   };
-  const run = async (command) => (await runFull(command))?.permissionDecision ?? null;
-  const cfgFile = path.join(p, 'domek.json');
-  // no setting: refused as before
-  assert.equal(await run('git push origin main'), 'deny');
-  // the list written by an agent into a folder that is not a registered project: not used, and the reason says so
-  fs.writeFileSync(cfgFile, JSON.stringify({ guard: { allowPushTo: ['acme/app-dev'] }, schedules: [] }));
-  const d1 = await runFull('git push origin main');
-  assert.equal(d1.permissionDecision, 'deny');
-  assert.match(d1.permissionDecisionReason, /allowPushTo .*not used: the file is not approved/);
-  // approved by the user → honoured
+  const pushes = ['git push origin main', 'git push', 'git push prod main', 'git push --force origin main', 'git push origin --delete main', 'git push --mirror prod'];
+  for (const c of pushes) assert.equal(await run(c), null, c);
+  // a list in domek.json (approved or not) changes nothing – the field is no longer read by the session hook
+  fs.writeFileSync(path.join(p, 'domek.json'), JSON.stringify({ guard: { allowPushTo: ['acme/app-dev'] }, schedules: [] }));
+  for (const c of pushes) assert.equal(await run(c), null, c);
   approveProject(p);
-  assert.equal(await run('git push origin main'), null);
-  assert.equal(await run('git push'), null);
-  assert.equal(await run('git push prod main'), 'deny');
-  assert.equal(await run('git push --force origin main'), 'deny');
-  assert.equal(await run('git push origin main && git push prod main'), 'deny');
-  // the file changed after the approval (an agent adds a repo) → not used at all, reason given
-  fs.writeFileSync(cfgFile, JSON.stringify({ guard: { allowPushTo: ['acme/app-dev', 'acme/app'] }, schedules: [] }));
-  const d2 = await runFull('git push origin main');
-  assert.equal(d2.permissionDecision, 'deny');
-  assert.match(d2.permissionDecisionReason, /changed since it was approved/);
-  assert.equal(await run('git push prod main'), 'deny');
-  // a block that is not about the list keeps the usual reason
-  assert.doesNotMatch((await runFull('git push --force origin main')).permissionDecisionReason, /allowPushTo/);
-  // re-approved → honoured again (now both repositories)
-  approveProject(p);
-  assert.equal(await run('git push origin main'), null);
-  assert.equal(await run('git push prod main'), null);
+  for (const c of pushes) assert.equal(await run(c), null, c);
+  // positive control: the same hook still refuses a write into ~/.domek
+  assert.equal(await run(`echo x > ${path.join(tmp, 'home', 'config.json')}`), 'deny');
 });
 
 test('approvedFileConfig: strict – no pin, no "not on the list = approved"', async () => {

@@ -1,29 +1,13 @@
 // New task/session dialogs, phone tab navigation stack, chat session lifecycle, markdown rendering, and chat view.
 import { ctx } from './ctx.js';
 import { $, I, cost, fill, h, mark, paintCtx, reduceMotion, tilde, toast } from './helpers.js';
+import { newAutomation } from './new-automation.js';
+import { inboxTotalOf } from './briefing.js';
+import { extViaTerminal } from './conversation.js';
 
-// ---------- new task: manually or with Claude ----------
+// ---------- new task: the chat panel (234 – ideas, a sentence, Undo; no terminal) ----------
 export function newMenu(dir = ctx.state.dir) {
-  const np = ctx.projOf(dir);
-  if (!np || np.missing) return ctx.addFolder();
-  if (np.home) return ctx.taskDialog(null, { dir }); // 173 e2: the Inbox – the form (no session of Claude in a project)
-  const choice = (ic, title, sub, key, fn) => h('button', { class: `choice choice-${key}`, onclick: () => (ctx.closeModal(), fn()) }, h('span', { class: 'ic' }, ic), h('span', {}, h('b', {}, title), h('span', { class: 'dim small' }, sub)), h('kbd', { class: 'k' }, key));
-  ctx.openModal(
-    ctx.dialogBox(
-      'New automation',
-      [
-        choice(I('pen', 22), 'Manually', 'Fill in the form: name, when, prompt, permissions, model, verification.', '1', () => ctx.taskDialog(null)),
-        choice(I('sparkle', 22), 'With Claude', 'Describe it to Claude in a session – the domek.sh skill writes the entry, then you are back here.', '2', () => ctx.openTerm('add', null)),
-      ],
-      null,
-      'small',
-    ),
-    (e) => {
-      if (e.key === '1' || e.key === 'm') return ctx.closeModal(), ctx.taskDialog(null), true;
-      if (e.key === '2' || e.key === 'c') return ctx.closeModal(), ctx.openTerm('add', null), true;
-      return false;
-    },
-  );
+  return newAutomation(dir); // 243: the only way to add (and, with editId, to change) an automation in the app
 }
 
 // ---------- custom session (Claude Code or Hermes Agent, kept in the history) ----------
@@ -40,13 +24,10 @@ export async function sessionDlg() {
   const termOk = !ctx.state.web || !!ctx.state.web.terminal;
   const agents = [...info.agents].sort((a, b) => (a.id === info.agent ? -1 : b.id === info.agent ? 1 : 0));
   // one item per agent – a live session (one PTY, Terminal | Messages: the Mac opens Terminal, the phone
-  // Messages, then the view picked last); without a PTY (serve without node-pty) the chat engine instead. The
-  // explicit chat stays one click away under "More…" (its own permission mode, allowed tools, model)
-  const NOTE = termOk
-    ? { claude: 'Live Claude Code – Terminal or just the messages, on the Mac and the phone alike.', hermes: 'Live Hermes Agent – Terminal or its text, on the Mac and the phone alike.', antigravity: 'Live Google Antigravity (agy) – Terminal or just the messages, on the Mac and the phone alike.', codex: 'Live OpenAI Codex – Terminal or just the messages, on the Mac and the phone alike.' }
-    : { claude: 'Just the messages, tool calls folded. Approvals here.', hermes: 'Just the messages – one hermes run per message, the same session.' };
-  // Antigravity lives only in a terminal (no chat engine) – without one it is not offered
-  const items = agents.filter((a) => termOk || ctx.agentInfo(a.id).chat).map((a) => ({ a, mode: 'agent', go: () => (termOk ? ctx.openTerm('session', a.id) : chatDialog(a.id)) }));
+  // Messages, then the view picked last). 240 e2: the old chat (claude -p per message) is no longer offered –
+  // a server without the built-in terminal (no node-pty) says so instead
+  const NOTE = { claude: 'Live Claude Code – Terminal or just the messages, on the Mac and the phone alike.', hermes: 'Live Hermes Agent – Terminal or its text, on the Mac and the phone alike.', antigravity: 'Live Google Antigravity (agy) – Terminal or just the messages, on the Mac and the phone alike.', codex: 'Live OpenAI Codex – Terminal or just the messages, on the Mac and the phone alike.' };
+  const items = termOk ? agents.map((a) => ({ a, mode: 'agent', go: () => ctx.openTerm('session', a.id) })) : [];
   // a plain login shell in the project folder – no agent, no summary (its content is never sent to a model)
   if (termOk) items.push({ a: { id: 'shell', label: 'Shell', found: true }, mode: 'shell', go: () => ctx.openTerm('session', 'shell') });
   const SHELL_NOTE = ctx.state.web ? 'A shell on the computer that runs domek.sh – it can do anything your account there can. Keep your phone link to yourself.' : 'A shell in this folder. Kept in the history, not summarized.';
@@ -55,7 +36,7 @@ export async function sessionDlg() {
       'button',
       // a missing agent stays in the list, greyed, and leads to Agents (its official installer) instead
       { class: `choice choice-${it.mode} choice-${it.a.id}${it.a.found ? '' : ' missing'}`, 'aria-disabled': it.a.found ? null : 'true', title: it.a.found ? null : `${it.a.label} is not installed – Install… opens Agents`, onclick: () => (ctx.closeModal(), it.a.found ? it.go() : ctx.agentsDlg()) },
-      h('span', { class: 'ic' }, I(it.mode === 'shell' ? 'terminal' : termOk ? 'terminal' : 'chat', 22)),
+      h('span', { class: 'ic' }, I('terminal', 22)),
       h(
         'span',
         {},
@@ -64,15 +45,6 @@ export async function sessionDlg() {
       ),
       it.a.found ? h('kbd', { class: 'k' }, String(i + 1)) : h('span', { class: 'btn ghost tiny ag-install-link' }, I('download', 12), 'Install…'),
     );
-  // the chat engine on purpose (claude -p per message: mode ask with approvals, allowed tools) – secondary
-  const more = termOk
-    ? h(
-        'details',
-        { class: 'more-chat' },
-        h('summary', { class: 'dim small' }, 'More… – chat only (no terminal)'),
-        agents.filter((a) => ctx.agentInfo(a.id).chat).map((a) => (a.found ? h('button', { class: `btn ghost small choice-chat choice-chat-${a.id}`, onclick: () => (ctx.closeModal(), chatDialog(a.id)) }, I('chat', 14), `Chat · ${a.label}`) : h('button', { class: `btn ghost small choice-chat choice-chat-${a.id} missing`, 'aria-disabled': 'true', onclick: () => (ctx.closeModal(), ctx.agentsDlg()) }, I('chat', 14), `Chat · ${a.label} – Install…`))),
-      )
-    : null;
   ctx.openModal(
     ctx.dialogBox(
       'New session',
@@ -80,8 +52,7 @@ export async function sessionDlg() {
         // one sentence; the details in its tooltip (the phone sees the choices at once)
         h('div', { class: 'dim small dlg-note', title: `Folder: ${tilde(ctx.state.dir)}\nEvery session is kept in the history and gets a short summary (Claude haiku) when it ends – not the shell.\nA terminal keeps running when you hide it; without activity it sleeps (Settings → Sessions) and resumes where it was when you open it or send a message. End session ends it for real.` }, `In ${ctx.state.proj?.name || tilde(ctx.state.dir)} · kept in the history, can be continued later.`),
         items.map(choice),
-        more,
-        termOk ? null : h('div', { class: 'dim small' }, `Live sessions need the built-in terminal, not available on this server${ctx.state.web?.terminalError ? ` (${ctx.state.web.terminalError})` : ''} – a chat is started instead.`),
+        termOk ? null : h('div', { class: 'form-err no-term' }, `Sessions need the built-in terminal, not available on this server${ctx.state.web?.terminalError ? ` (${ctx.state.web.terminalError})` : ''}. Install node-pty for domek serve, or use the desktop app.`),
       ],
       null,
       'small session-dlg',
@@ -92,76 +63,6 @@ export async function sessionDlg() {
       if (it) return ctx.closeModal(), ctx.agentsDlg(), true;
       return false;
     },
-  );
-}
-
-// ---------- chat session (claude -p per message, src/chat.js) ----------
-const MODE_HINT = {
-  ask: 'asks you here (app, browser, phone) before anything that needs a permission: Approve, Deny or Always in this session; no answer in 10 min = denied',
-  acceptEdits: 'edits files without asking; other risky tools are refused',
-  auto: 'Claude Code decides what is safe; the rest is refused',
-  plan: 'read-only: plans, changes nothing',
-  dontAsk: 'only tools allowed in your settings; the rest is refused',
-  bypassPermissions: 'everything allowed, no checks – careful',
-};
-let chatOpts = null;
-const HERMES_MODE = {
-  rules: ['Hermes rules', 'Hermes’ own approval rules: a command it flags as dangerous is refused (approvals.single_query_mode in ~/.hermes/config.yaml, default deny) – nobody can be asked'],
-  yolo: ['yolo – no approvals', '--yolo: every approval prompt bypassed, dangerous commands run too – careful'],
-};
-export async function chatDialog(agent = 'claude') {
-  if (!ctx.state.proj || ctx.state.proj.missing) return toast('✗ select a project first', 'err');
-  chatOpts ||= await window.ccs.chatOptions();
-  const hermes = ctx.agentInfo(agent).bypassOnly; // (Hermes' chat modes: rules / yolo)
-  const modes = hermes ? chatOpts.hermesModes || ['rules', 'yolo'] : chatOpts.permissionModes;
-  const def = hermes ? chatOpts.hermesDefaultMode || 'rules' : chatOpts.defaultMode;
-  const hintOf = (m) => (hermes ? HERMES_MODE[m]?.[1] : MODE_HINT[m]) || '';
-  const mode = h('select', { name: 'mode', class: 'chat-mode' }, modes.map((m) => h('option', { value: m, selected: m === def }, hermes ? HERMES_MODE[m]?.[0] || m : m)));
-  const hint = h('div', { class: 'hint' }, hintOf(def));
-  mode.addEventListener('change', () => (hint.textContent = hintOf(mode.value)));
-  // Hermes takes a provider model name (free text); Claude the usual aliases
-  const model = hermes
-    ? h('input', { type: 'text', name: 'model', class: 'chat-model', spellcheck: 'false', autocomplete: 'off', placeholder: 'Hermes default – e.g. anthropic/claude-sonnet-4.6' })
-    : h('select', { name: 'model', class: 'chat-model' }, h('option', { value: '' }, 'default'), chatOpts.models.map((m) => h('option', { value: m }, m)));
-  // Claude only: tools that never ask (--allowedTools), e.g. Read, Bash(git status)
-  const allowed = hermes ? null : h('input', { type: 'text', name: 'allowedTools', class: 'chat-allowed', spellcheck: 'false', autocomplete: 'off', autocapitalize: 'off', placeholder: chatOpts.allowedToolsExample || 'Read, Bash(git status)' });
-  const err = h('div', { class: 'form-err' });
-  const start = async (e) => {
-    const btn = e?.currentTarget;
-    if (btn?.disabled) return;
-    if (btn) (btn.disabled = true), (btn.textContent = 'Starting…');
-    fill(err);
-    let r;
-    try {
-      r = await window.ccs.chatStart(ctx.state.dir, { agent, permissionMode: mode.value, model: model.value.trim() || null, ...(allowed && allowed.value.trim() ? { allowedTools: allowed.value } : {}) });
-    } catch (x) {
-      r = { ok: false, error: x.message };
-    }
-    if (btn) (btn.disabled = false), (btn.textContent = 'Start chat');
-    if (!r?.ok) return void fill(err, mark('error', `${r?.error || 'could not start'} – try again`));
-    ctx.closeModal();
-    openChat(ctx.state.dir, r.chatId);
-    ctx.learnAuto('session'); // 130
-  };
-  ctx.openModal(
-    ctx.dialogBox(
-      `New session · Chat · ${hermes ? 'Hermes Agent' : 'Claude Code'}`,
-      [
-        h(
-          'div',
-          { class: 'dim small dlg-note' },
-          hermes
-            ? `Hermes Agent in ${tilde(ctx.state.dir)}. Every message runs a one-shot hermes that continues the same Hermes session; nothing can stop to ask. Kept in the history, summarized (Claude haiku) when you end it.`
-            : `Claude Code in ${tilde(ctx.state.dir)}. Every message runs claude -p and continues the same session. In mode ask, Claude stops before a risky action and you approve it here – also from your phone. Kept in the history, summarized (haiku) when you end it.`,
-        ),
-        h('div', { class: 'field' }, h('label', {}, hermes ? 'Approvals' : 'Permissions'), mode, hint),
-        allowed ? h('div', { class: 'field' }, h('label', {}, 'Allowed tools ', h('span', { class: 'dim' }, '(optional)')), allowed, h('div', { class: 'hint' }, 'comma-separated, run without asking – e.g. Read, Edit, Bash(git *)')) : null,
-        h('div', { class: 'field' }, h('label', {}, 'Model'), model),
-        err,
-      ],
-      [h('span', { class: 'spacer' }), h('button', { class: 'btn', onclick: ctx.closeModal }, 'Cancel'), h('button', { class: 'btn primary chat-start', onclick: start }, 'Start chat')],
-      'small chat-dlg',
-    ),
   );
 }
 
@@ -178,7 +79,9 @@ const BASE_TITLE = document.title;
 // approvals of the chat on screen (they come a poll sooner than the Inbox count)
 let titleAsks = 0;
 /** 168 e2: the Inbox counter – what needs you (the server's count) + the Assistant's drafts waiting for your OK. */
-export const inboxTotal = () => (ctx.state.act?.inbox || 0) + (ctx.state.act?.assistantDrafts || 0);
+// 241: one count of the Inbox everywhere (the left column, the tab bar, the title, the palette) – its items, the
+// Assistant's drafts and the sessions left alone that are no item (decisions-model.js inboxCount)
+export const inboxTotal = () => inboxTotalOf(ctx.state.act?.inbox || 0, ctx.state.act?.assistantDrafts || 0);
 export function updateTitle() {
   const n = Math.max(inboxTotal(), titleAsks);
   const working = (ctx.state.act?.active || []).filter((a) => a.state === 'working').length;
@@ -296,12 +199,15 @@ const STEP_VERB = [
   [/^(websearch|web_search)$/i, 'Searching the web'],
   [/^(task|agent|delegate_task)$/i, 'Delegating'],
   [/^(todowrite|todo)$/i, 'Planning'],
+  [/^(askuserquestion|clarify)$/i, 'Asking:'],
+  [/^exitplanmode$/i, 'Proposing a plan:'],
 ];
 /** The step in progress for the waiting bubble: "Reading src/x.js…", "Running npm test…". */
 function stepLabel(t) {
   const verb = STEP_VERB.find(([re]) => re.test(t.name))?.[1];
   const arg = t.summary ? ` ${t.summary.length > 60 ? `${t.summary.slice(0, 59)}…` : t.summary}` : '';
-  return verb ? `${verb}${arg}…` : `${t.name}${arg}…`;
+  const dots = /[?…]$/.test(arg) ? '' : '…'; // "Asking: Which language?" – no "?…"
+  return verb ? `${verb}${arg}${dots}` : `${t.name}${arg}${dots}`;
 }
 /** Waiting bubble (dots + current step) – while a turn runs and nothing answers its last message / tool call yet. */
 export function workingNode(entries, busy, who) {
@@ -399,7 +305,31 @@ document.addEventListener('visibilitychange', () => !document.hidden && chatFlus
  */
 export function openChat(dir, id, ext = null) {
   if (ext) return ctx.openTab({ type: 'ext', dir, agent: ext.agent, sid: String(ext.id), title: ext.title || '' });
+  // 240 e2: once its first load says the chat has ended, the window turns into its history entry (endedChatToRun)
   return ctx.openTab({ type: 'chat', dir, id, history: !!id && !ctx.isLiveChat(dir, id) });
+}
+/**
+ * 240 e2: the old chat view (claude -p per message) is not where an ENDED chat goes on – its tab is swapped for the
+ * history entry (the transcript, Continue = a live session with `--resume`). Only on what the server said (r.open
+ * false, not busy), never on a stale Active list: an open idle chat, one created a moment ago (audit Discuss / Apply,
+ * PR review) and the Assistant's conversations keep the chat window. → the run tab, or null when nothing changed.
+ */
+export function endedChatToRun(C, r) {
+  if (!C?.id || C.ext || !r?.ok || r.open || r.busy || C.sending || C.pending || C.queued) return null;
+  const tab = ctx.tabs.list.find((x) => x.chat === C);
+  const run = tab && ctx.oldChatAsRun({ ...tab, history: true });
+  if (!run) return null;
+  const shown = ctx.tabs.active === tab.key;
+  ctx.tabs.list.splice(ctx.tabs.list.indexOf(tab), 1, ...(ctx.tabs.list.some((x) => x.key === run.key) ? [] : [run]));
+  if (ctx.tabs.shown === tab.key) ctx.tabs.shown = null;
+  if (shown) {
+    ctx.hideChat(tab);
+    ctx.activateTab(run.key);
+  } else {
+    ctx.saveTabs();
+    ctx.renderTabbar();
+  }
+  return run;
 }
 /** A session started outside domek (history row kind "external"): its transcript; a message continues it as a chat. */
 export function openExternal(dir, r) {
@@ -494,7 +424,8 @@ export async function chatPoll() {
       if (r.open) {
         const tab = ctx.tabs.list.find((x) => x.chat === chatV);
         if (tab) delete tab.history;
-      }
+      } else if (endedChatToRun(chatV, r)) return; // 240 e2: ended – its history entry instead
+
       chatV.approvals = Array.isArray(r.approvals) ? r.approvals : [];
       for (const d of chatV.deciding) if (!chatV.approvals.some((a) => a.id === d)) chatV.deciding.delete(d);
       if (wasBusy && !r.busy) {
@@ -676,7 +607,9 @@ export function renderChat() {
   const title = asst ? 'Assistant' : ext ? info?.title || ext.title || 'Session' : info?.nameLocked && info.name ? info.name : ctx.sessDisplay(info?.name) || 'New chat';
   const rawAgent = ext ? ext.agent : info?.agent;
   const agent = ctx.chatAgent(rawAgent);
-  const noChat = !!ext && ctx.agentKnown(rawAgent) && !ctx.agentInfo(rawAgent).continueAsChat; // continued in a terminal
+  // continued in a terminal: an agent with no chat here and (240) Claude Code – its old "message continues it as a
+  // chat" path is gone; Continue in Terminal resumes it as a live session. Hermes Agent keeps its message field.
+  const noChat = !!ext && extViaTerminal(rawAgent);
   // the agent shown (badge, tab, head): the session's own – `agent` is the one a message here would run on
   const viewAgent = ctx.agentKnown(rawAgent) ? rawAgent : agent;
   const who = ctx.agentInfo(viewAgent).short;
@@ -708,6 +641,7 @@ export function renderChat() {
   $('chat').classList.toggle('ended', !chatV.open && !busy);
   $('chat').classList.toggle('working', busy);
   // Queueing: allow sending even while busy in Chat (queues follow-up message!)
+  $('chatForm').classList.toggle('hidden', noChat); // 240: no field – the Continue in Terminal note in the log instead
   $('chatSendBtn').disabled = (ext ? chatV.pending != null : false) || chatV.sending;
   $('chatSendBtn').title = busy && !ext ? 'Queue follow-up message (sent when current turn finishes)' : 'Send (Enter)';
   const to = asst ? 'the Assistant' : who; // 181 (P3-7): the Assistant is not "Claude" to the user
@@ -741,7 +675,7 @@ export function renderChat() {
   if (!shown.length && !busy) {
     if (!info && !chatV.failed) nodes.push(ctx.chatSkeleton());
     else if (!info) nodes.push(h('div', { class: 'chat-empty dim' }, 'This chat could not be opened.'));
-    else if (ext || !chatV.open) nodes.push(h('div', { class: 'chat-empty dim' }, h('b', {}, 'No transcript for this session'), h('br'), `Its messages were not kept${ext ? ' in the transcript' : ''}. A message here continues the same session with ${who}.`));
+    else if (ext || !chatV.open) nodes.push(h('div', { class: 'chat-empty dim' }, h('b', {}, 'No transcript for this session'), h('br'), `Its messages were not kept${ext ? ' in the transcript' : ''}. ${noChat ? 'Continue in Terminal' : 'A message here'} continues the same session with ${who}.`));
     else if (asst) nodes.push(h('div', { class: 'chat-empty dim asst-empty' }, h('b', {}, 'Ask about any project'), h('br'), 'What is going on in my sessions? · What did we decide about the login last week? · Tell the session in api to run the tests. – Messages to sessions come back here as drafts: you send, edit or cancel them.'));
     else nodes.push(h('div', { class: 'chat-empty dim' }, `Ask ${who} anything about this project – it can read and change files here. Only the messages are shown; tool calls fold into one line under each answer.`));
   }
@@ -752,7 +686,7 @@ export function renderChat() {
       h(
         'div',
         { class: 'chat-meta ext-note' },
-        `Started outside domek.sh. ${ai.short} has no chat here – Continue opens this conversation in Terminal (${ai.bin} --resume).`,
+        ai.continueAsChat ? `Started outside domek.sh. Continue goes on with it in a live session (${ai.bin} --resume).` : `Started outside domek.sh. ${ai.short} has no chat here – Continue opens this conversation in Terminal (${ai.bin} --resume).`,
         ' ',
         h('button', { type: 'button', class: 'btn small continue-ext', title: `${ai.bin} --resume ${ext.id}`, onclick: () => ctx.openTerm('external', `ext-${ai.id}-${ext.id}`) }, I('terminal', 14), 'Continue in Terminal'),
       ),

@@ -1,4 +1,4 @@
-// Files & images pasted/dropped/attached into terminals, helper session return, and PTY data/exit event listeners.
+// Files & images pasted/dropped/attached into terminals, and PTY data/exit event listeners.
 import { ctx } from './ctx.js';
 import { $, I, fill, h, mark, toast } from './helpers.js';
 
@@ -193,10 +193,6 @@ export function openSession(r) {
   if (!r.sessionId) return toast('✗ this run has no session', 'err');
   ctx.openTerm('resume', r.id);
 }
-/** Improve / Fix with Claude; from a run (069 J, P2-6) the session starts from that run – "<task id>\n<run id>". */
-export function improveTask(s, runId = null) {
-  ctx.openTerm('improve', runId ? `${s.id}\n${runId}` : s.id);
-}
 // every terminal window gets its own stream, shown or not (021)
 window.ccs.onPtyData((id, d) => {
   const inst = ctx.terms.get(id);
@@ -213,44 +209,6 @@ window.ccs.onPtyData((id, d) => {
 // a reconnect whose missed output is no longer all kept: the whole buffer comes again
 window.ccs.onPtyReset?.((id) => ctx.terms.get(id)?.t?.reset());
 const idleLabel = (info) => (info?.idleMinutes >= 1 ? `${info.idleMinutes} min` : 'a while');
-window.ccs.onPtyReturned((id) => {
-  const inst = ctx.terms.get(id);
-  if (!inst) return;
-  ctx.setTermState('saved – closing…', inst);
-  ctx.state.sig = null;
-  if (!inst.helper) toast(inst.kind === 'improve' ? '✓ back from Claude – the automation was updated' : '✓ back from Claude – the new automation is on the list', 'ok');
-  else helperFind(inst); // 069 L: the entry is looked up now – the window closes in 3 s
-  ctx.refresh();
-});
-// 069 L (P2-5): the first message of a "With Claude" session, as Messages shows it
-export const HELPER_INTRO = { add: 'New automation with Claude', improve: 'Improve this automation with Claude' };
-/** The automation the skill saved: improve → its own id; add → the id the project did not have before (null: none). */
-async function helperFind(inst) {
-  const hp = inst.helper;
-  if (hp.task) return (hp.found = hp.task);
-  for (let i = 0; i < 8 && !hp.found; i++) {
-    if (ctx.state.dir === hp.dir && ctx.state.proj) hp.found = ctx.state.proj.schedules.find((s) => !hp.ids.has(s.id))?.id || null;
-    if (hp.found) break;
-    ctx.state.sig = null;
-    await ctx.refresh();
-    await new Promise((ok) => setTimeout(ok, 400));
-  }
-  return hp.found;
-}
-/**
- * 069 L (P2-5): back from "With Claude" – the window closes; the entry opens in its own window (state, schedule,
- * prompt, the switch, Fix) when that window was in front, else a toast with "Open" (also when it could not be found).
- */
-async function helperReturned(inst, wasFront) {
-  const hp = inst.helper;
-  const id = hp.found || (await helperFind(inst));
-  const s = id && ctx.state.dir === hp.dir ? ctx.state.proj?.schedules.find((x) => x.id === id) : null;
-  const what = hp.kind === 'improve' ? 'Automation updated' : 'New automation saved';
-  if (!id) return toast(`✓ back from Claude – ${hp.kind === 'improve' ? 'the automation was updated' : 'the new automation is on the list'}`, 'ok');
-  const open = () => ctx.openTaskView(id, hp.dir);
-  if (wasFront && ctx.state.dir === hp.dir) ctx.openTaskView(id);
-  toast(`✓ ${what}${s ? `: “${s.name}”${s.enabled ? '' : ' – off until you turn it on'}` : ''}`, 'ok', wasFront && ctx.state.dir === hp.dir ? {} : { action: { label: 'Open', run: open } });
-}
 window.ccs.onPtyExit((id, info) => {
   for (const ok of ctx.exitWaiters.get(id) || []) ok(info);
   ctx.exitWaiters.delete(id);
@@ -271,11 +229,6 @@ window.ccs.onPtyExit((id, info) => {
   }
   const key = `term:${id}`;
   const isFront = ctx.curTab()?.key === key;
-  if (info.returned) {
-    ctx.detachTab(key, { record: false });
-    if (inst.helper) helperReturned(inst, isFront);
-    return;
-  }
   // Normal exit (exitCode 0 / null / signal) or background tab: close the tab automatically (zero ghost tabs).
   // Exceptions: info.lost (serve disconnect – showTerm re-attaches) or non-zero exitCode in the active tab (so the user sees the error).
   const keepForError = !info.lost && !info.signal && !!info.exitCode && isFront;

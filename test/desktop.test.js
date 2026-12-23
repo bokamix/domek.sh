@@ -252,25 +252,13 @@ test('sessionSpec builds the same argv as the TUI; shellLaunch quotes it for a l
   const res = sessionSpec(hub, dir, 'resume', 'r-s');
   assert.deepEqual(res.argv, [fake, '--flag', '--resume', 'sess-123']);
   assert.equal(res.cwd, dir);
-  assert.equal(res.returnFile, false);
   assert.throws(() => sessionSpec(hub, dir, 'resume', 'r1'), /no session/);
 
-  const add = sessionSpec(hub, dir, 'add');
-  assert.equal(add.argv[0], fake);
-  assert.equal(add.argv[1], '--disallowedTools=AskUserQuestion');
-  assert.match(add.argv[2], /^\/domek .*DOMEK_RETURN_FILE/s);
-  assert.equal(add.returnFile, true);
-  // the session id is given up front (Messages view reads its transcript), kept on the spec – not only in argv
-  assert.deepEqual(add.argv.slice(3), ['--session-id', add.sessionId]);
-  assert.match(add.sessionId, /^[0-9a-f-]{36}$/);
   assert.equal(res.sessionId, 'sess-123');
   assert.equal(res.agent, 'claude');
-  assert.ok(fs.existsSync(path.join(tmp, 'skills', 'domek', 'SKILL.md')), 'skill installed into CCS_SKILLS_DIR');
-
-  const imp = sessionSpec(hub, dir, 'improve', 'a');
-  assert.match(imp.argv[2], /Improve the automation "Task A" \(id: a\)/);
-  assert.match(imp.argv[2], /half done/);
-  assert.throws(() => sessionSpec(hub, dir, 'improve', 'zzz'));
+  // 243: the "With Claude" / "Improve with Claude" sessions are gone – an old page asking for them gets an error
+  assert.throws(() => sessionSpec(hub, dir, 'add'), /unknown session kind/);
+  assert.throws(() => sessionSpec(hub, dir, 'improve', 'a'), /unknown session kind/);
 
   // "copy command" – the same text as the TUI menu / zenobot resume
   const cp = resumeCommandFor(dir, 'r-s');
@@ -304,7 +292,7 @@ test('guards: unknown folders, run ids, pid reuse', () => {
   assert.equal(saveTask(hub, other, null, { name: 'n', schedule: 'daily 9:00', prompt: 'p' }).ok, false);
   assert.equal(deleteTask(hub, other, 'x').ok, false);
   assert.equal(saveProject(hub, other, 'evil', { edit: true }).ok, false);
-  assert.throws(() => sessionSpec(hub, other, 'add'), /unknown project/);
+  assert.throws(() => sessionSpec(hub, other, 'resume', 'r1'), /unknown project/);
   assert.equal(hub.engines.has(other), false, 'no engine was created');
   assert.equal(loadConfig(other).config.command, undefined);
 

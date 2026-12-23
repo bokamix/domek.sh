@@ -10,7 +10,7 @@
 .inbox-gtitle { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--dim); margin: 6px 0 8px; }
 .inbox-q { font-size: 14px; margin: 2px 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* a session that waits for your reply – the end of its answer, a reply field; a question card inside the item */
-.inbox-said { margin: 4px 0 10px; padding: 8px 12px; border-left: 3px solid var(--border); border-radius: 4px; background: color-mix(in srgb, var(--text) 4%, transparent); font-size: 14px; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; }
+.inbox-said { margin: 4px 0 10px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: color-mix(in srgb, var(--text) 4%, transparent); font-size: 14px; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; }
 .inbox-reply { display: flex; gap: 8px; align-items: flex-end; }
 .inbox-reply textarea { font: inherit; flex: 1; min-width: 0; min-height: 40px; max-height: 160px; resize: vertical; font-size: 14px; box-sizing: border-box; }
 .inbox-reply .reply-send { flex: none; min-height: 40px; }
@@ -404,7 +404,7 @@ html.session-open, html.session-open body { overflow: hidden; overscroll-behavio
 .pt-when { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 2px 14px; font-size: var(--fs-xs); color: var(--dim); }
 .pt-when .c { vertical-align: -2px; }
 
-/* history rows (project's All activity, All projects → Recent activity): the grid of the Sessions list */
+/* history rows (runs in a project's Sessions, All projects → Recent activity): the grid of the Sessions list */
 .actrow .hst { background: var(--s3); }
 .actrow .hst.ok { color: var(--ok); }
 .actrow .hst.warn { color: var(--warn); }
@@ -431,11 +431,6 @@ html.session-open, html.session-open body { overflow: hidden; overscroll-behavio
 /* New session: one sentence on top, the rest in tooltips */
 .session-dlg .dlg-note { margin-bottom: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* the chat engine on purpose – a secondary link under the agents */
-.session-dlg .more-chat { margin-top: 4px; }
-.session-dlg .more-chat summary { cursor: pointer; padding: 4px 2px; list-style: none; }
-.session-dlg .more-chat summary::-webkit-details-marker { display: none; }
-.session-dlg .more-chat[open] summary { margin-bottom: 4px; }
-.session-dlg .more-chat .btn { margin: 0 6px 6px 0; }
 /* 063 G: Stop next to Send in the chat and in Messages (039 e1 had it under the waiting bubble, the chat in its head) */
 .chat-form .stop-btn { width: 36px; min-width: 36px; height: 36px; padding: 0; border-radius: 50%; margin: 6px 2px; align-self: flex-end; background: none; color: var(--err); }
 @media (hover: hover) { .chat-form .stop-btn:hover { background: color-mix(in srgb, var(--err) 12%, transparent); } }

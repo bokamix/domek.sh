@@ -407,7 +407,8 @@ export function writeTerminalHooks(key, meta = {}, { execPath = process.execPath
   const done = [{ hooks: [{ type: 'command', command: `${cmd} --done`, timeout: 15 }] }];
   // Stop = the turn is over (turn.json: the Inbox may show "waits for your answer"), UserPromptSubmit = a new turn
   // (turn.json removed); Notification only of type idle_prompt (never permission_prompt – that is the card above).
-  // PreToolUse --guard protects ~/.domek (approvals/config/tokens) and blocks catastrophic commands even in interactive sessions.
+  // PreToolUse --guard protects ~/.domek (approvals/config/tokens) – nothing else (233): every other call of a live
+  // session is left to Claude Code's own permissions.
   const idle = [{ matcher: 'idle_prompt', hooks: [{ type: 'command', command: `${cmd} --done`, timeout: 15 }] }];
   const guard = [{ matcher: '*', hooks: [{ type: 'command', command: `${cmd} --guard`, timeout: 10 }] }];
   // SessionStart (every source: startup / resume / clear / compact / fork) = which conversation this terminal is in

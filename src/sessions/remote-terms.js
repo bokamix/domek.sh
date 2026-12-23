@@ -2,7 +2,7 @@
 // (session-host.js), the app's terminals open there and the app attaches to them through the local socket – the same
 // PTY as `domek claude` in a terminal and the phone. Without a serve the app keeps its own PTYs (desktop/terminal.js).
 // One socket connection per page (viewer key = webContents id), so "this page is attached" means the same as for a
-// page of serve. Events go to the page exactly like the local ones: send('pty:data' | 'pty:exit' | 'pty:returned', id, …).
+// page of serve. Events go to the page exactly like the local ones: send('pty:data' | 'pty:exit', id, …).
 import { connect } from './attach-cli.js';
 import { findServer } from './session-host.js';
 
@@ -28,7 +28,7 @@ export function createRemoteTerms({ find = findServer, listMaxAgeMs = 1500, writ
     const page = p;
     conn.on((m) => {
       if (m.t === 'shell' && Array.isArray(m.caps)) page.ack = m.caps.includes('ack'); // an older serve confirms nothing
-      if (!['pty:data', 'pty:exit', 'pty:returned'].includes(m.t)) return;
+      if (!['pty:data', 'pty:exit'].includes(m.t)) return;
       const args = Array.isArray(m.args) ? m.args : [];
       if (!page.ids.has(args[0])) return;
       if (m.t === 'pty:exit') page.ids.delete(args[0]);

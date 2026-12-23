@@ -1,7 +1,8 @@
 // Inbox event → notification channels. The Inbox (appdata.inboxView) is a list recomputed on every poll; this
 // module turns it into events "an agent started waiting for you" – one per new item, never again for the same item.
 // Only what needs the user (065/069): an approval, a question (AskUserQuestion / Hermes clarify / a session whose
-// last message asks something) and request_input of an automation run. Missing outputs and new outputs: no event.
+// last message asks something) and request_input of an automation run. Missing outputs, new outputs and a finished session
+// nobody has looked at (type 'unseen', 248 – a row of the Inbox, nothing to answer): no event.
 //
 // Feeds:   observe(items)  – the hosts call it with every inboxView they compute anyway (the `active` call of a page);
 //          start(list, ms) – a timer of its own (092 Web Push / 096 ntfy·Telegram: no page has to be open).
@@ -95,6 +96,9 @@ export function createInboxEvents({ max = 100, forgetMs = 10 * 60_000, now = () 
     const fresh = [];
     for (const it of Array.isArray(items) ? items : []) {
       if (!it?.key || !EVENT_KINDS[it.type]) continue;
+      // 237: a session that asks, still on screen / fresh – listed, not notified (yet: not remembered as seen, so it
+      // notifies once it is unseen past the wait)
+      if (it.quiet) continue;
       const known = seen.has(it.key);
       seen.set(it.key, t);
       if (known || !baseline) continue;

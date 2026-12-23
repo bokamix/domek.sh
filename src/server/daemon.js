@@ -1,5 +1,5 @@
 // Background daemon: keeps schedules running after the domek window is closed.
-// One per user (pid file in ~/.domek/daemon.pid). The dashboard starts it automatically
+// One per user (pid file in ~/.domek/daemon.pid). The desktop app starts it automatically
 // (disable with "autoDaemon": false in ~/.domek/config.json).
 import fs from 'node:fs';
 import path from 'node:path';

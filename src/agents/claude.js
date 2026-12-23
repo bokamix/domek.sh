@@ -11,7 +11,7 @@ import { claudeSessionArg, claudeTranscriptPath, fromClaudeTranscript, titleProm
 import { claudeNameArgs } from '../core/names.js';
 import { listClaudeExternal, claudeExternalView, claudeImportEvents } from '../sessions/external-readers.js';
 import { claudeRunArgs, claudeReviewArgs } from '../sessions/run-args.js';
-import { claudeSessionMessages, claudeSessionSubagentThread } from './claude-live.js';
+import { claudeSessionMessages, claudeSessionSubagentThread, claudeLiveBg } from './claude-live.js';
 import { chatEntries } from '../sessions/chat-entries.js';
 import { BG_ADAPTERS } from '../bg/index.js';
 
@@ -196,6 +196,8 @@ export default {
     needsSessionId: true,
     messages: (info, since) => claudeSessionMessages(info, since),
     subagentThread: (info, agentId) => claudeSessionSubagentThread(info, agentId),
+    /** 237: the live conversation's background tasks (Task[]) – a session with work in the background is busy. */
+    bg: (info) => claudeLiveBg(info),
     /** An MCP-started session's first prompt as argv (Hermes: none – typed in once its TUI is up). */
     firstPromptArgs: (prompt) => (prompt.startsWith('-') ? ['--', prompt] : [prompt]),
     typeFirstMessage: false,

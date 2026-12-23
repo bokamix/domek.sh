@@ -150,6 +150,24 @@ test('Inbox scope: closing a conversation and Cmd/Ctrl+1..9 stay on the Inbox’
   assert.equal(z.neighbour(one, `chat:${H}:a1`), null);
 });
 
+test('229 e2: Option+N goes to the last tab of a project, a closed one falls back to its most recent tab', () => {
+  // the last tab while it is open
+  assert.equal(z.jumpTab(list, { [A]: `chat:${A}:c1` }, [], A), `chat:${A}:c1`);
+  // the Overview remembered stays the Overview
+  assert.equal(z.jumpTab(list, { [A]: 'overview' }, ['term:1'], A), 'overview');
+  // closed last tab: the most recent other tab of the project (not another project's)
+  assert.equal(z.jumpTab(list, { [A]: 'term:9' }, ['term:9', 'term:2', 'term:1', `chat:${A}:c1`], A), 'term:1');
+  // not in the recent list: the project's newest tab opened by the user
+  assert.equal(z.jumpTab(list, { [A]: 'term:9' }, [], A), `chat:${A}:c1`);
+  assert.equal(z.jumpTab([...list.slice(0, 2), { ...list[2] }, { key: `chat:${A}:c2`, type: 'chat', dir: A, id: 'c2', auto: true }], {}, null, A), 'term:1');
+  // no tabs of the project: its Overview
+  assert.equal(z.jumpTab(list, {}, [], '/u/me/empty'), 'overview');
+  // touch: most recent first, no duplicates, capped
+  assert.deepEqual(J(z.touch(['a', 'b', 'c'], 'b')), ['b', 'a', 'c']);
+  assert.deepEqual(J(z.touch(null, 'a')), ['a']);
+  assert.equal(z.touch(Array.from({ length: 300 }, (_, i) => `k${i}`), 'x').length, 200);
+});
+
 test('the page loads the helper via app.js ESM and serve / the PWA ship it', () => {
   const html = fs.readFileSync(new URL('../desktop/renderer/index.html', import.meta.url), 'utf8');
   assert.match(html, /<script\s+type="module"\s+src="app\.js"><\/script>/);

@@ -31,11 +31,13 @@ export function jsonOf(text) {
 
 /**
  * input (text on stdin) + system prompt → the JSON object of the answer. opts: command (the global claude command),
- * model (journalModel – haiku by default), cwd, budgetUsd.
+ * model (journalModel – haiku by default), cwd, budgetUsd, onResult (the parsed `claude -p` envelope, e.g. its cost),
+ * timeoutMs (default MODEL_TIMEOUT_MS / its env), allowText (242: an answer without JSON resolves as { text } – the
+ * summaries' module reads a plain-text summary too), env (extra variables of the child, e.g. who started it).
  */
 export function cheapModelJson(
   input,
-  { system, command = defaultCommand(), model = journalModel(), cwd = process.cwd(), budgetUsd = 0.05 } = {},
+  { system, command = defaultCommand(), model = journalModel(), cwd = process.cwd(), budgetUsd = 0.05, onResult = null, timeoutMs: limitMs = null, allowText = false, env = null } = {},
 ) {
   return new Promise((resolve, reject) => {
     if (!command || !commandExists(command)) return reject(new Error('Claude Code was not found – no summary by a model'));
@@ -59,7 +61,7 @@ export function cheapModelJson(
     ];
     let child;
     try {
-      child = spawn(bin, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'], env: cleanAgentEnv(process.env, { DOMEK_ASSISTANT_PANEL: '1' }) });
+      child = spawn(bin, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'], env: cleanAgentEnv(process.env, env || { DOMEK_ASSISTANT_PANEL: '1' }) });
     } catch (e) {
       return reject(e);
     }
@@ -70,7 +72,7 @@ export function cheapModelJson(
         child.kill('SIGKILL');
       } catch {}
       reject(new Error('the model did not answer in time'));
-    }, timeoutMs());
+    }, Number(limitMs) > 0 ? Number(limitMs) : timeoutMs());
     child.stdout.on('data', (d) => (out += d));
     child.stderr.on('data', (d) => (err += d));
     child.on('error', (e) => {
@@ -83,8 +85,13 @@ export function cheapModelJson(
       try {
         res = JSON.parse(out.trim().split('\n').filter(Boolean).at(-1) || 'null');
       } catch {}
+      // 237: the caller may want the envelope (total_cost_usd for Diagnostics) – never the reason to fail
+      try {
+        if (res && typeof onResult === 'function') onResult(res);
+      } catch {}
       const obj = code === 0 && res && !res.is_error && typeof res.result === 'string' ? jsonOf(res.result) : null;
       if (obj) return resolve(obj);
+      if (allowText && code === 0 && res && !res.is_error && typeof res.result === 'string' && res.result.trim()) return resolve({ text: res.result.trim() });
       reject(new Error(String(res?.result || err || `the model exited with code ${code}`).slice(0, 300)));
     });
     child.stdin.on('error', () => {});

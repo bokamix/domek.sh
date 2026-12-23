@@ -164,7 +164,7 @@ test('188 order: projects with sessions under them first (alphabetical), then th
   assert.deepEqual(names(S.split(o2, { now: NOW, live: new Set(['/u/me/busy']), expanded: true })), ['busy', 'fresh', 'old']);
 });
 
-test('119 TUI / `zenoblue projects`: sortByActivity – newest first, a tie / none → folder name', async () => {
+test('119 `zenoblue projects`: sortByActivity – newest first, a tie / none → folder name', async () => {
   const { sortByActivity } = await import('../src/core/hub.js');
   const st = [
     { dir: '/a/zeta' },
@@ -174,8 +174,6 @@ test('119 TUI / `zenoblue projects`: sortByActivity – newest first, a tie / no
     { dir: '/a/run', lastActivity: null, last: { startedAt: ago(2) } },
   ];
   assert.deepEqual(sortByActivity(st).map((x) => x.dir), ['/a/new', '/a/run', '/a/old', '/a/Alpha', '/a/zeta']);
-  const tui = fs.readFileSync(new URL('../src/tui.js', import.meta.url), 'utf8');
-  assert.match(tui, /sortByActivity\(hub\.dirs\(\)/, 'the dashboard is sorted');
   assert.match(fs.readFileSync(new URL('../bin/domek.js', import.meta.url), 'utf8'), /sortByActivity\(dirs\.map/, '`zenoblue projects` is sorted');
 });
 

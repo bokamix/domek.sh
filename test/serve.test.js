@@ -275,7 +275,6 @@ test('API: methods on a folder that is not a project are refused (no engine is c
   for (const [name, args] of [
     ['runNow', [other, 'x']],
     ['setEnabled', [other, 'x', false]],
-    ['taskForm', [other, 'x']],
     ['saveTask', [other, null, { name: 'n', schedule: 'daily 9:00', prompt: 'p' }]],
     ['deleteTask', [other, 'x']],
     ['saveProject', [other, 'evil-cmd', { edit: true }]],

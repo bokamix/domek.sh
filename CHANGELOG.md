@@ -5,6 +5,124 @@ and the project uses [Semantic Versioning](https://semver.org/) (while in 0.x: m
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-23
+
+### Added
+- **Stats – tokens, cost and how the work goes, for all projects and each one.** A click on the usage line (or ⌘K →
+  Stats) shows how long decisions waited for you (median and longest), sessions left idle for more than 2 days, how
+  many automation runs finished, had a remark or failed (and which automation fails most), how many hours a day agents
+  really worked (from your message to the answer – not how long sessions stood open), and usage by agent, by project
+  and the five most expensive entries. Every project's Overview has a compact Stats card.
+  **Your rhythm** shows at what hours you answer decisions and how many a day, **Trend** the tokens and cost
+  day by day for 30 days, with their totals compared to the 30 days before, and **Export** saves the 30-day table of
+  your projects as CSV or JSON – numbers and project names only. The file also says from which day decisions are counted
+  and how many sessions are missing from the working hours; what is not known stays empty.
+  Counted on your computer from what domek.sh already keeps – no AI calls; one column on a phone, readable offline.
+- **New automation is a chat – no terminal.** It opens with 3–4 ideas that fit the project, each with a fact from it
+  (“6 commits last week”); one click or **1–4** adds one. Or describe it in one sentence (“every weekday at 9 tell me
+  what changed yesterday”). The answer says in one sentence what was saved and when it first runs, with **Run now ·
+  Change · Undo**; “make it 8 in the morning” changes it. Ideas and sentences that only read are saved as **only
+  reading** – the agent can read files and git history, and domek.sh refuses every edit and every command that would
+  write, even where your own Claude Code settings allow it. Anything that would edit files, run commands
+  or use the network waits for your **Save**, and a schedule that can't run as asked (“every 45 min”) is not saved –
+  you get the nearest ones to pick.
+- **Editing an automation is the same chat.** ✎ (its name), **Edit**, **Fix** and the buttons in a run's window open the
+  automation in one sentence – when, what, what it may do, the next run – with **Details** (agent, model, time limit, the
+  full prompt). Say what to change: “make it 8 in the morning”, “give it 2 hours”, “also list the TODOs”. Only that
+  changes, the rest stays as it was, and **Undo** puts it back. **Duplicate** is now a small dialog: the name and the
+  project of the copy.
+- **Sessions left alone come back to you.** A session that has waited for you for over a day, or finished and sat idle
+  for two, gets a row in the list of what waits for you, with a precise summary of what was done, where it stopped and
+  what it asks – and **Go to chat**, **Remind me tomorrow** or **Close session** (a second click confirms) right in the row.
+- **⌘D – everything that waits for you, and the Assistant, in one window.** The same list as the top of the Inbox,
+  handled from the keyboard: ↑↓ to pick, **1–9** to answer, **R** to reply, **G** to go to the chat, **M** to mark as
+  read, **T** to remind tomorrow, **D** to dismiss, **X** twice to close the session (Alt+D outside the Mac). The
+  Assistant's chat sits under the list, with the same conversation and history – on a computer its panel on the right
+  is gone. **Tab** moves between the list and the field, **Esc** in the field goes back to the list; ⌘J and the ✨ button
+  open the window with the cursor in the field. Opening it shows what is already known at once and checks for new
+  questions right away – new ones are marked **new** without moving your selection. The phone keeps its Assistant
+  sheet, which opens with the same list.
+- **⌥1–9 jumps between projects** – to the tab you were last in. Hold ⌥ to see the numbers; in the desktop app hold ⌘ to see
+  the numbers of the tabs.
+- **Menus and tabs work like everywhere else from the keyboard.** In any ⋯ menu type a letter to jump to the item; ↓ on a ⋯
+  button opens its menu. Terminal | Messages, Settings categories and Files | Changes switch with ←/→, Home and End.
+- **Easier taps on the phone.** Small buttons (Add folder, ⋯ in Files, Copy under messages and code) take a finger-sized
+  tap without looking any different.
+- **Clearer feedback.** Every finished answer in a chat (and the Assistant's) ends with **Done in …**; Pair / Unpair (Telegram), renaming a
+  session and Branch show at once that they are on their way; under the list of what waits for you **Start with …** is
+  the one strong button – Send lights up once you type.
+- **Errors in plain words in more places.** A missing file, no permission, a full disk, no network, a tool that is not
+  installed or a folder that is not a git repository now say so in one sentence with what to do, instead of the raw
+  system message.
+
+### Changed
+- **One list of sessions in a project.** The project's **Sessions** card now holds everything that ran there: live
+  sessions on top, the history under them with a filter – **Sessions / Runs / All** – and **Show more** for older
+  ones. The folded “All activity” section, which listed the same sessions a second time, is gone. On a phone, each open
+  session of a project shows once: in the sections at the top or, when it has been idle for over a day or there are too
+  many to fit there, first in the Sessions card under More – never behind Show more.
+- **One place for everything that waits for you: the Inbox.** Its top is now a numbered list – questions, approvals,
+  sessions that ask, sessions that finished while you were not looking and sessions left alone, one row per session, the
+  newest first – each with one sentence, how long it waits and its actions right in the row (the proposed answers,
+  Approve / Deny, Reply, Go to chat, Close session, Remind me tomorrow). Every session marked **waiting** in the left
+  column is there; one that only finished sends no notification and leaves the list once you open it or **Mark as read**.
+  An approval still shows its command. The ⌘D window, the Assistant's sheet and the phone's Projects tab show the same
+  list, and every counter counts the same things. The separate “Needs you” list under the Inbox in the left column is gone.
+- **All notifications in one place: Settings → Notifications.** On top what works without setup – notifications on
+  this device, Web Push to the phone's Home Screen app and the notch; ntfy and Telegram moved from Phone & Remote under
+  **More channels**, unchanged.
+- **domek.sh no longer gets in the way of your live sessions.** In a Claude Code session of the app, `domek serve` or
+  `domek claude`, `git push` to `main`, `git reset --hard`, `rm -rf` and cloud or database commands are now decided by
+  Claude Code's own permissions (its mode and your allow / deny rules), as in a `claude` you start yourself. domek.sh
+  still refuses only changes to its own `~/.domek` (approvals, config, tokens). Automation runs keep their night guards.
+  `"guard": { "allowPushTo" }` in `domek.json` has no effect any more.
+- **The Assistant is quieter.** Its “Earlier” list of answered pings is gone (the Inbox keeps the history); an empty
+  conversation offers a few questions to click, and the field looks like the one in Messages.
+- **Phone:** a clearer terminal key bar (44 px keys, full labels), the session title fits in two lines, touch targets of at
+  least 44 px, readable small texts, the file name visible in a preview, and the Assistant's bubble no longer covers the
+  end of a conversation.
+- **Phone, round two:** the session header in two rows with 44 px buttons and the agent's avatar back, Settings as a grid of
+  all its sections, the Assistant sheet shows a sentence, one main button and **More**, and the decisions window fills the screen.
+- **Contrast and focus** of the light theme, focus drawn as a ring, no coloured stripes on the side of cards.
+
+### Removed
+- **Active and Conversations in the Timeline.** The Timeline now tells what happened – All / Automations / Commits – and
+  no longer lists your sessions a second time; they are in the project's Sessions card.
+- **The terminal dashboard.** domek.sh now has one place to work: the app (`domek app`, or `domek serve` in a browser
+  and on the phone). Every command line tool stays – `domek` on its own now lists them. Installing is a little
+  lighter too (two fewer dependencies).
+- **The Classic sessions layout.** Sessions always sit under their project, with the ones that need you on top; the
+  flat Active list and its switch in Settings → Appearance are gone.
+- **The old chat in New session.** “More… – chat only” is gone: every new session is a live one with Terminal |
+  Messages. An old chat from your history opens as its entry, and **Continue** there picks up the same conversation in a
+  live session.
+- **The message field of a Claude Code session started outside domek.sh.** Such a session now offers
+  **Continue in Terminal** – it goes on as a live session with Terminal | Messages, like every other. Hermes Agent
+  sessions keep their message field.
+- **The automation form, “With Claude” and “Improve with Claude”.** Automations are added and changed in the chat
+  instead, without a terminal. What the chat does not change – the agent, the model, inputs and outputs, pinned files,
+  the webhook – you change in `domek.json`, a plain file, by hand; `domek add` and the `/domek` skill of your agent
+  still work as before.
+
+### Fixed
+- Passwords, tokens and keys are now taken out of everything sent to Claude for a summary – also in
+  `domek catchup --ai`, a waiting session's last message in the Assistant's pings and the project journal, which sent
+  them as they were. All these summaries now come from one place with the same limits as before.
+- After closing and reopening the app (or a restart of `serve`), sessions no longer all show as **waiting for you**.
+  Only a question the agent asked in the last 24 hours and you have not answered stays in the Inbox – quietly, with no
+  new notification – and old messages are no longer sent to the question classifier all at once.
+- A Claude session whose sub-agent or background command is still running now stays **working** (left column, notch)
+  and no longer pings “waiting for you” too early – the ping comes when that work ends.
+- A question an agent asks (and a plan it proposes) shows as the question itself in Messages, not as raw JSON.
+- The last tab of each project was forgotten after a page reload, so clicking a project opened its overview instead.
+- A session that ends its turn with a question in plain text ("Should I open this as a new task?") now shows as
+  **waiting for you** at once – in the left column, the Inbox and ⌘D – and stays there until you answer, even if you already had
+  it on screen. Before, it read "done" unless you left it unseen for two minutes. Notifications (phone, Telegram, ntfy)
+  still come only when you have not looked at it for a while.
+- When the built-in check misses a question in a Claude Code session's last message, a small model (haiku, one cheap
+  call per turn) takes a second look. Its calls and cost are in Settings → Diagnostics; `"asksModel": false` in
+  `~/.domek/config.json` turns it off.
+
 ## [0.4.0] - 2026-12-17
 
 ### Added
@@ -175,7 +293,8 @@ and the project uses [Semantic Versioning](https://semver.org/) (while in 0.x: m
 - **Report a bug** builds a report locally (secrets and paths masked), lets you review it and opens a GitHub issue –
   nothing is sent by the app. Local diagnostic logs in `~/.domek/logs` (no message content).
 
-[Unreleased]: https://github.com/bokamix/domek.sh/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/bokamix/domek.sh/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/bokamix/domek.sh/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/bokamix/domek.sh/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/bokamix/domek.sh/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/bokamix/domek.sh/compare/v0.1.0...v0.2.0

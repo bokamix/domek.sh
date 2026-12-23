@@ -152,6 +152,8 @@
           h('div', { class: 'diag-stats' }, stat(r.errors24h, 'errors (24 h)', 'bad'), stat(r.warnings24h, 'warnings', 'warn'), stat(r.slow24h, 'slow calls', 'warn')),
           r.recent?.length ? h('div', { class: 'diag-recent' }, ...r.recent.slice(0, 3).map((e) => h('div', { class: 'diag-err', title: e.msg }, h('span', { class: 'dim' }, `${ago(e.t)} · ${e.proc}/${e.src}`), ' ', e.msg, e.repeat ? h('span', { class: 'dim' }, ` ×${e.repeat + 1}`) : null))) : null,
           rows.length ? h('table', { class: 'diag-table' }, h('thead', {}, h('tr', {}, h('th', {}, 'Slowest'), h('th', {}, ''), h('th', {}, 'p50'), h('th', {}, 'p95'), h('th', {}, ''))), h('tbody', {}, ...rows)) : h('div', { class: 'hint' }, 'No timings yet.'),
+          // 237: the small model that checks whether a Claude Code turn asks you something (calls and cost)
+          r.asksModel ? h('div', { class: 'hint diag-asks' }, r.asksModel.enabled ? `Question check (small model): ${r.asksModel.today.calls} call${r.asksModel.today.calls === 1 ? '' : 's'} today, $${r.asksModel.today.costUsd.toFixed(3)} · ${r.asksModel.total.calls} in total, $${r.asksModel.total.costUsd.toFixed(3)}${r.asksModel.today.errors ? ` · ${r.asksModel.today.errors} failed today` : ''}` : 'Question check (small model): off – "asksModel": false or DOMEK_NO_ASKS_MODEL') : null,
           h('div', { class: 'hint diag-path' }, `Logs: ${r.dir} · ${r.files} file${r.files === 1 ? '' : 's'}, ${fmtBytes(r.bytes || 0)} · kept 14 days, only on this machine${desktop ? '' : ' (the server)'}`),
         ].filter(Boolean),
       );

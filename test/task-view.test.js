@@ -1,5 +1,5 @@
 // 069 J: the automation's view (stats), "Not a problem" on a verifier remark (kept, the same remark does not come back),
-// Fix with Claude from one run (its error first in the prompt), and the app's "task" window. Fake `claude` only,
+// and the app's "task" window. Fake `claude` only,
 // temporary CCS_HOME – never the real ~/.domek.
 import './_agy-home.js'; // a temporary Antigravity folder, never the real ~/.gemini
 import { test, after } from 'node:test';
@@ -26,7 +26,7 @@ const { saveConfig } = await import('../src/core/config.js');
 const { saveRun, listRuns, runFile, loadAcceptedNotes, finalizeVerify } = await import('../src/core/store.js');
 const { registerProject } = await import('../src/core/registry.js');
 const { buildVerifyInput } = await import('../src/sessions/verify.js');
-const { projectView, acceptNote, sessionSpec, runView } = await import('../src/appdata.js');
+const { projectView, acceptNote, runView } = await import('../src/appdata.js');
 
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -108,30 +108,14 @@ test('Not a problem: the remark is kept, its runs become plain ✓, the same rem
   assert.ok(st.counts.notes >= 3);
 });
 
-test('Fix with Claude from one run: that run (its error, once) goes first in the prompt; a foreign run is refused', () => {
-  const { dir, hub } = setup();
-  const bad = { id: rid('x'), scheduleId: 't', name: 'Review', status: 'error', error: 'timed out after 90 min – stopped', timedOut: true, result: null, startedAt: iso(T0), finishedAt: iso(T0 + 90 * 60_000), trigger: 'catch-up' };
-  saveRun(dir, bad);
-  saveRun(dir, { id: rid('o'), scheduleId: 'other', status: 'error', error: 'x', startedAt: iso(T0) });
-  const plain = sessionSpec(hub, dir, 'improve', 't');
-  assert.doesNotMatch(plain.argv.at(-3), /Start from this run/);
-  const spec = sessionSpec(hub, dir, 'improve', `t\n${bad.id}`);
-  const prompt = spec.argv.at(-3);
-  assert.match(prompt, /^\/domek Improve the automation "Review" \(id: t\)/);
-  assert.match(prompt, new RegExp(`Start from this run – I opened this session from it:\\nRun ${bad.id} \\(catch-up`));
-  assert.match(prompt, /What went wrong: timed out after 90 min – stopped/);
-  assert.equal(prompt.split('timed out after 90 min – stopped').length - 1, 2, 'once in the focus block, once in the recent failed runs');
-  const foreign = listRuns(dir).find((r) => r.scheduleId === 'other');
-  assert.throws(() => sessionSpec(hub, dir, 'improve', `t\n${foreign.id}`), /not a run of the automation/);
-  assert.throws(() => sessionSpec(hub, dir, 'improve', 'zzz\nabc'), /no task/);
-});
-
 test('app: the automation is a window (tab "task:…"), restored after a reload; Not a problem / Fix with the run id are wired', () => {
   const app = readRendererApp();
   assert.match(app, /if \(t\.type === 'task'\) return `task:\$\{t\.dir\}:\$\{t\.id\}`;/);
   assert.match(app, /\['chat', 'ext', 'term', 'run', 'task', 'inbox', 'file', 'diff'(, 'context')?\]\.includes\(t\.type\)/);
   assert.match(app, /function renderTaskView\(/);
   assert.match(app, /window\.ccs\.acceptNote\(/);
-  assert.match(app, /openTerm\('improve', runId \? `\$\{s\.id\}\\n\$\{runId\}` : s\.id\)/);
+  // 243: "Fix with Claude" / "Improve the prompt" open the automation in the chat (no improve session any more)
+  assert.match(app, /class: 'btn primary fix-change'.*ctx\.taskDialog\(sched\.id, \{ dir: ctx\.curDir\(\) \}\)/);
+  assert.ok(!app.includes("openTerm('improve'"));
   for (const f of ['../desktop/preload.cjs', '../desktop/renderer/web-api.js', '../src/server/serve.js', '../desktop/main.js']) assert.match(fs.readFileSync(new URL(f, import.meta.url), 'utf8'), /acceptNote/, f);
 });

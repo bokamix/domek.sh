@@ -20,62 +20,94 @@ body.ap-dragging #panes { pointer-events: none; }
 #asstPanel { container-type: inline-size; }
 
 
-/* body: the pings (their own scroll, up to about half) over the conversation (its own scroll, stuck to the bottom) */
+/* body: the briefing over the conversation (227: the conversation has its own scroll, stuck to the bottom) */
 .ap-scroll { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.ap-pings { flex: 0 1 auto; max-height: 55%; overflow: auto; display: flex; flex-direction: column; gap: 8px; padding: 10px 10px 10px; border-bottom: 1px solid var(--border); }
-.ap-pings.hidden { display: none; }
-.ap-conv { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 12px 12px 8px; }
+.ap-conv { flex: 1 0 40%; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 12px 12px 8px; }
 .ap-conv .msg { max-width: 100%; font-size: 13px; }
 .ap-conv .msg.user.pending { opacity: 0.6; }
-.ap-hint { font-size: 12.5px; line-height: 1.5; padding: 4px 2px; }
+.ap-hint { font-size: var(--fs-sm); line-height: 1.5; padding: 4px 2px; }
 .ap-err { display: flex; align-items: center; gap: 8px; }
+/* 228 e2: nothing waits – the date, one sentence, examples that fill the field (nothing is sent by a click) */
+.ap-empty { display: flex; flex-direction: column; align-items: flex-start; padding: 10px 6px 4px; }
+.ap-empty .bf-h { margin-bottom: 6px; }
+.ap-empty-sub { font-size: var(--fs-sm); line-height: 1.5; color: var(--dim); max-width: 46ch; }
+.ap-ex { display: flex; flex-direction: column; align-items: stretch; gap: 6px; width: 100%; margin-top: 14px; }
+.ap-ex-btn { display: block; width: 100%; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--r2); background: var(--panel); color: var(--text); font: inherit; font-size: var(--fs-sm); line-height: 1.4; text-align: left; cursor: pointer; transition: background var(--t-fast, 0.12s), border-color var(--t-fast, 0.12s); }
+.ap-ex-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (hover: hover) { .ap-ex-btn:hover { background: var(--hover); border-color: var(--line-strong); } }
 
-/* one ping – a message of the Assistant: who · summary · quick replies · own answer · Go to chat / Dismiss */
-.ap-ping { border: 1px solid var(--border); border-radius: var(--r2); background: var(--panel); padding: 9px 10px 6px; font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
-.ap-ping.ap-k-approval, .ap-ping.ap-k-question { border-left: 2px solid var(--waiting); }
-.ap-ping.ap-k-waiting, .ap-ping.ap-k-input { border-left: 2px solid var(--info); }
-.ap-ping.busy { opacity: 0.7; }
-.ap-p-meta { display: flex; align-items: center; gap: 8px; font-size: var(--fs-xs); }
-.ap-kind { color: var(--dim); text-transform: uppercase; letter-spacing: 0.04em; font-size: 10.5px; }
-.ap-sending { margin-left: auto; }
-.ap-p-lead { color: var(--dim); overflow-wrap: anywhere; }
-.ap-p-lead b { color: var(--text); font-weight: 600; }
-.ap-p-sum { line-height: 1.45; overflow-wrap: anywhere; }
-.ap-p-sum.pending { color: var(--dim); }
-.ap-replies { display: flex; flex-wrap: wrap; gap: 6px; }
-.ap-reply { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; white-space: normal; text-align: left; font-size: 12.5px; }
-.ap-reply.sug svg { color: var(--accent); }
+/* 228 e2: the briefing – the date, "N things wait for you", a numbered list of sentences with their actions as links,
+   the other projects, one main button. No cards, frames or pills (the mock-up topics/zadania/228-makieta/briefing.png).
+   With an empty conversation it takes the panel; with a conversation going on it folds to one line over it. */
+.ap-brief { flex: 0 1 auto; min-height: 0; max-height: 55%; overflow: auto; padding: 18px 18px 16px; border-bottom: 1px solid var(--border); }
+.ap-brief.hidden { display: none; }
+.ap-scroll.brief-full .ap-brief { flex: 1 1 auto; max-height: none; border-bottom: 0; }
+.ap-scroll.brief-full .ap-conv { flex: 0 0 auto; padding-block: 0; }
+.ap-brief[data-mode='line'] { padding: 0; overflow: visible; }
+.ap-brief[data-mode='open'] { padding-top: 0; }
+.bf-line { display: flex; align-items: center; gap: 6px; width: calc(100% + 36px); min-height: 38px; margin: 0 -18px; padding: 0 14px; border: 0; background: none; color: var(--text); font: inherit; font-size: 13px; font-weight: 600; text-align: left; cursor: pointer; }
+.ap-brief[data-mode='line'] .bf-line { width: 100%; margin: 0; }
+.ap-brief[data-mode='open'] .bf-line { margin-bottom: 8px; }
+.bf-line .ico { color: var(--dim); }
+.bf-line:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (hover: hover) { .bf-line:hover { background: var(--hover); } }
+.bf-date { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--faint); font-variant-numeric: tabular-nums; }
+.bf-h { margin: 8px 0 16px; font-size: 20px; line-height: 1.3; font-weight: 650; letter-spacing: -0.01em; color: var(--text); text-wrap: balance; }
+.bf-list { list-style: none; margin: 0; padding: 0; counter-reset: bf; display: flex; flex-direction: column; gap: 16px; }
+.bf-item { counter-increment: bf; display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 8px; font-size: 14px; line-height: 1.55; color: var(--text); border-radius: 8px; transition: background var(--dur-slow, 0.4s) ease, box-shadow var(--dur-slow, 0.4s) ease; }
+.bf-item::before { content: counter(bf); color: var(--faint); font-weight: 600; font-variant-numeric: tabular-nums; }
+.bf-item.busy { opacity: 0.65; }
+.bf-text { margin: 0; overflow-wrap: anywhere; }
+.bf-text b { font-weight: 650; }
+.bf-age { color: var(--dim); }
+.bf-pend { font-style: italic; }
+/* an action: a real button that reads as a link */
+.bf-a { display: inline; padding: 0; margin: 0; border: 0; background: none; font: inherit; color: var(--accent-text, var(--accent)); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; text-align: left; cursor: pointer; border-radius: 3px; }
+.bf-a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (hover: hover) { .bf-a:not(:disabled):hover { text-decoration-thickness: 2px; } }
+.bf-a:disabled { color: var(--faint); text-decoration-style: dotted; cursor: default; }
+.bf-a.bf-danger { color: var(--err); font-weight: 600; }
+.bf-aw { white-space: nowrap; }
+.bf-aw .bf-a { white-space: normal; }
+.bf-sep { color: var(--faint); margin: 0 6px; }
+.bf-more { margin-top: 2px; font-size: 13px; }
+.bf-more .bf-a:not(.bf-danger) { color: var(--dim); }
+.bf-item .ap-own { margin-top: 8px; }
+.bf-others { margin: 18px 0 0; font-size: 13px; line-height: 1.5; color: var(--dim); }
+.bf-start { margin-top: 16px; min-height: 40px; padding: 0 18px; border-radius: 12px; font-size: 14px; font-weight: 600; }
+.bf-start.hidden, .bf-others.hidden, .bf-list.hidden, .bf-line.hidden, .bf-date.hidden, .bf-h.hidden { display: none; }
+/* an own answer in a row */
 .ap-own { display: flex; align-items: center; gap: 4px; }
-.ap-own-in { flex: 1; min-width: 0; height: 28px; padding: 0 8px; border: 1px solid var(--border); border-radius: var(--r1); background: var(--bg); color: var(--text); font: inherit; font-size: 12.5px; }
-.ap-own-in:focus { outline: none; border-color: var(--line-strong); }
-.ap-own .btn.icon { width: 28px; height: 28px; padding: 0; display: inline-grid; place-items: center; }
-.ap-p-acts { display: flex; align-items: center; gap: 4px; margin: 0 -4px; }
-.ap-go { display: inline-flex; align-items: center; gap: 2px; }
-/* answered / dismissed: one greyed line */
-.ap-earlier { font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: 0.04em; padding: 4px 2px 0; }
-.ap-ping.ap-closed { flex-direction: row; align-items: center; gap: 7px; padding: 4px 4px 4px 9px; color: var(--faint); background: none; font-size: 12px; }
-.ap-c-who { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--dim); }
-.ap-c-st { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ap-c-go { flex: none; padding: 2px 4px; }
+.ap-own-in { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--r1); background: var(--bg); color: var(--text); font: inherit; font-size: var(--fs-sm); }
+.ap-own-in:focus { outline: none; border-color: color-mix(in srgb, var(--accent) 60%, var(--line-strong)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
+.ap-own .btn.icon { width: 32px; height: 32px; padding: 0; display: inline-grid; place-items: center; }
 
-/* the field (the drafts of 168 above it) */
+/* the field (the drafts of 168 above it) – 227: the same pill as a session's Messages field (03 / 06: #chatForm) */
 #apDrafts.in-panel { flex: none; max-height: 40%; overflow: auto; padding: 8px 10px 0; background: none; border-top: 1px solid var(--border); }
 #apDrafts.hidden { display: none; }
-.ap-form { flex: none; display: flex; align-items: flex-end; gap: 6px; padding: 8px 10px 10px; }
-.ap-form textarea { flex: 1; min-width: 0; min-height: 34px; height: 34px; resize: none; max-height: 160px; padding: 7px 10px; border: 1px solid var(--border); border-radius: var(--r2); background: var(--bg); color: var(--text); font: inherit; font-size: 13px; line-height: 1.4; }
-.ap-form textarea:focus { outline: none; border-color: var(--line-strong); }
-.ap-form .send-btn { width: 32px; height: 32px; padding: 0; display: inline-grid; place-items: center; flex: none; }
+.ap-agent { flex: none; display: flex; align-items: center; gap: 4px; padding: 6px 16px 0; font-size: var(--fs-xs); color: var(--dim); }
+.ap-agent.hidden { display: none; }
+.ap-agent .ap-agent-pick { display: inline-flex; align-items: center; gap: 4px; }
+.ap-form { flex: none; display: flex; align-items: flex-end; gap: 0; margin: 8px 10px 12px; border: 1px solid var(--border); border-radius: 28px; background: var(--s2); box-shadow: 0 6px 20px rgb(0 0 0 / calc(0.25 * var(--sh, 1))); transition: border-color var(--t-fast, 0.12s), box-shadow var(--t-med, 0.2s); }
+.ap-form:focus-within { border-color: var(--line-strong); box-shadow: 0 6px 20px rgb(0 0 0 / calc(0.25 * var(--sh, 1))), 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }
+.ap-form textarea, .ap-form textarea:focus { flex: 1; min-width: 0; min-height: 48px; height: 48px; resize: none; max-height: 160px; padding: 13px 8px 13px 14px; border: 0; border-radius: 0; outline: none; box-shadow: none; background: transparent; color: var(--text); font: inherit; font-size: 14px; line-height: 1.4; }
+.ap-form .send-btn { width: 36px; min-width: 36px; height: 36px; min-height: 36px; margin: 6px 6px 6px 0; padding: 0; display: inline-grid; place-items: center; flex: none; border-radius: 50%; background: var(--accent-fill); color: var(--on-accent); }
+.ap-form .send-btn:disabled { opacity: 0.35; }
+/* 235 e2 (von Restorff): one strong button in the panel – "Start with …"; Send takes the accent only once there is text */
+.ap-form:has(textarea:placeholder-shown) .send-btn { background: transparent; color: var(--dim); }
+.ap-form .send-btn .ico { margin: 0; }
 
 /* the button in the tab bar and its dot */
 .ap-btn { position: relative; }
 .ap-btn.on { color: var(--accent); }
-.ap-badge { position: absolute; top: -3px; right: -4px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: var(--r-pill); background: var(--waiting); color: var(--on-waiting); font-size: 10px; font-weight: 600; line-height: 15px; text-align: center; box-shadow: 0 0 0 2px var(--side); }
+.ap-badge { position: absolute; top: -3px; right: -4px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--r-pill); background: var(--waiting); color: var(--on-waiting); font-size: 11px; font-weight: 600; line-height: 16px; text-align: center; box-shadow: 0 0 0 2px var(--side); }
 .ap-badge.hidden { display: none; }
 
 /* a new ping while the panel is closed: a quiet line at the right edge */
 .ap-toast { position: fixed; right: 10px; top: 44px; z-index: 60; display: flex; align-items: center; max-width: min(380px, 40vw); border: 1px solid var(--border); border-radius: var(--r2); background: var(--raised, var(--panel)); box-shadow: 0 10px 28px rgb(0 0 0 / calc(0.4 * var(--sh))); animation: ap-in var(--dur-base, 0.2s) var(--ease-out, ease-out); }
 .ap-toast.hidden { display: none; }
-.ap-t-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 8px 4px 8px 10px; border: 0; background: none; color: var(--text); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
+.ap-t-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 8px 4px 8px 10px; border: 0; background: none; color: var(--text); font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; border-radius: var(--r2); }
+.ap-t-main:focus-visible, .ap-t-x:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .ap-t-txt { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--dim); }
 .ap-t-txt b { color: var(--text); font-weight: 600; }
 .ap-t-more { flex: none; font-size: var(--fs-xs); color: var(--dim); }
@@ -88,11 +120,22 @@ body.ap-dragging #panes { pointer-events: none; }
 @media (min-width: 901px) {
   body.ap-open #toast { right: calc(var(--ap-w, 360px) + 16px); }
 }
-/* a ping opened from a notification / the speech bubble: lit for a few seconds */
-.ap-ping.ap-hl { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent); transition: box-shadow var(--dur-slow, 0.4s) ease, border-color var(--dur-slow, 0.4s) ease; }
-/* 153: offline – the pings readable, their buttons off */
-.ap-off { display: flex; align-items: center; gap: 6px; padding: 5px 9px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--err, #d33) 14%, transparent); color: var(--err, #d33); font-size: 12px; align-self: flex-start; }
-.ap-ping.off :is(.ap-reply, .ap-own, .ap-dismiss) { opacity: 0.5; }
+/* a row opened from a notification / the speech bubble: lit for a few seconds */
+.bf-item.ap-hl { background: color-mix(in srgb, var(--accent) 10%, transparent); box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 10%, transparent); }
+/* 153: offline – the rows readable, their actions off; one line says why */
+.ap-off { display: flex; align-items: center; gap: 6px; color: var(--err, #d33); font-size: 13px; }
+.bf-item.off .ap-own { opacity: 0.5; }
+/* 241: the same list on top of the Inbox (inbox-pilot.js renderInboxBrief) – the one place of what waits for you */
+.ib-brief { margin: 4px 0 26px; }
+.ib-brief.hidden { display: none; }
+.ib-brief .bf-h { margin-top: 0; }
+.ib-brief .bf-list { gap: 18px; }
+.pilot-brief { margin: 2px 0 10px; padding: 0 2px; }
+#sidebar .side-brief { display: none; } /* a phone's Projects tab only (07-ux-polish-tree-pilot.css) */
+.side-brief .pilot-head { padding-left: 0; }
+.ib-bf-detail { margin-top: 6px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.ib-bf-detail :is(.approval-cmd, .approval-file, .approval-extra) { margin: 0; max-width: 100%; }
+.ib-bf-detail .ib-bf-always { font-size: 13px; color: var(--dim); }
 
 /* ---------- 210 e3: a narrow window / a phone – the ✨ bubble, its speech bubble, the panel as a sheet ---------- */
 .ap-fab, .ap-bubble, .ap-scrim, .ap-grab { display: none; }
@@ -121,17 +164,28 @@ body.ap-dragging #panes { pointer-events: none; }
   .ap-sheet .ap-grab::after { content: ''; position: absolute; left: 50%; top: 7px; width: 38px; height: 5px; margin-left: -19px; border-radius: 3px; background: var(--line-strong, var(--border)); }
   .ap-sheet .ap-head { height: 44px; touch-action: none; border-bottom: 1px solid var(--border); }
   .ap-sheet .ap-head .btn.icon { width: 36px; height: 36px; }
-  /* the pings take what they need (up to ~70 %), the conversation keeps at least the rest */
-  .ap-sheet .ap-pings { max-height: none; flex: 0 1 auto; min-height: 0; }
-  .ap-sheet .ap-conv { flex: 1 0 30%; }
-  .ap-sheet .ap-ping { font-size: 14px; }
-  .ap-sheet .ap-reply { min-height: 36px; font-size: 14px; }
-  .ap-sheet .ap-p-acts .btn { min-height: 34px; }
+  /* the folded briefing leaves the conversation at least 35 % */
+  .ap-sheet .ap-conv { flex: 1 0 35%; }
+  .ap-sheet .ap-scroll.brief-full .ap-conv { flex: 0 0 auto; }
+  .ap-sheet .ap-ex-btn { min-height: 44px; font-size: 15px; }
+  .ap-sheet .ap-empty-sub, .ap-sheet .ap-agent { font-size: 14px; }
+  .ap-sheet .ap-agent .ap-agent-pick { min-height: 32px; }
+  /* the briefing: bigger text; the actions on their own wrapped row, each a 44 px target (inline links cannot be) */
+  .ap-sheet .ap-brief { padding-inline: 16px; }
+  .ap-sheet .bf-line { min-height: 44px; font-size: 14px; }
+  :is(.ap-sheet, .ib-brief) .bf-item { font-size: 15px; grid-template-columns: 18px minmax(0, 1fr); }
+  :is(.ap-sheet, .ib-brief) :is(.bf-acts, .bf-more) { display: flex; flex-wrap: wrap; column-gap: 16px; margin-top: 2px; }
+  :is(.ap-sheet, .ib-brief) .bf-a { display: inline-flex; align-items: center; min-height: 44px; }
+  :is(.ap-sheet, .ib-brief) .bf-more { margin-top: -6px; font-size: 14px; }
+  :is(.ap-sheet, .ib-brief) .bf-sep { display: none; }
+  :is(.ap-sheet, .ib-brief) .bf-start { min-height: 48px; width: 100%; }
   /* 16 px fields: iOS does not zoom into them */
-  .ap-sheet .ap-own-in { height: 36px; font-size: 16px; }
-  .ap-sheet .ap-own .btn.icon { width: 36px; height: 36px; }
-  .ap-sheet .ap-form textarea { font-size: 16px; min-height: 40px; height: 40px; padding: 9px 12px; }
-  .ap-sheet .ap-form .send-btn { width: 40px; height: 40px; }
+  :is(.ap-sheet, .ib-brief) .ap-own-in { height: 44px; font-size: 16px; }
+  :is(.ap-sheet, .ib-brief) .ap-own .btn.icon { width: 44px; height: 44px; }
+  .ap-sheet .ap-form { margin: 8px 10px 10px; }
+  html.kb-open .ap-sheet .ap-form { margin-bottom: 8px; }
+  .ap-sheet .ap-form textarea, .ap-sheet .ap-form textarea:focus { font-size: 16px; min-height: 48px; height: 48px; padding: 13px 8px 13px 16px; }
+  .ap-sheet .ap-form .send-btn { width: 40px; min-width: 40px; height: 40px; min-height: 40px; margin: 4px 4px 4px 0; }
 }
 @keyframes ap-up { from { transform: translateY(40%); opacity: 0.4; } to { transform: none; opacity: 1; } }
 @keyframes ap-fade { from { opacity: 0; } to { opacity: 1; } }
@@ -195,10 +249,31 @@ body.ap-dragging #panes { pointer-events: none; }
 .ae-item .ico { color: var(--dim); flex: none; }
 .ae-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (hover: hover) { .ae-item:hover { background: var(--hover); border-color: var(--accent); } }
-.task-form .tf-claude { display: inline-flex; align-items: center; gap: 6px; }
 @media (max-width: 600px) {
   .auto-empty { padding: 0 12px 12px; }
   .ae-list { flex-direction: column; }
   .ae-item { width: 100%; min-height: 44px; border-radius: 10px; padding: 8px 12px; }
   .ae-label { flex: 1; min-width: 0; }
 }
+
+/* ---------- 229: shortcut numbers while ⌥ (projects) or ⌘/Ctrl (tabs) is held – palette.js sets data-kb-num.
+   An overlay on the project's square / the tab's icon: nothing moves. Text on background = the theme's own pair. */
+body.kb-nums [data-kb-num] { position: relative; }
+body.kb-nums [data-kb-num]::after {
+  content: attr(data-kb-num);
+  position: absolute;
+  inset: 0;
+  min-width: 16px;
+  min-height: 16px;
+  border-radius: 5px;
+  display: grid;
+  place-items: center;
+  background: var(--text);
+  color: var(--bg);
+  font: 700 11px/1 var(--mono);
+  text-shadow: none;
+  pointer-events: none;
+  z-index: 2;
+}
+body.kb-nums .sq[data-kb-num]::after { border-radius: inherit; }
+/* no fade-in: the tab bar re-renders every few seconds and an entrance animation replayed there as a half-drawn blink */

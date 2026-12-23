@@ -157,7 +157,7 @@ export class Engine {
     try {
       // an idle project has nothing to migrate and nothing that could run – no approval check (it reads
       // projects.json and the agent files up to the git root) until a config or runs/ shows up; reload() (start, the
-      // config file changing) and the app's approve / the chat start (hooks.js, tui.js) still check it directly
+      // config file changing) and the app's approve / the chat start (hooks.js) still check it directly
       if (!idle) {
         if (this.timer && this._watched && migrateProject(this.projectDir)) this._watch(); // retried while an old process held it
         this.checkApproval();
@@ -238,6 +238,12 @@ export class Engine {
     // new entry or changed schedule – count from now (an auto-pause and its streak start survive an edit)
     if (!st || st.schedule !== sig) {
       state.sched[key] = { schedule: sig, handled: now.toISOString(), ...(st?.paused ? { paused: st.paused } : {}), ...(st?.streakFrom ? { streakFrom: st.streakFrom } : {}) };
+      return;
+    }
+    // 234: the undo window of a just-added automation – runs due before notBefore are skipped (not missed)
+    if (s.notBefore && now.getTime() < Date.parse(s.notBefore)) {
+      st.handled = now.toISOString();
+      delete st.pendingCatchUp;
       return;
     }
     // a run held back by the plan limit starts after the reset (src/limits.js)

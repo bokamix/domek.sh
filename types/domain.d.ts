@@ -830,8 +830,7 @@ export type WsEvent =
   | { t: 'reply'; req: number; result: unknown }
   | { t: 'changed'; args?: [string[]] }
   | { t: 'pty:data'; args: [string, string] }
-  | { t: 'pty:exit'; args: [string, { exitCode?: number | null; signal?: number | string | null; returned?: boolean; lost?: boolean }] }
-  | { t: 'pty:returned'; args: [string, ...unknown[]] }
+  | { t: 'pty:exit'; args: [string, { exitCode?: number | null; signal?: number | string | null; lost?: boolean }] }
   | { t: 'pty:reset'; args: [string] }
   | { t: 'pty:open'; req?: number; args: [string | null, string, unknown, { cols: number; rows: number } | null] }
   | { t: 'pty:attach'; req?: number; args: [string, { cols: number; rows: number } | null, number | null] }

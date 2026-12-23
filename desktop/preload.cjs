@@ -32,8 +32,8 @@ if (ownPage) contextBridge.exposeInMainWorld('ccs', {
   // task form
   formOptions: () => ipcRenderer.invoke('ccs:formOptions'),
   preview: (text) => ipcRenderer.invoke('ccs:preview', text),
-  taskForm: (dir, id) => ipcRenderer.invoke('ccs:taskForm', dir, id),
   saveTask: (dir, editId, values) => ipcRenderer.invoke('ccs:saveTask', dir, editId, values),
+  newAutomation: (dir, op, arg) => ipcRenderer.invoke('ccs:newAutomation', dir, op, arg),
   deleteTask: (dir, id, opts) => ipcRenderer.invoke('ccs:deleteTask', dir, id, opts),
   cloneForm: (dir, id) => ipcRenderer.invoke('ccs:cloneForm', dir, id),
   cloneSchedule: (dir, id, opts) => ipcRenderer.invoke('ccs:cloneSchedule', dir, id, opts),
@@ -43,6 +43,7 @@ if (ownPage) contextBridge.exposeInMainWorld('ccs', {
   renameSession: (dir, ref, name) => ipcRenderer.invoke('ccs:renameSession', dir, ref, name),
   setUnreadMark: (key, on) => ipcRenderer.invoke('ccs:setUnreadMark', key, on), // 183
   usage: (opts) => ipcRenderer.invoke('ccs:usage', opts), // 184: tokens and cost
+  stats: (opts) => ipcRenderer.invoke('ccs:stats', opts), // 246: Stats – usage and work hygiene
   stopRun: (dir, runId) => ipcRenderer.invoke('ccs:stopRun', dir, runId),
   copyResume: (dir, runId) => ipcRenderer.invoke('ccs:copyResume', dir, runId),
   rescan: () => ipcRenderer.invoke('ccs:rescan'),
@@ -89,6 +90,11 @@ if (ownPage) contextBridge.exposeInMainWorld('ccs', {
   assistantPings: (opts) => ipcRenderer.invoke('ccs:assistantPings', opts),
   assistantPingReply: (opts) => ipcRenderer.invoke('ccs:assistantPingReply', opts),
   assistantPingDismiss: (id) => ipcRenderer.invoke('ccs:assistantPingDismiss', id),
+  // 228: sessions left alone (waiting > 24 h, finished and idle > 2 days) – the panel's briefing
+  assistantStale: (opts) => ipcRenderer.invoke('ccs:assistantStale', opts),
+  assistantStaleSnooze: (o) => ipcRenderer.invoke('ccs:assistantStaleSnooze', o),
+  assistantStaleReply: (o) => ipcRenderer.invoke('ccs:assistantStaleReply', o),
+  assistantStaleEnd: (o) => ipcRenderer.invoke('ccs:assistantStaleEnd', o),
   // sessions of the folder started outside ccs
   externalSession: (dir, agent, id, since) => ipcRenderer.invoke('ccs:externalSession', dir, agent, id, since),
   subagentThread: (dir, kind, ref, agentId) => ipcRenderer.invoke('ccs:subagentThread', dir, kind, ref, agentId),
@@ -113,7 +119,6 @@ if (ownPage) contextBridge.exposeInMainWorld('ccs', {
   ptyAnswer: (id, qid, answers) => ipcRenderer.invoke('pty:answer', id, qid, answers),
   onPtyData: listen('pty:data'),
   onPtyExit: listen('pty:exit'),
-  onPtyReturned: listen('pty:returned'),
   onPtyReset: listen('pty:reset'),
   // update badge
   updateStatus: () => ipcRenderer.invoke('ccs:updateStatus'),

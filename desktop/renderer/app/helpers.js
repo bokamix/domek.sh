@@ -553,6 +553,24 @@ export async function act(key, fn, { hold = 600 } = {}) {
     }, hold);
   }
 }
+/**
+ * 235 e2 (Doherty): a button whose action waits on the server says so at once – disabled, aria-busy, its label
+ * replaced ("Pairing…") – and comes back as it was when `fn` ends (unless a re-render replaced it meanwhile).
+ */
+export async function busyBtn(btn, label, fn) {
+  if (!btn || btn.disabled) return null;
+  const kids = [...btn.childNodes];
+  btn.disabled = true;
+  btn.setAttribute('aria-busy', 'true');
+  btn.textContent = label;
+  try {
+    return await fn();
+  } finally {
+    btn.disabled = false;
+    btn.removeAttribute('aria-busy');
+    btn.replaceChildren(...kids);
+  }
+}
 /** Puts the "in progress" look on the buttons of running actions (and takes it off the others) – also after a re-render. */
 export function applyBusy() {
   for (const el of document.querySelectorAll('[data-act]')) {

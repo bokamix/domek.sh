@@ -7,6 +7,7 @@
 //                                         AskUserQuestion → a question card, answered with updatedInput.answers
 //   approve-hook.js --term <key> --done   Stop / UserPromptSubmit: the turn is over – what still waits is cancelled
 //   approve-hook.js --term <key> --session SessionStart: the conversation it is in now (session.json, 179)
+//   approve-hook.js --term <key> --guard   PreToolUse: refuses only a change to ~/.domek (233); prints nothing otherwise
 // Always exits 0: a hook error must never block claude.
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -57,36 +58,17 @@ export async function runHook(argv = process.argv.slice(2), { stdin = readStdin,
     if (!tool) return;
     const roots = meta.dir ? [meta.dir] : [];
     const cwd = typeof ev.cwd === 'string' && ev.cwd ? ev.cwd : meta.dir || null;
-    // guard.allowPushTo of the session's project (never of the folder the call names): read only for a push, and
-    // honoured only while the project's file is the one the user approved – an agent that writes the list into
-    // domek.json itself does not get the exception
-    let allowPushTo = null;
-    let unapprovedList = null;
-    if (tool === 'Bash' && meta.dir && /\bpush\b/.test(String(ev.tool_input?.command || ''))) {
-      try {
-        const { guardAllowPushTo } = await import('../core/config.js');
-        const { approvedFileConfig } = await import('../core/registry.js');
-        const a = approvedFileConfig(meta.dir);
-        const list = guardAllowPushTo(a.config);
-        if (a.approved) allowPushTo = list;
-        else if (list.length) unapprovedList = a.reason;
-      } catch {
-        allowPushTo = null;
-      }
-    }
-    const hit = guardToolCall(tool, ev.tool_input, { cwd, roots, zenoHome: homeDir(), zenoHomeOnly: true, allowPushTo });
+    // 233: a live session – only changing / deleting ~/.domek (approvals, tokens, config) is refused here; every other
+    // call goes to Claude Code's own permissions (its mode, the user's allow / deny rules): nothing is printed for it
+    const hit = guardToolCall(tool, ev.tool_input, { cwd, roots, zenoHome: homeDir(), zenoHomeOnly: true, liveSession: true });
     if (hit) {
-      let why = `Modifying ~/${HOME_DIR_NAME} or running destructive commands is blocked in guarded sessions.`;
-      if (unapprovedList && /^git push to /.test(hit.label)) {
-        const state = unapprovedList === 'changed' ? 'changed since it was approved' : unapprovedList === 'pending' ? 'waits for approval' : 'is not approved';
-        why = `guard.allowPushTo in the project's domek.json is not used: the file ${state}. The user has to approve the project in ${APP_NAME} first.`;
-      }
+      const label = String(hit.label).replace(/night guard/g, 'session guard');
       await write(
         JSON.stringify({
           hookSpecificOutput: {
             hookEventName: 'PreToolUse',
             permissionDecision: 'deny',
-            permissionDecisionReason: `${APP_NAME} session guard: blocked ${hit.label}. ${why}`,
+            permissionDecisionReason: `${APP_NAME} session guard: blocked ${label}. ~/${HOME_DIR_NAME} holds ${APP_NAME}'s approvals and tokens and stays protected.`,
           },
         }),
       );

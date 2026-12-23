@@ -17,6 +17,17 @@ export function inboxWaitMs() {
   const n = v != null && v !== '' ? Number(v) : NaN;
   return Number.isFinite(n) && n >= 0 ? n : INBOX_WAIT_DEFAULT_MS;
 }
+/**
+ * 239: how old a question from before a restart may be and still wait in the Inbox (and be shown to the small model):
+ * a day – yesterday's open decision is still worth a look, last week's is not (the Assistant's stale nudges, 228, have
+ * their own look at old sessions). DOMEK_INBOX_ASK_MAX_AGE_MS overrides it (tests).
+ */
+export const ASK_MAX_AGE_DEFAULT_MS = 24 * 3600_000;
+export function askMaxAgeMs() {
+  const v = envVar('INBOX_ASK_MAX_AGE_MS');
+  const n = v != null && v !== '' ? Number(v) : NaN;
+  return Number.isFinite(n) && n >= 0 ? n : ASK_MAX_AGE_DEFAULT_MS;
+}
 /** How often the host looks at Hermes's state.db (ms). */
 export function inboxPollMs() {
   const v = envVar('INBOX_POLL_MS');
@@ -88,15 +99,33 @@ export function replyWrites(text) {
 }
 
 /**
- * Whether a session waits for the user's answer now: turn = { at (ms), text } of its last ended turn, watchedAt / repliedAt
- * = when a page last showed it / a reply went to it. → { since (ISO), text, asks } or null. asks (065): the whole last
- * message asks the user something (src/asks.js) – only then is it an Inbox entry; otherwise only a state in Active.
+ * Whether a session waits for the user's answer now: turn = { at (ms), text, asks?, question? } of its last ended turn,
+ * watchedAt / repliedAt = when a page last showed it / a reply went to it. → { since (ISO), text, asks, quiet?, question? }
+ * or null. asks (065): the whole last message asks the user something (src/asks.js, or turn.asks – the agent's own
+ * state 066, or the small model 237) – only then is it an Inbox entry that asks (a notification, a ping); otherwise see below.
+ * 237: a turn that asks waits AT ONCE and until it is answered – also while it is on screen or fresh (a decision the
+ * user has seen is still open). quiet: true then = seen or younger than waitMs – no notification (push, ntfy,
+ * Telegram, the system's) for it, only the Inbox / Active / ⌘D. A turn that asks nothing: as before – only after
+ * waitMs and while nobody has looked ("waiting" in the left column and, 248, a row of the Inbox – type 'unseen', never a
+ * notification).
+ * bootAt (239): when this host took the session over (adopted after a restart); 0 = it started here.
  */
-export function waitingState(turn, { watchedAt = 0, repliedAt = 0, now = Date.now(), waitMs = inboxWaitMs() } = {}) {
+export function waitingState(turn, { watchedAt = 0, repliedAt = 0, now = Date.now(), waitMs = inboxWaitMs(), bootAt = 0, maxAskAgeMs = askMaxAgeMs() } = {}) {
   const at = Number(turn?.at);
   if (!Number.isFinite(at) || at <= 0) return null;
-  if (watchedAt >= at || repliedAt >= at) return null;
-  if (now - at < waitMs) return null;
+  if (repliedAt >= at) return null;
   // turn.asks (066): the agent's own state says it asks (Antigravity waits for a permission in its terminal)
-  return { since: new Date(at).toISOString(), text: answerPreview(turn.text), asks: typeof turn.asks === 'boolean' ? turn.asks : asksUser(turn.text) };
+  const asks = typeof turn.asks === 'boolean' ? turn.asks : asksUser(turn.text);
+  // 239: a turn that ended before this host took the session over (a restart of serve / the app – its watched /
+  // replied marks were in the old process's memory) is not "waiting for you" – only a question younger than
+  // maxAskAgeMs stays open, quietly (no notification for it again)
+  const before = bootAt > 0 && at < bootAt;
+  if (before && (!asks || now - at >= maxAskAgeMs)) return null;
+  const seen = before || watchedAt >= at;
+  const fresh = now - at < waitMs;
+  if (!asks && (seen || fresh)) return null;
+  const out = { since: new Date(at).toISOString(), text: answerPreview(turn.text), asks };
+  if (asks && (seen || fresh)) out.quiet = true;
+  if (asks && typeof turn.question === 'string' && turn.question.trim()) out.question = turn.question.trim().slice(0, 300);
+  return out;
 }

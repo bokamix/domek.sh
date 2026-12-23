@@ -120,6 +120,18 @@ export function journalModel() {
   } catch {}
   return 'haiku';
 }
+/**
+ * 237: a small model (journalModel, haiku) checks whether the last message of a live Claude Code session asks the user
+ * something when the heuristic says it does not (src/notify/asks-model.js) – ~/.domek/config.json "asksModel": false
+ * turns it off (on by default; DOMEK_NO_ASKS_MODEL=1 too).
+ */
+export function asksModelSetting() {
+  try {
+    return globalConfig().asksModel !== false;
+  } catch {
+    return true;
+  }
+}
 /** runs started over MCP (domek mcp, run_task) per hour, all projects together (0 = no limit). */
 export const MCP_RUNS_PER_HOUR_DEFAULT = 20;
 export const mcpRunsPerHour = () => globalNumber('mcpRunsPerHour', MCP_RUNS_PER_HOUR_DEFAULT, 1, 100000);
@@ -133,10 +145,11 @@ export const journalEnabled = (config) => !(config && config.journal === false);
 export const paidApiAllowed = (config) => !!config && config.allowPaidApi === true;
 
 /**
- * domek.json "guard": { "allowPushTo": ["owner/repo", …] } – repositories a live session may push main / master to
- * (a plain push; force, delete, mirror, --all, --prune stay refused). Entries: "owner/repo" (GitHub), "host/owner/repo"
- * or a git URL, normalized to "host/owner/repo". Anything else is dropped. → [] when not set. Honoured by the session
- * hook only while the project's file is the approved one (registry.approvedFileConfig). Automation runs ignore it.
+ * domek.json "guard": { "allowPushTo": ["owner/repo", …] } – UNUSED since 233: it let a live session push main / master
+ * past the session guard, which now protects only ~/.domek (git is left to Claude Code's own permissions); automation
+ * runs never read it. Still parsed and validated so existing files stay valid (and checkCommand still knows the rule).
+ * Entries: "owner/repo" (GitHub), "host/owner/repo" or a git URL, normalized to "host/owner/repo". Anything else is
+ * dropped. → [] when not set.
  */
 export function guardAllowPushTo(config) {
   const raw = config && typeof config === 'object' ? config.guard?.allowPushTo : null;
@@ -404,6 +417,10 @@ export function normalize(config) {
       // the run may change the agent's files (domek.json, AGENTS.md, CLAUDE.md, .agents/, .claude/settings*.json,
       // .mcp.json) – otherwise they are protected and put back after the run
       allowAgentFiles: (s.allowAgentFiles ?? defaults.allowAgentFiles ?? false) === true,
+      // 234: "only reading" – Claude Code gets only Read, Grep, Glob and read-only git commands (src/sessions/run-args.js)
+      readOnly: s.readOnly === true,
+      // 234: scheduled runs before this time are skipped, not missed (the undo window of a just-added automation)
+      notBefore: typeof s.notBefore === 'string' ? s.notBefore : null,
       parsed: null,
       error: null,
     };
@@ -444,6 +461,10 @@ export function normalize(config) {
     }
     const aaf = s.allowAgentFiles ?? defaults.allowAgentFiles;
     if (aaf !== undefined && typeof aaf !== 'boolean') errs.push(`allowAgentFiles must be true or false, got ${JSON.stringify(aaf)}`);
+    if (s.readOnly !== undefined && typeof s.readOnly !== 'boolean') errs.push(`readOnly must be true or false, got ${JSON.stringify(s.readOnly)}`);
+    else if (entry.readOnly && agent !== 'claude') errs.push('readOnly works with Claude Code only (agent "claude")');
+    else if (entry.readOnly && /(^|\s)--(settings|bare)(=|\s|$)/.test(String(entry.command || ''))) errs.push('readOnly cannot be enforced with its own --settings / --bare in "command" – remove them');
+    if (s.notBefore !== undefined && (typeof s.notBefore !== 'string' || Number.isNaN(Date.parse(s.notBefore)))) errs.push(`notBefore must be a date and time (ISO), got ${JSON.stringify(s.notBefore)}`);
     if (!TASK_AGENTS.includes(agent)) errs.push(`unknown agent "${agent}" (allowed: ${TASK_AGENTS.join(', ')})`);
     // Hermes takes provider model names (e.g. "anthropic/claude-sonnet-4.6"), Antigravity its own slugs (`agy models`), Codex OpenAI's,
     // so only Claude's are checked
@@ -547,6 +568,11 @@ export function applyFormValues(next, values, config) {
   }
   if (values.webhook === true) next.webhook = true;
   else if (values.webhook === false) delete next.webhook;
+  // 234: only the new-automation chat passes these (undefined = keep the file's value)
+  if (values.readOnly === true) next.readOnly = true;
+  else if (values.readOnly === false) delete next.readOnly;
+  if (typeof values.notBefore === 'string') next.notBefore = values.notBefore;
+  else if (values.notBefore === null) delete next.notBefore;
   // declared outputs / inputs (028): only the app's editor passes them (already normalized); [] removes the field
   for (const k of ['outputs', 'inputs']) {
     if (values[k] === undefined) continue;

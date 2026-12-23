@@ -45,12 +45,10 @@ if (a.includes('--json-schema')) {
     p.stdin.end(JSON.stringify(stdin));
     hook.last = p;
   });
-  const ask = async (tool, input, after) => {
+  const ask = async (tool, input) => {
     const id = 'toolu_' + (++n);
     fs.appendFileSync(tr, line({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name: tool, input }] } }));
     const run = hook('PermissionRequest', { session_id: sid, transcript_path: tr, cwd: process.cwd(), permission_mode: 'default', hook_event_name: 'PermissionRequest', tool_name: tool, tool_input: input, permission_suggestions: [{ type: 'addRules', rules: [{ toolName: tool, ruleContent: input.command }], behavior: 'allow', destination: 'localSettings' }] });
-    if (after === 'tui') setTimeout(() => fs.appendFileSync(tr, line({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] } })), 1500);
-    if (after === 'kill') setTimeout(() => hook.last.kill('SIGTERM'), 1500);
     const r = await run;
     process.stdout.write('HOOK ' + JSON.stringify({ code: r.code, out: r.out }) + ' END\\r\\n');
   };
@@ -63,9 +61,12 @@ if (a.includes('--json-schema')) {
       buf = buf.slice(i + 1);
       if (!cmd) continue;
       if (cmd === 'q') process.exit(0);
-      const m = cmd.match(/^(ask|tui|kill|question) (.*)$/);
-      if (m && m[1] === 'question') ask('AskUserQuestion', { questions: [{ question: 'Which DB?', header: 'DB', options: [{ label: 'Postgres', description: 'relational' }, { label: 'SQLite', description: 'a file' }], multiSelect: false }] }, null);
-      else if (m) ask('Bash', { command: m[2], description: 'test' }, m[1]);
+      // 247: the test says when (its card is on the page) – a fixed delay came before a slowly started hook had asked
+      if (cmd === 'tui-answer') fs.appendFileSync(tr, line({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_' + n, content: 'ok' }] } }));
+      if (cmd === 'kill-hook') hook.last.kill('SIGTERM');
+      const m = cmd.match(/^(ask|question) (.*)$/);
+      if (m && m[1] === 'question') ask('AskUserQuestion', { questions: [{ question: 'Which DB?', header: 'DB', options: [{ label: 'Postgres', description: 'relational' }, { label: 'SQLite', description: 'a file' }], multiSelect: false }] });
+      else if (m) ask('Bash', { command: m[2], description: 'test' });
       if (cmd === 'done') hook('Stop', { session_id: sid, hook_event_name: 'Stop' }).then(() => process.stdout.write('STOPPED\\r\\n'));
     }
   });
@@ -290,6 +291,7 @@ test('the hook as a process: AskUserQuestion → a question card → answers fro
 });
 
 async function setup() {
+  delete process.env.CCS_APPROVE_TIMEOUT_MS; // 247: 5 s is for the timeout test above – here an answer always comes, however late
   const dir = fs.mkdtempSync(path.join(tmp, 'p-'));
   saveConfig(dir, { schedules: [] });
   registerProject(dir, { approve: true });
@@ -368,15 +370,18 @@ test('live terminal in zenobot serve: the question shows in Messages and the Inb
   assert.deepEqual((await msgs()).approvals, []);
 
   // answered in the terminal: the tool's result lands in the transcript → the card goes, the hook says nothing
-  p.send({ t: 'pty:write', id: r.id, d: 'tui npm test\r' });
-  await until(async () => (await msgs())?.approvals?.length, 8000, 'card');
+  p.send({ t: 'pty:write', id: r.id, d: 'ask npm test\r' });
+  const tui = await until(async () => (await msgs())?.approvals?.[0], 8000, 'card');
+  p.send({ t: 'pty:write', id: r.id, d: 'tui-answer\r' });
   await until(() => hookResults(p.text(r.id)).length >= 3, 10000, 'hook quiet after the terminal answer');
   assert.deepEqual(hookResults(p.text(r.id))[2], { code: 0, out: '' });
+  assert.equal(approve.readRequest(a1.key, tui.id).outcome, 'terminal', 'quiet because of that answer, not the timeout');
   assert.deepEqual((await msgs()).approvals, []);
 
   // the hook killed (claude stopped waiting for it) → the card goes
-  p.send({ t: 'pty:write', id: r.id, d: 'kill make\r' });
+  p.send({ t: 'pty:write', id: r.id, d: 'ask make\r' });
   await until(async () => (await msgs())?.approvals?.length, 8000, 'card');
+  p.send({ t: 'pty:write', id: r.id, d: 'kill-hook\r' });
   await until(() => hookResults(p.text(r.id)).length >= 4, 10000, 'hook killed');
   assert.deepEqual((await msgs()).approvals, []);
   assert.equal((await api(srv, 'inbox')).items.filter((i) => i.type === 'approval').length, 0);

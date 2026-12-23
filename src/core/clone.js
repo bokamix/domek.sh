@@ -1,5 +1,5 @@
 // Cloning an automation (one entry of "schedules" in domek.json) – in the same project or into another
-// registered one. Used by the desktop/web app (Duplicate), the TUI (D) and `domek clone`.
+// registered one. Used by the desktop/web app (Duplicate) and `domek clone`.
 //
 // - every field of the raw entry is copied (unknown ones too), the clone gets a new id and "<name> (copy)",
 //   and is DISABLED unless asked otherwise (so the same work does not run twice);
@@ -55,7 +55,7 @@ export function cloneSchedule(srcDir, id, { toDir, name, enable = false, values 
   const from = path.resolve(srcDir);
   const to = path.resolve(toDir || srcDir);
   const cross = canon(from) !== canon(to);
-  if (cross && !isRegistered(to)) throw new Error(`${to} is not a registered project (add it first: domek init there, or "a" in the TUI)`);
+  if (cross && !isRegistered(to)) throw new Error(`${to} is not a registered project (add it first: Add folder in the app, or domek init there)`);
   const { raw, entry: src, config: srcConfig } = sourceTask(from, id);
   const warnings = [];
   let result = null;

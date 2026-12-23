@@ -1069,7 +1069,7 @@ async function learnGo1(sh, label) {
   }
   await learnWait(v?.startsWith('settings:') ? 500 : 320);
   if (v === 'drawer' && ctx.isPhone()) ctx.setDrawer(true);
-  // a folded part (All activity) holding the first target is opened, so the row itself gets the ring
+  // a folded part (a <details>) holding the first target is opened, so the row itself gets the ring
   if (sh.expand)
     for (const d of document.querySelectorAll(sh.expand)) if (d.tagName === 'DETAILS' && !d.open && d.querySelector(sh.targets[0])) d.open = true;
   const el = learnTarget(sh.targets);

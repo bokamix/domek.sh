@@ -1,9 +1,10 @@
 // The Automations card of a project / the Inbox without automations (217): what they do in one sentence and examples
-// that open the filled-in form (which ones: src/appdata/examples.js).
-import { ctx } from './ctx.js';
+// (which ones: src/appdata/examples.js). 243: an example opens the New automation chat – the same examples are its
+// first ideas there (one click or 1–4 adds one as "only reading"); the old form is gone.
 import { I, h } from './helpers.js';
+import { newAutomation } from './new-automation.js';
 
-/** One sentence, then the examples (buttons). Nothing is saved by a click – the form opens and waits for Save. */
+/** One sentence, then the examples (buttons). Nothing is saved by a click – the chat opens with its ideas. */
 export function automationsEmpty(p, { home = false } = {}) {
   const list = p.configError ? [] : p.examples || [];
   return h(
@@ -20,7 +21,7 @@ export function automationsEmpty(p, { home = false } = {}) {
       ? h(
           'div',
           { class: 'ae-list', role: 'group', 'aria-label': 'Examples' },
-          list.map((x) => h('button', { type: 'button', class: 'ae-item', 'data-example': x.id, title: 'Opens the form filled in – nothing runs until you save it', onclick: () => ctx.taskDialog(null, { dir: p.dir, example: x.id }) }, h('span', { class: 'ae-label' }, x.label), h('span', { class: 'ae-when' }, x.when), I('chevron-right', 14))),
+          list.map((x) => h('button', { type: 'button', class: 'ae-item', 'data-example': x.id, title: 'Opens New automation with this one – nothing is saved until you press Save', onclick: () => newAutomation(p.dir, { example: x.id }) }, h('span', { class: 'ae-label' }, x.label), h('span', { class: 'ae-when' }, x.when), I('chevron-right', 14))),
         )
       : null,
   );

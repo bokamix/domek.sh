@@ -1,6 +1,11 @@
 // Unified Messages/Chat conversation primitives, approvals, entry rendering, and sub-agent/background work views.
 import { ctx } from './ctx.js';
-import { $, I, IS_MAC, cost, dur, fill, h, mark, toast } from './helpers.js';
+import { $, I, IS_MAC, cost, dur, errShort, fill, h, mark, toast } from './helpers.js';
+/** The line under a finished turn: "Done in 2m 14s · $0.12" (just "Done" when nothing was measured). */
+export const doneLine = (e) => {
+  const d = dur(e?.durationMs);
+  return `Done${d ? ` in ${d}` : ''}${e?.costUsd != null ? ` · ${cost(e.costUsd, 4)}` : ''}`;
+};
 
 // ----- 063 G: one conversation component – the chat (#chat) and a live session's Messages (#term) share the head,
 // the state line in plain words, the bubbles / tools / cards (entryNodes, approvalNode, clarifyCard, subsBar), the
@@ -40,6 +45,12 @@ export function convStop(btn, show, title) {
   btn.setAttribute('aria-label', title);
 }
 /**
+ * A session started outside domek.sh that goes on only in a terminal (Continue in Terminal → `<bin> --resume`, a live
+ * session): an agent with no chat here (Antigravity, Codex) and, since 240, Claude Code. Only Hermes Agent is still
+ * continued from the message field (externalContinue).
+ */
+export const extViaTerminal = (agent) => !(ctx.agentKnown(agent) && ctx.agentInfo(agent).continueAsChat && agent !== 'claude');
+/**
  * the card above the field of an external session that is open in a terminal outside domek.sh (Terminal.app,
  * iTerm…). domek.sh cannot type into that terminal: the card says so and how to get a shared session (`domek claude`),
  * and offers "Take over here" – a separate continuation (--resume) that the terminal does not see, confirmed here
@@ -66,15 +77,15 @@ export function renderChatNotice(foreign, agent) {
     if (send && $('chatInput').value.trim()) ctx.chatSendNow();
     else $('chatInput').focus();
   };
-  // an agent with no chat here (Antigravity) cannot be taken over as a chat – it goes on in its own terminal
-  if (ctx.agentKnown(agent) && !ctx.agentInfo(agent).continueAsChat) {
+  // an agent with no chat here (Antigravity) or Claude Code (240) cannot be taken over as a chat – it goes on in its own terminal
+  if (extViaTerminal(agent)) {
     const ai = ctx.agentInfo(agent);
     return fill(
       el,
       card('warn', 'terminal', C.busy ? `${who} is working in a terminal outside domek.sh` : 'Open in a terminal outside domek.sh', [
         `This ${who} conversation is running in a terminal on `,
         IS_MAC ? 'your Mac' : 'your computer',
-        `, outside domek.sh – messages from here cannot reach it, and ${who} has no chat here. Write to it in that terminal; once it is closed there, Continue in Terminal opens it here (`,
+        `, outside domek.sh – messages from here cannot reach it${ctx.agentInfo(agent).continueAsChat ? '' : `, and ${who} has no chat here`}. Write to it in that terminal; once it is closed there, Continue in Terminal opens it here (`,
         h('code', {}, `${ai.bin} --resume`),
         ').',
       ]),
@@ -200,7 +211,8 @@ export function entryNodes(entries, openTools, dir = null, sub = null) {
           el.focus();
         }
       } }, I('refresh', 12), 'Retry') : null;
-      nodes.push(h('div', { class: `chat-meta${e.ok ? '' : ' err'}` }, e.ok ? mark('check', `${dur(e.durationMs) || ''}${e.costUsd != null ? ` · ${cost(e.costUsd, 4)}` : ''}`) : mark('error', e.error || 'error'), retry));
+      // 235 e2 (Peak-End): the end of a turn says "Done", a failed one says why in plain words
+      nodes.push(h('div', { class: `chat-meta${e.ok ? '' : ' err'}` }, e.ok ? mark('check', doneLine(e)) : mark('error', errShort(e.error || 'error')), retry));
     } else if (e.type === 'mark' && e.kind === 'compact') {
       // Claude Code's summary of a compacted conversation – a thin separator, the summary folded under it
       const key = `compact:${i}`;
@@ -432,7 +444,7 @@ function renderSub() {
     ? h(
         'div',
         { class: 'sub-sibs', role: 'tablist', 'aria-label': 'Subagents' },
-        subV.siblings.map((s) => h('button', { type: 'button', role: 'tab', class: `sub-sib${s.view === subV.agentId ? ' on' : ''} st-${s.state}`, onclick: () => s.view !== subV.agentId && showSubId(s.view, s) }, isShell(s) ? '$' : s.kind === 'monitor' ? 'monitor' : s.type || 'agent', s.description ? `${isShell(s) ? ' ' : ' · '}${s.description.slice(0, 22)}` : '')),
+        subV.siblings.map((s) => h('button', { type: 'button', role: 'tab', 'aria-selected': s.view === subV.agentId ? 'true' : 'false', tabindex: s.view === subV.agentId ? '0' : '-1', class: `sub-sib${s.view === subV.agentId ? ' on' : ''} st-${s.state}`, onclick: () => s.view !== subV.agentId && showSubId(s.view, s) }, isShell(s) ? '$' : s.kind === 'monitor' ? 'monitor' : s.type || 'agent', s.description ? `${isShell(s) ? ' ' : ' · '}${s.description.slice(0, 22)}` : '')),
       )
     : null;
   const head = h(

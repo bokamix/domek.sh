@@ -124,7 +124,7 @@ export function clarifyQuestions(args) {
  */
 export function hermesEntries(rows, sinceSec = 0) {
   const events = [];
-  const open = new Map(); // clarify calls without a result yet: id -> questions
+  const open = new Map(); // clarify calls without a result yet: id -> { questions, at (ms) }
   let lastUser = -1;
   for (const r of Array.isArray(rows) ? rows : []) {
     if (!r || typeof r !== 'object') continue;
@@ -147,7 +147,7 @@ export function hermesEntries(rows, sinceSec = 0) {
         let input = parse(tc?.function?.arguments) || {};
         if (name === 'clarify') {
           const qs = clarifyQuestions(input);
-          if (id && qs.length && !(Number(r.timestamp) < sinceSec)) open.set(id, qs);
+          if (id && qs.length && !(Number(r.timestamp) < sinceSec)) open.set(id, { questions: qs, at: Math.round(Number(r.timestamp) * 1000) || null });
           input = { description: qs.map((q) => q.question).join(' · ') || 'question' };
         }
         c.push({ type: 'tool_use', id, name, input });
@@ -162,7 +162,7 @@ export function hermesEntries(rows, sinceSec = 0) {
     }
   }
   const pend = [...open.entries()].at(-1);
-  const question = pend && lastUser >= 0 ? { id: pend[0], questions: pend[1] } : null;
+  const question = pend && lastUser >= 0 ? { id: pend[0], questions: pend[1].questions, ...(pend[1].at ? { at: pend[1].at } : {}) } : null;
   // the open question is the card under the messages – not also a tool line above it
   const shown = !question ? events : events.map((ev) => (ev.type === 'assistant' ? { ...ev, message: { content: ev.message.content.filter((c) => c.type !== 'tool_use' || c.id !== question.id) } } : ev)).filter((ev) => ev.type !== 'assistant' || ev.message.content.length);
   return { entries: chatEntries(shown), question };

@@ -24,7 +24,7 @@ import { agentSessionCommand, SESSION_ID_RE, validSessionId } from '../agents/me
 export { SESSION_ID_RE, validSessionId };
 
 /** Fields of an entry that only the copy in ~/.domek may supply. */
-export const LAUNCH_KEYS = ['agent', 'command', 'claudeCommand', 'verifyCommand', 'permissionMode', 'allowedTools', 'disallowedTools', 'model', 'effort', 'cwd', 'mcpDepth', 'verifyCfg', 'allowAgentFiles'];
+export const LAUNCH_KEYS = ['agent', 'command', 'claudeCommand', 'verifyCommand', 'permissionMode', 'allowedTools', 'disallowedTools', 'model', 'effort', 'cwd', 'mcpDepth', 'verifyCfg', 'allowAgentFiles', 'readOnly'];
 
 /** A model name kept from an entry without a copy (shown, passed as one argv value): a plain name only. */
 const MODEL_RE = /^[A-Za-z0-9][\w.:[\]-]{0,99}$/;

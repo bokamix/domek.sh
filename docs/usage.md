@@ -1,60 +1,15 @@
 # Usage
 
-```bash
-domek               # dashboard of all projects
-```
+You work in the app: `domek app` (the desktop window) or `domek serve` (the same UI in a browser and on the phone,
+see [the app window](desktop-app.md) and [server and phone](server-and-phone.md)). Everything else has a `domek`
+command (below); `domek` alone prints the list of commands. The terminal dashboard of earlier versions is gone.
 
-Screens: **dashboard** → **project tasks** → **history** → **run details** → session.
+## Adding an automation: in the app or with an agent
 
-## Dashboard
-
-One row per project: active tasks, number of runs, how many ended **done ✓ / warning ⚠ / error ✗**, the last run,
-the next run, and who is running the schedule (this window, the daemon or another window). The header shows the
-project discovery status (“searching for domek.json…” or “last scan today 09:00 · new: 2”).
-
-| Key | Action |
-|---|---|
-| ↑↓ / `j` `k` | select |
-| enter / → | open the project |
-| `a` | add a folder (current one by default) and set its command |
-| `f` | rescan the disk for `domek.json` now |
-| `x` | hide the project: its schedule stops; the file and history stay on disk. Restore with `a` or `domek init` |
-| `q` | quit |
-
-## Project tasks, history, run details
-
-| Key | Task list | History | Run details |
-|---|---|---|---|
-| ↑↓ | select | select | scroll (PgUp/PgDn, `g`/`G`) |
-| enter | task history | details | open session |
-| `r` | run now | | |
-| `n` / `e` / `d` | new / edit / delete | | |
-| `D` | duplicate (see below) | | |
-| space | enable/disable | | |
-| `h` | all history | | |
-| `c` | set the project's CLI command | | |
-| `o` | | open session | open session |
-| `s` | | | stop a running task |
-| `x` | | delete entry | |
-| esc | back to dashboard | back | back |
-
-In the task form: tab/↑↓ – field, ←→ – option, ctrl+e – edit the prompt in `$EDITOR`, ctrl+s – save.
-In a text field: ctrl+u clears, ctrl+w deletes a word.
-
-Confirmations: `y` yes · `n`/esc no.
-
-## Adding an automation: manually or with Claude
-
-`n` in a project asks how:
-
-1. **manually** (`1`/`m`) – the form above,
-2. **with Claude** (`2`/`c`/enter) – Claude Code opens right here, in the project folder, with the `domek.sh`
-   skill. It asks in one plain message what the automation should do and when (no multiple-choice dialogs), writes an
-   unattended-friendly prompt (with a `check` for the verifier), adds it to `domek.json` and validates it with
-   `domek list`. When the entry is saved you are **taken back to domek automatically** (or type `/exit`),
-3. **with Claude in a new terminal window** (`3`/`w`) – same, but domek stays open next to it and picks up the new entry
-   live. Works with tmux, iTerm, Ghostty and Terminal.app; for other terminals set a template in
-   `~/.domek/config.json`, e.g. `"terminal": "wezterm start -- zsh -lc {cmd}"`.
+In a project press **New automation** in the app. From the terminal: `domek add --name … --schedule … --prompt …`, or
+just ask Claude in any session – "run this every weekday at 9" or `/domek` – the `domek` skill (below) writes an
+unattended-friendly prompt (with a `check` for the verifier), adds it to `domek.json` and validates it with
+`domek list`.
 
 ## Duplicating an automation
 
@@ -64,9 +19,8 @@ A copy of a task gets every field of the original (prompt, schedule, agent, mode
 is made only on request (`domek hook url <id>`). The new `id` is never one used by a deleted task (its history or webhook
 token are not inherited).
 
-- **TUI:** `D` on the task list – a disabled copy in the same project (space turns it on).
-- **App / browser / phone:** the ⧉ button in a task row (or `D`) opens the form of the copy – change the name, time or
-  the **project** it goes to (any registered one) and press *Create copy*.
+- **App / browser / phone:** *Duplicate…* in a task's ⋯ menu (or `D`) asks for the name and the **project** it goes to
+  (any registered one); *Create copy* writes a paused copy – change its time or prompt afterwards in the chat (✎).
 - **CLI:** `domek clone <id> [--to <dir>] [--name "…"] [--enable] [--dir <source project>]`.
 
 Into another project, values the original takes from its project's `defaults` (agent, permissions, model …) are written
@@ -93,28 +47,22 @@ saved to `~/.domek/backup/` before it is replaced. `domek skill status` lists ev
 
 ## Opening a session
 
-`o` (or enter in run details) opens a menu:
-
-1. **here** (or enter) – runs `claude --resume <session>` in this terminal; exiting Claude (`/exit`) brings you back
-   to domek.sh in the same place (meanwhile a temporary daemon keeps the schedules running),
-2. **new terminal window** (or `n`) – a new tmux window, iTerm tab or Terminal.app window,
-3. **copy the resume command** (or `c`) – `cd <folder> && claude --resume <session>` to the clipboard.
-
-From the shell: `domek resume last` (or a run id), `domek resume last --print` just prints the command.
+In the app a run or session opens in its tab (Messages / Terminal). From the shell: `domek resume last` (or a run id)
+runs `claude --resume <session>` in this terminal, `domek resume last --print` just prints the command.
 
 ## Commands
 
 ```
-domek                      UI: dashboard of all projects → tasks → history → session
+domek                      this list of commands (domek help)
 domek init [--command …]   create domek.json in the current folder (with a disabled sample task) and add it to the list
 domek projects             list all projects with stats (runs discovery first; ⏸ = waiting for approval)
 domek projects approve <dir>   approve a project found automatically (or whose domek.json changed outside domek.sh)
 domek list                 list the tasks of the current project
 ```
 
-Approval (075): a `domek.json` domek.sh did not write – found on disk, in a folder you add (`domek` in the folder,
-`init`, `add`, `--dir`, “Add folder”), or changed by hand / by an agent / by `git pull` – runs nothing until you approve
-it. The window (app, dashboard `y`, CLI `[y/N]`, `--yes` for scripts) lists every task with its permission mode,
+Approval (075): a `domek.json` domek.sh did not write – found on disk, in a folder you add (`init`, `add`,
+`--dir`, “Add folder”), or changed by hand / by an agent / by `git pull` – runs nothing until you approve
+it. The window (app, CLI `[y/N]`, `--yes` for scripts) lists every task with its permission mode,
 command, `cwd`, webhook and other fields, dangerous ones flagged; the approval covers exactly that content. Changes made
 in domek.sh itself (forms, toggles, `domek add`) keep the approval. An empty or new file is approved right away.
 

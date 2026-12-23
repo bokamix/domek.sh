@@ -11,7 +11,7 @@ Requirements: **Node.js ≥ 18** (native ESM via `"type": "module"`). There is *
 # installation still succeeds on machines without a C++ compiler)
 npm install
 
-# Run the CLI / Ink terminal UI
+# Run the CLI (no arguments: the list of commands)
 npm start
 
 # Run the web & PWA server (binds 127.0.0.1:7788 by default, token-protected)
@@ -41,9 +41,9 @@ domek.sh exposes **four user-facing surfaces** backed by a single Node.js core (
                                         └────────┬───────────────────────────┬─────────────┘
                                        HTTP + WS │                           │ preload.cjs + IPC
   ┌──────────────┐   ┌──────────────────┐        ▼                           ▼
-  │  CLI / TUI   │   │      Daemon      │ ┌───────────────────┐ ┌───────────────────────────┐
+  │     CLI      │   │      Daemon      │ ┌───────────────────┐ ┌───────────────────────────┐
   │ bin/domek.js │   │src/server/daemon │ │  Web / PWA (serve)│ │ Electron Desktop + Notch  │
-  │  src/tui.js  │   │       .js        │ │src/server/serve.js│ │ desktop/main.js + notch-* │
+  │              │   │       .js        │ │src/server/serve.js│ │ desktop/main.js + notch-* │
   └──────┬───────┘   └────────┬─────────┘ └─────────┬─────────┘ └─────────────┬─────────────┘
          │                    │                     └────────────┬────────────┘
          │                    │                                  ▼
@@ -54,20 +54,20 @@ domek.sh exposes **four user-facing surfaces** backed by a single Node.js core (
               core · sessions · agents · bg · appdata · mcp · files · server · guards · notify
 ```
 
-- **CLI / TUI** (`bin/domek.js`, `src/tui.js`): command-line interface and an Ink/React terminal dashboard.
+- **CLI** (`bin/domek.js`): command-line interface (every action of the app as a `domek` command; there is no terminal dashboard).
 - **Daemon** (`src/server/daemon.js`, `src/core/hub.js`, `src/core/engine.js`): long-running background scheduler that fires due automations, catches up missed runs after sleep, and hosts webhook triggers.
 - **Web / PWA (`serve`)** (`src/server/serve.js`): HTTP + WebSocket server exposing the browser and mobile PWA UI (`desktop/renderer/`) and hosting live PTY sessions.
 - **Desktop app + Notch** (`desktop/main.js`, `desktop/notch-window.js`): Electron shell and macOS Notch overlay rendering the exact same `desktop/renderer/` frontend over IPC.
 
 ## 3. Directory & module map
 
-Top-level `src/` keeps only the two surface entry points (`src/appdata.js` and `src/tui.js`); all domain modules live in 10 focused domain directories under `src/`. Four one-line stubs also stay there (`approve-hook.js`, `defer-hook.js`, `approve-mcp.js`, `io-mcp.js`): 0.3.0 wrote these paths into the hook and MCP settings of sessions and runs that may still be alive after an update, so do not move or delete them:
+Top-level `src/` keeps only the surface entry point `src/appdata.js`; all domain modules live in 10 focused domain directories under `src/`. Four one-line stubs also stay there (`approve-hook.js`, `defer-hook.js`, `approve-mcp.js`, `io-mcp.js`): 0.3.0 wrote these paths into the hook and MCP settings of sessions and runs that may still be alive after an update, so do not move or delete them:
 
 | Path | Responsibility |
 |---|---|
-| `bin/domek.js` | CLI entry point, subcommand dispatch, and TUI launcher (`domek` / `zb`). |
-| `src/appdata.js`, `src/tui.js` | Top-level surface entry points: unified read/write facade for Electron + `serve` (`appdata.js`) and Ink/React terminal UI (`tui.js`). |
-| `src/core/` | Core scheduling, config, storage, and state: `engine.js`, `hub.js`, `schedule.js`, `store.js`, `store-io.js`, `store-runs.js`, `registry.js`, `config.js`, `migrate.js`, `brand.js`, `runmeta.js`, `limits.js`, `billing.js`, `usage.js`, `names.js`, `unread-marks.js`, `whats-new.js`, `learn.js`, `overview.js`, `release.js`, `input.js`, `autostate.js`, `clone.js`, `discover.js`. |
+| `bin/domek.js` | CLI entry point, and subcommand dispatch (`domek` / `zb`). |
+| `src/appdata.js` | Top-level surface entry point: unified read/write facade for Electron + `serve`. |
+| `src/core/` | Core scheduling, config, storage, and state: `engine.js`, `hub.js`, `schedule.js`, `store.js`, `store-io.js`, `store-runs.js`, `registry.js`, `config.js`, `migrate.js`, `brand.js`, `runmeta.js`, `limits.js`, `billing.js`, `usage.js`, `names.js`, `unread-marks.js`, `whats-new.js`, `learn.js`, `overview.js`, `release.js`, `autostate.js`, `clone.js`, `discover.js`. |
 | `src/sessions/` | Execution, live terminals, chats, transcripts, and reviews: `runner.js`, `run-args.js`, `session.js`, `session-host.js`, `session-guard.js`, `chat.js`, `chat-entries.js`, `transcript.js`, `transcript-utils.js`, `terminal.js`, `remote-terms.js`, `live-session.js`, `live-watch.js`, `external.js`, `external-readers.js`, `external-live.js` (which Claude Code sessions are open in other terminals), `history-folders.js`, `history-search.js`, `shells.js`, `shell-watch.js`, `verify.js`, `journal.js`, `review.js`, `assistant.js`, `assistant-term.js` (223: the Assistant as a live session), `pty-support.js` (loading node-pty, the sleep settings), `assistant-watch.js`, `assistant-env.js`, `assistant-reset.js`, `assistant-model.js`, `attach-cli.js`, `catchup.js`, `message-log.js` (the log of messages sent to agents), `message-track.js` (follows each until the conversation shows it), `write-keys.js`. |
 | `src/agents/` | Pluggable agent adapters (`claude.js`, `hermes.js`, `antigravity.js`, `meta.js`) registered in `index.js` and validated against `ADAPTER_CONTRACT` by `test/agent-adapters.test.js`, plus live status/subagent/env/MCP helpers (`agents.js`, `agent-env.js`, `agent-mcp.js`, `claude-live.js`, `hermes-config.js`, `hermes-live.js`, `hermes-subagents.js`, `antigravity-live.js`, `agy-screen.js`, `codex-live.js`, `subagents.js`). |
 | `src/bg/` | Unified background-work model (`core.js` state machine & reducer) with per-harness parsers (`claude.js`, `hermes.js`, `antigravity.js`) exposed through `index.js`. |
@@ -75,8 +75,8 @@ Top-level `src/` keeps only the two surface entry points (`src/appdata.js` and `
 | `src/mcp/` | MCP servers and declared run I/O: `io.js`, `io-api.js`, `io-mcp.js`, `control-mcp.js`, `session-mcp.js`, `approve-mcp.js`, `mcp-stdio.js`, `asks.js`. |
 | `src/files/` | Project file browsing, uploads, task/webhook/linked files, folder search, and rename/reveal helpers: `files.js`, `uploads.js`, `taskfiles.js`, `webhookfiles.js`, `linked-files.js`, `dirsearch.js`, `reveal.js`, `rename.js`. |
 | `src/server/` | HTTP/WS server, daemon, webhooks, updates, diagnostics, and local dictation: `serve.js`, `serve-auth.js`, `daemon.js`, `hooks.js`, `tailscale.js`, `oldprocs.js`, `wake.js`, `app.js`, `update.js`, `update-actions.js`, `auto-update.js`, `codestamp.js`, `diag.js`, `bugreport.js`, `dictation.js`. |
-| `src/guards/` | Safety guards, approvals, preflight, context management, and agent skill: `guard-commands.js`, `guard-files.js`, `preflight.js`, `run-settings.js`, `secret.js`, `approval-view.js`, `approve.js`, `approve-hook.js`, `defer-hook.js`, `context.js`, `context-apply.js`, `context-global.js`, `context-shared.js`, `skill.js`. |
-| `src/notify/` | Inbox event stream and notification channels: `inbox-events.js`, `inbox-wait.js`, `pings.js` (210: the Assistant's pings), `ntfy.js`, `telegram.js`, `webpush.js`. |
+| `src/guards/` | Safety guards, approvals, preflight, context management, and agent skill: `guard-commands.js`, `git-remotes.js` (push URLs of a remote), `guard-files.js`, `preflight.js`, `run-settings.js`, `secret.js`, `approval-view.js`, `approve.js`, `approve-hook.js`, `defer-hook.js`, `context.js`, `context-apply.js`, `context-global.js`, `context-shared.js`, `skill.js`. |
+| `src/notify/` | Inbox event stream and notification channels: `inbox-events.js`, `inbox-wait.js`, `pings.js` (210: the Assistant's pings), `stale.js` (228: sessions left alone – waiting > 24 h, idle > 2 days, with exact summaries), `ntfy.js`, `telegram.js`, `webpush.js`. |
 | `desktop/` | Electron main process (`main.js`), sandboxed preloads (`preload.cjs`, `notch-preload.cjs`), `data.js` (re-exports `src/appdata.js`), `terminal.js`, and macOS notch window (`notch-window.js`, `notch-geometry.js`). |
 | `desktop/renderer/` | Shared native-ESM frontend loaded by both Electron and `serve`: `index.html` loads `<script type="module" src="app.js">` (thin shell + registry), split into focused modules under `desktop/renderer/app/*.js` (sharing state via `app/ctx.js` and `app/helpers.js`), layered stylesheets in `desktop/renderer/styles/*.css` imported by `style.css`, plus `web-api.js`, `offline-store.js`, and standalone helpers (`timeline.js`, `assistant.js`, `usage.js`, `whats-new.js`, `viewer.js`, `dictation.js`, `gestures.js`, `qr.js`, etc.). |
 | `types/` & `jsconfig.json` | TypeScript `.d.ts` definitions for domain models (`types/domain.d.ts`) and the `window.ccs` bridge (`types/window-ccs.d.ts`), wired via `jsconfig.json` for IDE autocompletion and type navigation — purely additive, zero runtime build step. |

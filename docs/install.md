@@ -86,7 +86,7 @@ Open the app later with Spotlight → “domek.sh” (macOS) or `domek app` from
 the command returns at once; output goes to `~/.domek/app.log`, `domek app --foreground` keeps it in the
 terminal). Installed without it? `domek app` asks to install the desktop app the first time (`domek app --yes`
 installs without asking). On a server without a display use `domek serve` instead (the same UI in a browser). Prefer
-the terminal? `domek` alone opens the terminal dashboard.
+the terminal? Every action has a `domek` command (`domek help`).
 
 On macOS `domek app` runs a copy of Electron named “domek.sh” (`~/.domek/desktop-app/domek.sh.app`, made on the
 first start and again after an Electron update; ad-hoc signed), so the menu bar, Dock and Cmd+Tab show domek.sh
@@ -94,11 +94,16 @@ instead of “Electron”. If the copy cannot be made, the app starts on plain E
 
 **Custom sessions.** **⌨ New session** (`t`) in a project starts a session that is not an automation:
 
-- **Chat** (desktop app and `domek serve` in a browser / on the phone): Claude Code as a chat – only the messages are
+- **Chat** – *no longer offered under New session*: a new session is always a live one (Terminal | Messages). The chat
+  engine below still runs what starts it by itself – an audit proposal's *Discuss* / *Apply*, the MCP fallback without a
+  terminal, a message to a Hermes Agent session started outside domek.sh (a Claude Code one goes on with **Continue
+  in Terminal**, a live session) – and an **ended** chat from the history opens as its
+  history entry, where **Continue** resumes the same conversation in a live session (`<agent> --resume <session id>`).
+  Claude Code as a chat – only the messages are
   shown, the tool calls of each step fold into one grey line "🔧 N tools" (tap to see them, ✗ marks a refused or
   failed one). Every message runs `claude -p --output-format stream-json` in the project folder and the next one
-  continues it with `--resume`, so the chat survives a closed page or a restarted server. You pick the **permission
-  mode** when you start it and optionally a model:
+  continues it with `--resume`, so the chat survives a closed page or a restarted server. Its **permission mode** and
+  model were picked when it started (no dialog offers that any more; what domek.sh starts by itself uses *ask*):
   - **`ask`** (default): Claude stops before an action that needs a permission and the chat shows a card "Claude
     wants to use: **Bash** – `git push origin main`" (for Edit/Write: the file and a short diff) with **Approve**,
     **Deny** and **Always in this session** (Bash: that exact command, other tools: the tool) – from the desktop app,
@@ -115,8 +120,8 @@ instead of “Electron”. If the copy cannot be made, the app starts on plain E
     names with an optional `(pattern)`; nothing starting with `-`, no control characters. The API also takes
     `disallowedTools` (`--disallowedTools`). Both are kept with the chat and used for every message.
 
-  Continuing a session started outside domek.sh uses mode `ask` too. **Stop** ends the answer in progress, **End session**
-  writes the summary; a chat in the history opens again with **Open chat** and can be continued. While the agent
+  Continuing a Hermes Agent session started outside domek.sh from its message field uses mode `ask` too. **Stop** ends the answer in progress, **End session**
+  writes the summary; an ended chat in the history opens as its entry, and **Continue** there goes on in a live session. While the agent
   works, a reply bubble with moving dots shows at once, with the step in progress under it ("Reading src/x.js…",
   "Running npm test…"); the dot in the header pulses (no motion with *reduce motion* on).
   **Hermes Agent** works as a chat too: every message is `hermes chat --query-file - --oneshot --format stream-json`
@@ -143,7 +148,7 @@ instead of “Electron”. If the copy cannot be made, the app starts on plain E
   **Files of an automation** (editor → Files): pin project files (type a path – suggestions come from the folder –
   or Browse…) and upload files to the task (`.domek/files/<id>/`; in a new task they go up right after the first
   save). Duplicate copies the uploaded files to the clone. Deleting a task asks whether to delete its uploaded files
-  too (app: a checkbox, TUI: a second y/N). A run's window lists its pinned and webhook files and their warnings.
+  too (app: a checkbox). A run's window lists its pinned and webhook files and their warnings.
 - **Terminal** (desktop app, and `domek serve` when the server has the built-in terminal): an interactive Claude Code
   or Hermes Agent session (the default is the project's `defaults.agent`) in the built-in terminal.
 - **Terminal · shell**: a plain login shell (`$SHELL -l`, else `/bin/zsh`) in the project folder. It is kept in the
@@ -167,12 +172,11 @@ Inbox or `send_message` over MCP wakes it by itself in the same terminal: Claude
 line and the message is typed once the agent is up. A session that waits for your approval or asks a question is never
 put to sleep. With `sessionExpireDays` set (off by default) a session asleep that long ends for real (summary, Recent). Restarting `domek
 serve` keeps its sessions: they come back asleep with their screens (`runs/<id>.term` in the project's `.domek/`).
-Terminals started from *With Claude* (new / improve) and the desktop app's own terminals (no serve) still end when
+The desktop app's own terminals (no serve) still end when
 idle (only with `terminalIdleMinutes` set) / when the app closes. **Continue** on a closed terminal session runs it again in place – the
 same history entry, no duplicate: Claude Code / Hermes with `--resume <its session>` in the same folder (Messages shows
 the conversation so far), a shell as a new shell under the saved output of the last one. A crash of `domek serve`
-(no clean stop) still closes its live terminals as interrupted. Terminals started from *With Claude* (new /
-improve automation) have no history entry, so × still ends them. Sessions don't count towards the automations' status, and an empty session (no prompt) leaves no
+(no clean stop) still closes its live terminals as interrupted. Sessions don't count towards the automations' status, and an empty session (no prompt) leaves no
 entry. The Hermes transcript is found after the session with `hermes sessions list/export`.
 
 **Every session of the folder in the history** (desktop app and `domek serve`). The project history also lists the
@@ -188,8 +192,9 @@ shows its conversation (tool calls folded); a message continues it as a domek.sh
 conversation so far copied into the chat) – Claude's and Hermes' own files are never changed.
 
 **Open in another terminal.** A plain `claude` left open in iTerm, Terminal, tmux… counts as live until it is closed:
-it shows in Overview → Sessions → **Live now**, under its project in the left column (a small ↗; no End – domek.sh never
-stops a process it did not start) and as *live* in the Timeline. *done* = open and idle, *working* = a turn runs. It gets
+it shows in Overview → Sessions → **Live now** (on a phone: in the sections on top of the Overview or, when they leave
+it out – idle for over a day, too many –, first in the Sessions card), under its project in the left column (a small ↗; no End – domek.sh never
+stops a process it did not start) and as *live* in the Timeline's entries. *done* = open and idle, *working* = a turn runs. It gets
 no tab by itself and is not in the Inbox, the notifications or the notch. Opening it shows the conversation; **Take over
 here** warns that the terminal will not see what is written here. How it is known: Claude Code keeps
 `~/.claude/sessions/<pid>.json` (`CLAUDE_CONFIG_DIR`) for every open session with the conversation it shows, also after
@@ -208,7 +213,7 @@ Windows, and for Hermes Agent and Antigravity only the 2 minutes count.
   command). The window / server does not respond while the update runs. No pop-ups. Turn the check off with `"updateCheck": false` in `~/.domek/config.json` or `DOMEK_NO_UPDATE_CHECK=1`.
 - **automatic updates** – asked once: by the installer when it runs in a terminal (`bash install.sh`; Enter =
   automatic), otherwise (`curl … | bash`) on the first start of the app / the web UI (the last step of the intro, or a
-  small card) or the TUI. **Automatically** (preselected): the daemon (or `domek serve` where no daemon runs) installs a
+  small card). **Automatically** (preselected): the daemon (or `domek serve` where no daemon runs) installs a
   newer release by itself once nothing works – no run, no session that printed or got input in the last 10 minutes –
   then every process moves onto it as after any update (the daemon restarts when idle, an auto-started serve without
   live sessions too, the app shows **Restart**); afterwards a quiet "Updated to X". If it fails, the old version stays,
@@ -217,9 +222,9 @@ Windows, and for Hermes Agent and Antigravity only the 2 minutes count.
   `DOMEK_UPDATES=auto|manual` / `--auto-updates` / `--manual-updates` for the installer. Only an install that follows
   the releases (SHA-256 checked) or npm updates itself – a developer checkout on a branch never does (git pull it).
   The setting is changed only on the computer that runs domek.sh (a paired phone sees it read-only).
-- after a successful update (terminal, TUI, app, web UI) every domek.sh daemon and `domek serve` still on the old
+- after a successful update (terminal, app, web UI) every domek.sh daemon and `domek serve` still on the old
   code is stopped and listed – also a serve on another port, one you started by hand and an older one without a version
-  record ("version unknown" in `domek daemon status`); they start again with `domek` / the app (a serve you started yourself: start it again). A
+  record ("version unknown" in `domek daemon status`); they start again with the app (a serve you started yourself: start it again). A
   serve on current code puts its live sessions to sleep first (they wake in the new one). An old serve without a
   version record and with live sessions or runs may end them instead – the terminal asks `[y/N]`, the app shows **Stop old server**
   with a warning. A systemd service is left alone (restart it with the shown command). `domek daemon stop` stops

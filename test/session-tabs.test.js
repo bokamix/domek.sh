@@ -269,7 +269,6 @@ let chatEndResult = { ok: true };
 const ccsMock = {
   onPtyData: () => {},
   onPtyReset: () => {},
-  onPtyReturned: () => {},
   onPtyExit: (cb) => {
     ptyExitCb = cb;
   },
@@ -877,35 +876,53 @@ test('wiring: overview.js detaches Assistant tabs (does not closeTab), phone Bac
   assert.doesNotMatch(pg, /closeTab/);
 });
 
-test('207 e2: an ended chat opened by openChat (no flag from the caller) survives pruneTabs and a reload', () => {
+test('240 e2: a chat the server says has ended turns into its history entry; open, busy, new and the Assistant’s keep the chat window', () => {
   resetHarness();
   ctx.state.actReqSeq = 3;
   ctx.state.actDoneSeq = 3;
-  // ended chat (not in Active) – e.g. from an automation run, Inbox, the palette: openChat(dir, id)
+  const ENDED = { ok: true, open: false, busy: false };
+  // not in Active (e.g. just created by an audit proposal / PR review, or an idle open one): the chat window first
   chatMod.openChat(PROJ_A, 'ended1');
   const key = `chat:${PROJ_A}:ended1`;
-  assert.equal(tabsMod.tabOf(key)?.history, true, 'history derived from state.act');
-  ctx.state.actDoneSeq = 9; // a later Active refresh – the bornSeq guard no longer protects it
-  tabsMod.pruneTabs();
-  assert.ok(tabsMod.tabOf(key), 'kept after pruneTabs');
+  const tab = tabsMod.tabOf(key);
+  assert.equal(tab?.type, 'chat', 'openChat never decides on a stale Active list');
+  tab.chat = { dir: PROJ_A, id: 'ended1' };
+  // the server says: still open (an idle open chat, a new one) / working → nothing changes
+  assert.equal(chatMod.endedChatToRun(tab.chat, { ok: true, open: true, busy: false }), null);
+  assert.equal(chatMod.endedChatToRun(tab.chat, { ok: true, open: false, busy: true }), null);
+  assert.equal(chatMod.endedChatToRun({ ...tab.chat, sending: true }, ENDED), null, 'a message on its way');
+  assert.equal(chatMod.endedChatToRun(tab.chat, { ok: false, error: 'x' }), null);
+  assert.ok(tabsMod.tabOf(key));
+  // ended → the run tab takes its place (and the screen)
+  const run = chatMod.endedChatToRun(tab.chat, ENDED);
+  const runKey = `run:${PROJ_A}:ended1`;
+  assert.equal(run?.key, runKey);
+  assert.equal(tabsMod.tabOf(key), null, 'the chat window is gone');
+  assert.equal(tabsMod.tabOf(runKey)?.type, 'run', 'its history entry instead (transcript + Continue)');
+  assert.equal(tabsMod.tabs.active, runKey);
+
+  // the Assistant's conversation keeps its chat window, ended or not
+  ctx.state.act.assistant = { dir: ASST_DIR, chats: [] };
+  chatMod.openChat(ASST_DIR, 'as-old');
+  const at = tabsMod.tabOf(`chat:${ASST_DIR}:as-old`);
+  at.chat = { dir: ASST_DIR, id: 'as-old' };
+  assert.equal(chatMod.endedChatToRun(at.chat, ENDED), null, 'the Assistant is not the old view');
+  assert.ok(tabsMod.tabOf(`chat:${ASST_DIR}:as-old`));
+  // an external session's window (ext) is not touched
+  assert.equal(chatMod.endedChatToRun({ dir: PROJ_A, id: null, ext: { agent: 'claude', id: 'e1' } }, ENDED), null);
 
   // live chat opened the same way is not a history tab – and goes away once it is gone from Active
   ctx.state.act.active = [{ type: 'chat', dir: PROJ_A, runId: 'live1', state: 'open' }];
   chatMod.openChat(PROJ_A, 'live1');
   assert.equal(tabsMod.tabOf(`chat:${PROJ_A}:live1`)?.history, undefined);
-  // Assistant's open conversation counts as live too
-  ctx.state.act.assistant = { dir: ASST_DIR, chats: [{ dir: ASST_DIR, runId: 'as1', open: true }] };
-  chatMod.openChat(ASST_DIR, 'as1');
-  assert.equal(tabsMod.tabOf(`chat:${ASST_DIR}:as1`)?.history, undefined);
-
-  // reload: the history flag is saved with the tab and comes back
+  tabsMod.tabs.ready = true; // app.js sets it after restoring the saved tabs (229 e2)
   tabsMod.saveTabs();
   const saved = tabsMod.loadTabs();
-  assert.equal(saved.list.find((t) => t.key === key)?.history, true, 'history persisted (TAB_FIELDS)');
+  assert.equal(saved.list.find((t) => t.key === runKey)?.runId, 'ended1', 'the history entry is saved like any run tab');
   tabsMod.tabs.list = [{ key: 'all', type: 'all' }, { key: 'overview', type: 'overview' }, ...saved.list];
   ctx.state.act.active = [];
   tabsMod.pruneTabs();
-  assert.ok(tabsMod.tabOf(key), 'ended history chat kept after reload + pruneTabs');
+  assert.ok(tabsMod.tabOf(runKey), 'kept after reload + pruneTabs');
   assert.equal(tabsMod.tabOf(`chat:${PROJ_A}:live1`), null, 'chat that ended elsewhere is pruned');
 });
 

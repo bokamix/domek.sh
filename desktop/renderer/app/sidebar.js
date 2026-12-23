@@ -390,15 +390,12 @@ export function renderSidebar() {
   // 151 e2: the drawer scrolled – a project that just got busy does not jump to the top under the finger
   const projC = calmRows('side:projects', $('sidebar'), `${q}|${cut.expanded}|${[...pinned].join('|')}`, cut.list, (p) => p.dir);
   const list = projC.map((x) => x.item);
-  const treeMode = ctx.isByProject();
-  const tree = treeMode
-    ? window.zbSideTree.groupByProject(liveRows(act).filter((a) => !a.home), {
-        now: Date.now(),
-        selected: ctx.state.dir,
-        expandedMap: ctx.sideTreeOpen,
-        visibleDirs: list.map((p) => p.dir),
-      })
-    : null;
+  const tree = window.zbSideTree.groupByProject(liveRows(act).filter((a) => !a.home), {
+    now: Date.now(),
+    selected: ctx.state.dir,
+    expandedMap: ctx.sideTreeOpen,
+    visibleDirs: list.map((p) => p.dir),
+  });
   const moreRow = cut.more
     ? withSig(
         h(
@@ -414,7 +411,7 @@ export function renderSidebar() {
               renderSidebar();
             },
           },
-          treeMode ? chevSlot() : null,
+          chevSlot(),
           h('span', { class: `sq more-sq${cut.expanded ? ' open' : ''}` }, I('chevron-down', 13)),
           h('span', { class: 'pmeta' }, h('span', { class: 'pname' }, cut.expanded ? 'Show less' : `Show more (${cut.more})`)),
         ),
@@ -425,11 +422,11 @@ export function renderSidebar() {
     h(
       'div',
       { class: `proj all-proj${ctx.tabs.active === 'all' ? ' sel' : ''}`, ...kbRow('proj:all'), title: 'Next runs, results and history of every project', onclick: () => (ctx.setDrawer(false), ctx.activateTab('all')) },
-      treeMode ? chevSlot() : null,
+      chevSlot(),
       h('span', { class: 'sq all-sq' }, I('grid', 13)),
       h('span', { class: 'pmeta' }, h('span', { class: 'pname' }, 'All projects')),
     ),
-    treeMode,
+    true,
   );
   // render() runs every refresh while something runs – rows that did not change stay the same nodes (patchKids):
   // their run dot does not restart its pulse and the drawer scrolled by a finger is not rebuilt under it
@@ -458,26 +455,26 @@ export function renderSidebar() {
               h(
                 'div',
                 { class: 'proj pending', ...kbRow(`proj:${p.dir}`), title: `${p.name}\n${p.dir}\nFound on disk – needs your approval`, onclick: () => ctx.approveDlg(p) },
-                treeMode ? chevSlot() : null,
+                chevSlot(),
                 h('span', { class: 'sq', bg: swatch(p.name) }, p.name.slice(0, 1).toUpperCase()),
                 h('span', { class: 'pmeta' }, h('span', { class: 'pname' }, ...projNameParts(p.name))),
                 h('span', { class: 'p-sig sig-approve', 'aria-label': 'Needs approval' }, I('warning', 13)),
               ),
               p,
-              treeMode,
+              true,
             );
           }
           const ss = schedState(p);
           const sub = !p.exists ? 'folder missing' : p.configError ? 'invalid config' : ss.key === 'stopped' ? ss.label : '';
           const next = !sub && (ss.key === 'on' || ss.key === 'other') && p.next ? shortNext(p.next) : '';
           const isPin = pinned.has(p.dir);
-          const g = tree ? tree.byDir.get(p.dir) || null : null;
+          const g = tree.byDir.get(p.dir) || null;
           const hasSessions = !!(g && g.items.length);
           const isExpanded = !!(g && g.expanded);
           const pill = hasSessions && !isExpanded ? window.zbSideTree.summaryPill(g) : null;
           const signal = projSignal({ bad, sub, urgent: g?.urgent || 0, working: (g?.working || 0) + (p.active || 0), en, stopped: ss.key === 'stopped', next: next ? p.next : '' });
           const toggleBtn =
-            treeMode && hasSessions
+            hasSessions
               ? h(
                   'button',
                   {
@@ -494,26 +491,22 @@ export function renderSidebar() {
                   },
                   I('chevron-down', 11),
                 )
-              : treeMode
-                ? chevSlot()
-                : null;
-          const quickNewBtn = treeMode
-            ? h(
-                'button',
-                {
-                  type: 'button',
-                  class: 'btn ghost tiny tree-add-btn',
-                  title: `New session in ${p.name}`,
-                  'aria-label': `New session in ${p.name}`,
-                  onclick: (e) => {
-                    e.stopPropagation();
-                    ctx.selectProject(p.dir);
-                    ctx.sessionDlg();
-                  },
-                },
-                I('plus', 12),
-              )
-            : null;
+              : chevSlot();
+          const quickNewBtn = h(
+            'button',
+            {
+              type: 'button',
+              class: 'btn ghost tiny tree-add-btn',
+              title: `New session in ${p.name}`,
+              'aria-label': `New session in ${p.name}`,
+              onclick: (e) => {
+                e.stopPropagation();
+                ctx.selectProject(p.dir);
+                ctx.sessionDlg();
+              },
+            },
+            I('plus', 12),
+          );
           const row = h(
             'div',
             {
@@ -557,7 +550,6 @@ export function renderSidebar() {
             signal,
             quickNewBtn,
           );
-          if (!treeMode) return tickTimes(withSig(row, p, isPin));
           const signedRow = tickTimes(withSig(row, p, isPin, isExpanded, pill));
           if (!isExpanded || !hasSessions) return calmLists.delete(`side:tree:${p.dir}`), signedRow; // opened again: its rows as they are
 
@@ -583,16 +575,11 @@ export function renderSidebar() {
 export const menuItem = (title, sub, key) => h('span', { class: 'mi' }, h('span', { class: 'mi-title' }, title, key ? h('kbd', {}, key) : null), sub ? h('span', { class: 'mi-sub' }, sub) : null);
 /** 063 E: the "⋯" menu of an automation row (and its right click) – the keys act on the selected one, as before. */
 export function taskMenuItems(s, dir = ctx.state.dir) {
-  // 173 e2: the Inbox's automations – no Improve (a session in a project) and no Duplicate (into a project)
+  // 173 e2: the Inbox's automations – no Duplicate (into a project). 243: Edit is the chat; "Improve with Claude" is gone
   const home = !!ctx.projOf(dir)?.home;
   return [
-    [menuItem('Edit…', 'Name, schedule, prompt, agent', 'e'), () => ctx.taskDialog(s.id, { dir })],
-    ...(home
-      ? []
-      : [
-          [menuItem('Improve with Claude…', 'A session that reads its recent runs and errors', 'i'), () => ctx.improveTask(s)],
-          [menuItem('Duplicate…', 'A disabled copy, here or in another project', 'D'), () => ctx.taskDialog(s.id, { clone: true })],
-        ]),
+    [menuItem('Edit…', 'In the chat – “make it 8 in the morning”', 'e'), () => ctx.taskDialog(s.id, { dir })],
+    ...(home ? [] : [[menuItem('Duplicate…', 'A paused copy, here or in another project', 'D'), () => ctx.taskDialog(s.id, { clone: true, dir })]]),
     [h('span', { class: 'mi danger' }, h('span', { class: 'mi-title' }, 'Delete…', h('kbd', {}, 'd')), h('span', { class: 'mi-sub' }, 'From domek.json – its history stays')), () => ctx.deleteTaskDlg(s, dir)],
   ];
 }
@@ -813,7 +800,7 @@ function continueCard(pick) {
     ctx.openTab({ type: 'run', dir: a.dir, runId: a.runId, title: a.title, agent: a.agent });
   };
   const st = live ? STATE_TXT[a.state] || a.state : a.open ? 'idle chat' : 'ended';
-  const tip = live && a.state === 'sleeping' ? SLEEP_TIP : live ? 'Open it where it is' : a.type === 'chat' ? 'A message continues it' : 'Its entry – Continue starts it again where it ended';
+  const tip = live && a.state === 'sleeping' ? SLEEP_TIP : live ? 'Open it where it is' : a.type === 'chat' && a.open ? 'A message continues it' : 'Its entry – Continue starts it again where it ended';
   return h(
     'button',
     { type: 'button', class: `side-row act-row cont-row st-${live ? a.state : 'ended'}`, title: `${ctx.plainTitle(a.title)}\n${a.project} · ${tip}`, onclick: go },
@@ -911,7 +898,6 @@ export function renderLive() {
   // on a phone the left column is a drawer: its ☰ button carries the Inbox counter
   if ($('menuBtn')) $('menuBtn').dataset.count = n ? String(n) : '';
   // nothing but the elapsed times changed: only those move (a rebuild restarts the glow, can swallow a click)
-  const treeMode = ctx.isByProject();
   const T = window.zbSideTree;
   // 039 e3: the phone's "Continue" row – which session it points at moves with lastAt, so it is part of the signature
   const cont = ctx.isPhone() && !ctx.state.screenshot && T?.continuePick ? T.continuePick(act?.active, act?.recent) : null;
@@ -922,7 +908,7 @@ export function renderLive() {
   // 174: runs of the Inbox's automations in progress / waiting – under the Inbox too (not in the flat list / tree)
   const kidsN = aChats.length + homeRuns.length;
   const asstShown = !ctx.ux.getPref?.('asstSideClosed');
-  const sig = JSON.stringify([treeMode, n, liveRows(act).map((a) => [a.type, a.dir, a.runId, a.pty, a.state, a.title]), (act?.recent || []).map((a) => [a.runId, a.title, !!a.open]), act?.recentMore || 0, ctx.tabs.active, cont ? [cont.from, cont.item.type, cont.item.dir, cont.item.runId, cont.item.pty, cont.item.state] : null, ctx.unreadSig(), asst ? [aChats.map((c) => [c.runId, c.state, c.title, c.current, c.agent]), asst.more, asstShown] : null]);
+  const sig = JSON.stringify([n, liveRows(act).map((a) => [a.type, a.dir, a.runId, a.pty, a.state, a.title]), (act?.recent || []).map((a) => [a.runId, a.title, !!a.open]), act?.recentMore || 0, ctx.tabs.active, cont ? [cont.from, cont.item.type, cont.item.dir, cont.item.runId, cont.item.pty, cont.item.state] : null, ctx.unreadSig(), asst ? [aChats.map((c) => [c.runId, c.state, c.title, c.current, c.agent]), asst.more, asstShown] : null]);
   const ticks = () => tickTimes($('sidebar'));
   if (sig === renderLive.sig) return ticks();
   renderLive.sig = sig;
@@ -944,9 +930,7 @@ export function renderLive() {
         },
         I('chevron-down', 11),
       )
-    : treeMode
-      ? chevSlot()
-      : null;
+    : chevSlot();
   const asstNew = asst || (window.ccs.assistantOpen && window.zbAssistant)
     ? h('button', { type: 'button', class: 'btn ghost tiny asst-add-btn', title: 'New conversation with the Assistant', 'aria-label': 'New conversation with the Assistant', onclick: (e) => (e.stopPropagation(), ctx.openAssistant({ fresh: true })) }, I('plus', 12))
     : null;
@@ -981,77 +965,22 @@ export function renderLive() {
       : null,
   ]);
   renderContinue(cont);
-  const list = act?.active || [];
-  const flat = liveRows(act).filter((a) => !a.home); // 174
-  // 139 (By project): "Needs you" right under the Inbox – sessions waiting for an answer / approval or with a lost host
-  const needsEl = $('needsYou');
-  if (needsEl) {
-    // 151 e2: the drawer scrolled – the block does not appear / grow above what is on screen (the pill says so)
-    const urgentC = calmRows('side:needs', $('sidebar'), String(treeMode), treeMode ? T.needsYou(list) : [], (a) => `${a.type}:${a.dir}:${a.runId || a.pty || a.title}`);
-    const urgent = urgentC.map((x) => x.item);
-    needsEl.classList.toggle('hidden', !urgent.length);
-    if (urgent.length) {
-      patchKids(needsEl, [
-        withSig(h('div', { class: 'needs-head', 'data-keep': 'needs:head' }, h('span', {}, 'Needs you'), h('span', { class: 'dim side-count' }, String(urgent.length))), urgent.length),
-        urgent.map((a, i) => {
-          const on = isActiveSelected(a);
-          const row = h(
-            'div',
-            {
-              class: `side-row needs-row st-${a.state}${on ? ' sel' : ''}`,
-              ...kbRow(`needs:${a.type}:${a.dir}:${a.runId || a.pty || a.title}`),
-              title: `${ctx.plainTitle(a.title)}\n${a.project} · ${STATE_TXT[a.state] || a.state}`,
-              onclick: () => openActive(a),
-            },
-            stateMark(a.state, { dotOnly: true }),
-            h('span', { class: 'needs-main' }, h('span', { class: 'needs-title' }, ctx.plainTitle(a.title)), h('span', { class: 'needs-proj' }, a.project)),
-            h('span', { class: 'side-time', 'data-since': sinceOf(a) }),
-          );
-          return calmGone(tickTimes(withSig(row, { ...a, lastAt: null }, on)), urgentC[i].gone);
-        }),
-      ]);
-    } else fill(needsEl);
-  }
+  // 241: no "Needs you" here any more – what waits for you is the Inbox (its count on the row above, its list on top
+  // of the Inbox); a session waiting for you is marked in its project's tree below
   // the sessions live inside the project rows: their selection, titles and states move with this signature
-  if (treeMode && ctx.state.snap?.projects) renderSidebar();
-  $('acount').textContent = flat.length ? String(flat.length) : ''; // 174: the Inbox's runs are counted under the Inbox
+  if (ctx.state.snap?.projects) renderSidebar();
+  // 240 e2: no flat Active list any more (the Classic layout) – the sessions live under their project rows
   // the row's actions (rename, End) float over its right end on hover – they take no width from the title (050)
   const acts = (tg, a) => {
     const r = ctx.renameBtn(tg, 'side-ren');
     const e = a ? endBtn(a) : null;
     return r || e ? h('span', { class: 'row-acts' }, r, e) : null;
   };
-  // patchKids – a row that did not change stays the same node (the drawer scrolled by a finger is not rebuilt
-  // under it, a state dot does not restart); the clocks are filled after the signature (tickTimes)
-  // By project: the flat Active list is hidden (its sessions are under the projects) – not built either
-  patchKids($('active'), [
-    treeMode
-      ? null
-      : flat.length
-      ? calmRows('side:active', $('sidebar'), '', flat, (a) => `${a.type}:${a.dir}:${a.runId || a.id || a.pty || a.title}`).map(({ item: a, gone }) => {
-          const on = isActiveSelected(a);
-          const unread = ctx.unreadOf(a);
-          const tg = a.runId ? { dir: a.dir, ref: a.runId, title: ctx.plainTitle(a.title) } : null;
-          // no glowing frame – the state is a dot + a word; only "waiting for you" and the open window stand out
-          const row = h(
-            'div',
-            { class: `side-row act-row st-${a.state}${on ? ' sel' : ''}${endable(a) ? ' has-end' : ''}`, ...kbRow(`act:${a.type}:${a.dir}:${a.runId || a.id || a.title}`), 'data-type': a.type, 'data-state': a.state, title: `${ctx.plainTitle(a.title)}\n${a.project} · ${TYPE_TXT[a.type] || a.type} · ${STATE_TXT[a.state] || a.state}`, onclick: () => openActive(a), ...ctx.holdToRename(tg, rowMenu(a, tg), () => sessMenuItems(a, tg)) },
-            ctx.projAvatar(a.project, a.agent, { run: a.type === 'run' }),
-            // the title first; the state and the project under it, the type is the icon (and the tooltip)
-            h('span', { class: 'side-main' }, h('span', { class: 'side-name' }, ctx.plainTitle(a.title)), h('span', { class: 'side-sub' }, stateMark(a.state, { unread }), h('span', { class: 'st-proj' }, a.project), ctx.originTag(a.origin, 'small'), a.type === 'ext' ? h('span', { class: 'tree-sess-out', title: OUTSIDE_TIP }, I('external', 11)) : null)),
-            h('span', { class: 'side-time', 'data-since': a.startedAt || null }),
-            acts(tg, a),
-          );
-          // lastAt (a chat's last write) moves while it works – nothing in the row shows it, so it is not signed
-          return calmGone(tickTimes(withSig(row, { ...a, lastAt: null }, on, unread)), gone);
-        })
-      : h('div', { class: 'side-none' }, h('span', { class: 'dim' }, 'Nothing running'), h('button', { type: 'button', class: 'linkish', title: 'Chat or terminal in the selected project (t)', onclick: () => (ctx.setDrawer(false), ctx.sessionDlg()) }, 'New session')),
-  ]);
   const rec = act?.recent || [];
   if (!renderLive.recInit) {
     renderLive.recInit = true;
     // By project: the project rows carry the sessions – Recent starts folded so they keep the room
-    if (ctx.isPhone() || treeMode) $('recentSec').open = false;
+    $('recentSec').open = false;
   }
   $('recentSec').classList.toggle('hidden', !rec.length);
   fill($('recentSec').querySelector('summary'), 'Recent', h('span', { class: 'dim side-count' }, String(rec.length)));

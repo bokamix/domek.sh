@@ -9,7 +9,7 @@ import { readRendererApp, readRendererCss } from './_renderer-src.js';
 const ctx = { window: {} };
 vm.createContext(ctx);
 vm.runInNewContext(fs.readFileSync(new URL('../desktop/renderer/project-split.js', import.meta.url), 'utf8'), ctx);
-const { sections, liveSection } = ctx.window.zbPilot;
+const { sections, liveSection, sessionCard } = ctx.window.zbPilot;
 const NOW = Date.parse('2026-12-09T12:00:00Z');
 const ago = (min) => new Date(NOW - min * 60000).toISOString();
 const titles = (rows) => rows.map((x) => x.item.title || x.item.name).join(',');
@@ -114,4 +114,66 @@ test('219: an outside session open in a terminal is a live row – working, or d
   assert.deepEqual([titles(s.needs), titles(s.working), titles(s.done)], ['', 'busy', 'idle,closed']);
   const row = s.done.find((r) => r.item.title === 'idle');
   assert.deepEqual([row.kind, row.item.type, row.item.state], ['live', 'ext', 'idle']);
+});
+
+// ---------- 244 e3: the project's Sessions card (zbPilot.sessionCard) with what the sections on top show ----------
+const sess = (id, min, extra = {}) => ({ id, kind: 'session', dir: '/a', title: id, status: 'success', startedAt: ago(min), finishedAt: ago(min), ...extra });
+const liveSess = (id, min) => sess(id, min, { status: 'running', finishedAt: null });
+const act = (id, min, state = 'idle') => ({ type: 'term', pty: `p-${id}`, dir: '/a', runId: id, title: id, state, startedAt: ago(min), lastAt: ago(min) });
+const ids = (rows) => rows.map((r) => r.id).join(',');
+/** a project's card: phone = under the sections (their live ids, as pilotSections' liveIds), else the desktop's */
+function card({ runs = [], active = [], phone = true, ...o }) {
+  const s = sections({ active, runs, dir: '/a', now: NOW });
+  const top = [...s.needs, ...s.working, ...s.done].filter((x) => x.kind === 'live').map((x) => x.item.runId);
+  const c = sessionCard({ runs, isSession: (r) => r.kind === 'session' || r.kind === 'external', isLive: (r) => r.status === 'running', filter: 'sessions', size: 8, above: phone ? new Set(top) : null, ...o });
+  return { ...c, top };
+}
+
+test('244 e3: phone – a session open for 3 days, idle for over a day, is the first row of the card, not behind "Show more"', () => {
+  const runs = [...Array.from({ length: 10 }, (_, i) => sess(`h${i}`, 60 * (30 + i))), liveSess('old', 60 * 72)];
+  const c = card({ runs, active: [act('old', 60 * 48)] });
+  assert.deepEqual(c.top, [], 'the sections leave it out');
+  assert.equal(ids(c.rest), 'old,h0,h1,h2,h3,h4,h5,h6,h7');
+  assert.deepEqual([c.live.length, c.left, c.total, c.openAbove], [0, 2, 11, false]);
+});
+
+test('244 e3: phone – every live session exactly once: on top or, over the limit there / idle for long, first in the card', () => {
+  const recentIds = Array.from({ length: 20 }, (_, i) => `r${i}`);
+  const oldIds = Array.from({ length: 3 }, (_, i) => `o${i}`);
+  const history = Array.from({ length: 12 }, (_, i) => sess(`h${i}`, 1500 + i));
+  const runs = [...history, ...recentIds.map((id, i) => liveSess(id, 10 + i)), ...oldIds.map((id) => liveSess(id, 5000))];
+  const active = [...recentIds.map((id, i) => act(id, 10 + i, i === 0 ? 'waiting' : i === 1 ? 'working' : 'idle')), ...oldIds.map((id) => act(id, 3000))];
+  for (const filter of ['sessions', 'all']) {
+    const c = card({ runs, active, filter });
+    assert.equal(c.top.length, 8, 'needs 1 + working 1 + done 6');
+    const all = [...c.top, ...c.rest.map((r) => r.id)];
+    for (const id of [...recentIds, ...oldIds]) assert.equal(all.filter((x) => x === id).length, 1, id);
+    assert.equal(ids(c.rest.slice(15)), 'h0,h1,h2,h3,h4,h5,h6,h7', 'the open ones first, then the cut history');
+    assert.deepEqual([c.left, c.openAbove], [4, true]);
+  }
+});
+
+test('244 e3: phone – "the open ones are at the top" only with an open session there, not for an automation run', () => {
+  const run = { id: 'n1', kind: 'run', dir: '/a', name: 'nightly', scheduleId: 'n', status: 'running', outcome: 'running', startedAt: ago(1) };
+  for (const state of ['working', 'waiting']) {
+    const c = card({ runs: [run], active: [{ type: 'run', dir: '/a', runId: 'n1', title: 'nightly', state, startedAt: ago(1) }] });
+    assert.deepEqual([c.top.join(), c.rest.length, c.total, c.openAbove], ['n1', 0, 0, false]);
+  }
+  const c = card({ runs: [liveSess('s1', 5)], active: [act('s1', 5)] });
+  assert.deepEqual([c.top.join(), c.rest.length, c.total, c.openAbove], ['s1', 0, 0, true]);
+});
+
+test('244: desktop – Live now with every open session, then the history cut to what is left of 8 rows (at least 3)', () => {
+  const history = Array.from({ length: 12 }, (_, i) => sess(`h${i}`, 100 + i));
+  const run = { id: 'n1', kind: 'run', dir: '/a', scheduleId: 'n', status: 'success' };
+  const other = { id: 'm1', kind: 'run', dir: '/a', scheduleId: 'm', status: 'success' };
+  const headless = sess('bg', 1, { kind: 'external', headless: true });
+  const runs = [run, other, headless, ...history, liveSess('a', 5), liveSess('b', 5000)];
+  const c = card({ runs, phone: false });
+  assert.deepEqual([ids(c.live), ids(c.rest), c.total, c.left, c.openAbove], ['a,b', 'h0,h1,h2,h3,h4,h5', 14, 6, false]);
+  assert.equal(card({ runs, phone: false, more: 20 }).left, 0);
+  assert.equal(card({ runs: [...history, ...Array.from({ length: 9 }, (_, i) => liveSess(`l${i}`, i))], phone: false }).rest.length, 3);
+  // Runs: no sessions; one automation selected: only its runs, the sessions stay
+  assert.equal(ids(card({ runs, phone: false, filter: 'scheduled' }).rest), 'n1,m1');
+  assert.equal(ids(card({ runs, phone: false, filter: 'all', taskId: 'n' }).rest), 'n1,h0,h1,h2,h3,h4');
 });

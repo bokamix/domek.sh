@@ -23,6 +23,90 @@ export function doTabShortcut(e) {
   }
 }
 /**
+ * 229: Option/Alt + 1..9 = the n-th project of the left column (as shown: no All projects, no Inbox, no project still
+ * waiting for approval). Matched by e.code – on a Mac Option+digit types ¡ ™ £… (e.key); letters (ą, ę, ł) stay untouched.
+ * AltGr (Ctrl+Alt on Windows) is not this shortcut.
+ */
+export function projShortcut(e) {
+  return e.type === 'keydown' && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && /^Digit[1-9]$/.test(e.code || '');
+}
+const projRows = () => [...document.querySelectorAll('#projects .proj[data-dir]')].slice(0, 9);
+export function doProjShortcut(e) {
+  const row = projRows()[Number(e.code.slice(5)) - 1];
+  if (!row) return;
+  ctx.setDrawer?.(false);
+  ctx.selectProject(row.dataset.dir, { jump: true }); // 229 e2: its last open tab, not its Overview
+}
+// 229: holding Option alone shows 1–9 on the projects; holding Cmd (Ctrl) alone – on the tabs (desktop app only: a
+// browser keeps ⌘1–9 for its own tabs). e2: at once and for as long as the key is held – also after a jump (⌥1, ⌥3, ⌥2
+// without letting go) and other keys with it; the left column / the bar re-rendering meanwhile gets them again (the
+// observer: the number is always that of the row as shown). The key's release, leaving the window or a dialog hides them.
+// Accepted side effect: a flash of the numbers while typing ą / ę with Option.
+let hintKind = ''; // '' | 'proj' | 'tab'
+let hintObs = null;
+function clearKbNums() {
+  for (const el of document.querySelectorAll('[data-kb-num]')) el.removeAttribute('data-kb-num');
+}
+function hideKbHints() {
+  if (!hintKind) return;
+  hintKind = '';
+  hintObs?.disconnect();
+  document.body.classList.remove('kb-nums');
+  clearKbNums();
+}
+function paintKbHints() {
+  if (!hintKind) return;
+  if (ctx.modalOpen() || ctx.isPhone()) return hideKbHints();
+  const els =
+    hintKind === 'proj'
+      ? projRows().map((r) => r.querySelector('.sq'))
+      : ctx.barTabs().slice(0, 9).map((t) => document.querySelector(`#tabs .tab[data-key="${CSS.escape(t.key)}"]`)?.firstElementChild); // its icon
+  const want = new Map();
+  els.forEach((el, i) => el && want.set(el, String(i + 1)));
+  for (const el of document.querySelectorAll('[data-kb-num]')) if (!want.has(el)) el.removeAttribute('data-kb-num');
+  // only changed attributes: the observer below watches childList, an unchanged attribute is not written again
+  for (const [el, n] of want) if (el.getAttribute('data-kb-num') !== n) el.setAttribute('data-kb-num', n);
+}
+function showKbHints(kind) {
+  if (ctx.modalOpen() || ctx.isPhone()) return;
+  if (hintKind !== kind) clearKbNums();
+  hintKind = kind;
+  document.body.classList.add('kb-nums');
+  paintKbHints();
+  hintObs ||= new MutationObserver(paintKbHints);
+  hintObs.disconnect();
+  for (const id of ['projects', 'tabs']) {
+    const el = document.getElementById(id);
+    if (el) hintObs.observe(el, { childList: true, subtree: true });
+  }
+  const modal = document.getElementById('modal');
+  if (modal) hintObs.observe(modal, { attributes: true, attributeFilter: ['class'] }); // a dialog opening hides them
+}
+/** The modifier of the shown numbers is still held (by the flags of any key event). */
+const hintHeld = (e) => (hintKind === 'proj' ? e.altKey : hintKind === 'tab' ? (IS_MAC ? e.metaKey : e.ctrlKey) : false);
+window.addEventListener(
+  'keydown',
+  (e) => {
+    // capture: before xterm / the message field / any input – the digit must not reach the program or the field
+    if (projShortcut(e)) {
+      if (ctx.modalOpen()) return hideKbHints();
+      e.preventDefault();
+      e.stopPropagation();
+      doProjShortcut(e);
+      if (hintKind !== 'proj') showKbHints('proj'); // Option held: the numbers stay (or come, when Option was pressed before focus)
+      return;
+    }
+    const tabMod = IS_MAC ? e.key === 'Meta' && !e.ctrlKey : e.key === 'Control' && !e.metaKey;
+    const kind = e.key === 'Alt' && !e.metaKey && !e.ctrlKey && !e.shiftKey ? 'proj' : tabMod && !e.altKey && !e.shiftKey && !ctx.state.web ? 'tab' : '';
+    if (kind) return hintKind === kind ? undefined : showKbHints(kind);
+    if (hintKind && !hintHeld(e)) hideKbHints();
+  },
+  true,
+);
+window.addEventListener('keyup', (e) => (e.key === 'Alt' || e.key === 'Meta' || e.key === 'Control') && hideKbHints(), true);
+window.addEventListener('blur', hideKbHints);
+document.addEventListener('visibilitychange', hideKbHints);
+/**
  * 063 G (062 P2-11): "?" – every keyboard shortcut of the app, grouped by where it works. Only what the key handlers
  * below (and dictation.js, the row keys of kbRow, the dialogs) really do; ⌘1–9 / ⌘W only in the desktop app (a browser
  * keeps them for its own tabs).
@@ -41,10 +125,12 @@ export function shortcutsDlg() {
       row(`${mod}K`, 'Command palette (jump to projects, sessions, automations, actions)'),
       row(`${mod}P`, 'Quick Open file in current project'),
       row(`${mod},`, 'Settings'),
-      row(`${mod}J`, 'Assistant panel – pings, quick replies, its chat', web ? 'phone: the ✨ bubble' : null),
+      ctx.toggleDecisions ? row(IS_MAC ? '⌘D' : 'Alt+D', 'Decisions waiting for you and the Assistant’s chat – all with the keyboard', 'J / K select, 1–9 answer, R reply, G go to chat, Tab the Assistant') : null,
+      row(`${mod}J`, 'The same window, the focus in the Assistant’s field', web ? 'phone: the ✨ bubble' : null), // 236
       row(`${mod}F`, 'Find in conversation or terminal'),
       row('?', 'This list'),
-      row(`${mod}1–9`, 'Go to the tab with that number', web ? 'desktop app only' : null),
+      row(`${mod}1–9`, 'Go to the tab with that number', web ? 'desktop app only' : 'hold ' + (IS_MAC ? '⌘' : 'Ctrl') + ' to see the numbers'),
+      row(IS_MAC ? '⌥1–9' : 'Alt+1–9', 'Go to the project with that number in the left column – to the tab you had open there last', `the numbers show while you hold ${IS_MAC ? '⌥' : 'Alt'}`),
       row(IS_MAC ? '⌘⇧[ / ⌘⇧]' : 'Alt+[ / Alt+]', 'Previous / next tab'),
       row(`${mod}W`, 'Close the tab', web ? 'desktop app only' : null),
       row(`${mod}⇧T`, 'Reopen last closed tab'),
@@ -60,8 +146,7 @@ export function shortcutsDlg() {
       row(['↑', '↓', 'j', 'k'], 'Select an automation'),
       row('r', 'Run now'),
       row('Space', 'Turn on / off'),
-      row('e', 'Edit'),
-      row('i', 'Improve with Claude'),
+      row('e', 'Edit (in the chat)'),
       row('D', 'Duplicate'),
       row('d', 'Delete'),
       row('h', 'Show the whole history (no filter)'),
@@ -107,9 +192,20 @@ export function commandPaletteDlg() {
   if (window.zbWhatsNew && window.ccs.whatsNew)
     items.push({ cat: 'Action', icon: 'gift', title: "What's new", sub: 'The release notes of domek.sh', run: () => window.zbWhatsNew.open() }); // 176
   items.push({ cat: 'Action', icon: 'inbox', title: 'Open Inbox', sub: `${ctx.inboxTotal()} waiting`, run: () => ctx.openTab({ type: 'inbox', title: 'Inbox' }) });
+  // 236: a wide window – one entry: the ⌘D window holds the decisions and the Assistant's chat (no panel on the right)
+  const wide = window.matchMedia('(min-width: 901px)').matches;
+  if (window.ccs.assistantPings && window.zbAssistant && !state.screenshot && wide)
+    items.push({ cat: 'Action', icon: 'sparkle', title: 'Ask the Assistant', sub: 'The decisions waiting for you and the Assistant’s chat', key: IS_MAC ? '⌘J' : 'Ctrl+J', run: () => ctx.showDecisions({ chat: true }) });
+  else if (window.ccs.assistantPings && window.zbAssistant && !state.screenshot)
+    items.push({ cat: 'Action', icon: 'sparkle', title: 'Toggle Assistant panel', sub: `${ctx.apShown?.() ? 'Hide' : 'Show'} what waits for you and its chat`, key: IS_MAC ? '⌘J' : 'Ctrl+J', run: () => ctx.toggleAp() }); // 210 e3
   if (window.ccs.assistantPings && window.zbAssistant && !state.screenshot)
-    items.push({ cat: 'Action', icon: 'sparkle', title: 'Toggle Assistant panel', sub: `${ctx.apShown?.() ? 'Hide' : 'Show'} pings, quick replies and its chat`, key: IS_MAC ? '⌘J' : 'Ctrl+J', run: () => ctx.toggleAp() }); // 210 e3
+    items.push({ cat: 'Action', icon: 'inbox', title: 'Decisions waiting for you', sub: wide ? 'Answer them with the keyboard – the Assistant’s chat under them' : 'Answer them one by one with the keyboard', key: IS_MAC ? '⌘D' : 'Alt+D', run: () => ctx.toggleDecisions() }); // 230
   items.push({ cat: 'Action', icon: 'grid', title: 'All projects overview', sub: 'Next runs & recent activity', run: () => ctx.activateTab('all') });
+  if (window.zbUsage && window.ccs.stats) {
+    // 246: Stats – all projects; the open project's own view too
+    items.push({ cat: 'Action', icon: 'usage', title: 'Stats', sub: 'Tokens, cost and how the work goes – all projects', run: () => window.zbUsage.open() });
+    if (state.proj?.dir) items.push({ cat: 'Action', icon: 'usage', title: `Stats of ${state.proj.name}`, sub: 'Tokens, cost and how the work goes in this project', run: () => window.zbUsage.open({ project: state.proj.dir }) });
+  }
   items.push({ cat: 'Action', icon: 'folder', title: 'Add project folder…', sub: 'Register or create a folder', run: () => ctx.addFolder() });
   if (state.dir) items.push({ cat: 'Action', icon: 'file', title: 'Quick open file…', sub: state.proj?.name || '', key: IS_MAC ? '⌘P' : 'Ctrl+P', run: () => quickOpenDlg() });
   if (ctx.closedStack.size())
@@ -123,13 +219,6 @@ export function commandPaletteDlg() {
     title: 'Toggle Light / Dark theme',
     sub: `Currently ${window.zbTheme?.effective?.() || 'dark'}`,
     run: () => (window.zbTheme?.set(window.zbTheme.effective() === 'dark' ? 'light' : 'dark'), ctx.applyAllTermAppearance()),
-  });
-  items.push({
-    cat: 'Action',
-    icon: 'panel',
-    title: ctx.isByProject() ? 'Sessions layout: Classic' : 'Sessions layout: By project',
-    sub: ctx.isByProject() ? 'A flat Active list instead of sessions under projects' : 'Sessions under their project, Needs you on top',
-    run: () => ctx.setSessionsLayout(!ctx.isByProject()),
   });
   items.push({ cat: 'Action', icon: 'keyboard', title: 'Keyboard shortcuts', sub: 'Full cheat sheet', key: '?', run: () => shortcutsDlg() });
   if (window.zbDiag?.bugReportDlg && window.ccs.bugReport)
@@ -445,6 +534,7 @@ window.ccs.onAction?.((act) => {
   else if (act === 'report-bug') window.zbDiag?.bugReportDlg(); // Help → Report a Bug…
   else if (act === 'request-feature') window.zbDiag?.featureRequestDlg(); // Help → Request a Feature…
   else if (act === 'quick-open') quickOpenDlg();
+  else if (act === 'decisions') ctx.decisionsFromMenu(); // 230: View → Decisions Waiting…
   else if (act === 'inbox') ctx.openTab({ type: 'inbox', title: 'Inbox' });
   else if (act === 'new-session') ctx.sessionDlg();
   else if (act === 'add-folder') ctx.addFolder();
@@ -475,7 +565,7 @@ document.addEventListener('keydown', (e) => {
     const lk = e.key.toLowerCase();
     if (!e.shiftKey && lk === 'k') return e.preventDefault(), ctx.modalOpen() ? ctx.closeModal() : commandPaletteDlg();
     if (!e.shiftKey && lk === 'p' && !ctx.modalOpen()) return e.preventDefault(), quickOpenDlg();
-    if (!e.shiftKey && lk === 'j' && !ctx.modalOpen()) return e.preventDefault(), ctx.toggleAp(); // 210 e2: the Assistant's panel
+    if (!e.shiftKey && lk === 'j' && (!ctx.modalOpen() || ctx.decisionsOpen?.())) return e.preventDefault(), ctx.toggleAp(); // 210 e2: the Assistant's panel (236: a wide window – the ⌘D window, ⌘J again closes it)
     if (!e.shiftKey && lk === ',') return e.preventDefault(), ctx.modalOpen() ? ctx.closeModal() : ctx.settingsDlg();
     if (e.shiftKey && lk === 't' && !ctx.modalOpen()) return e.preventDefault(), ctx.reopenClosedTab();
     if (e.shiftKey && (e.key === '[' || e.key === '{') && !ctx.modalOpen()) return e.preventDefault(), stepTab(-1);
@@ -519,7 +609,7 @@ document.addEventListener('keydown', (e) => {
   const cur = ctx.curTab();
   const fvTab = cur.type === 'file' || cur.type === 'diff';
   if (fvTab && (k === 'r' || k === 'R')) return e.preventDefault(), ctx.showFview(cur, { reload: true }); // refresh the preview
-  if (cur.type !== 'overview' && k !== 'Escape' && !'ntaf'.includes(k) && !(state.run && 'osx'.includes(k)) && !(cur.type === 'task' && 'reiD '.includes(k))) return;
+  if (cur.type !== 'overview' && k !== 'Escape' && !'ntaf'.includes(k) && !(state.run && 'osx'.includes(k)) && !(cur.type === 'task' && 'reD '.includes(k))) return;
   if (k === 'Escape') {
     if (document.body.classList.contains('drawer')) ctx.setDrawer(false);
     else if (document.querySelector('.ctx-menu:not(.leaving)')) ctx.closeCtxMenu();
@@ -532,10 +622,10 @@ document.addEventListener('keydown', (e) => {
   else if (k === 'D' && (s = needTask())) ctx.taskDialog(s.id, { clone: true });
   else if (k === 'r' && (s = needTask())) ctx.runNow(s);
   else if (k === ' ' && (s = needTask())) ctx.toggle(s);
-  else if (k === 'i' && (s = needTask())) ctx.improveTask(s);
   else if (k === 'o') {
     if (state.run?.live) ctx.attachTerm(state.run.live);
     else if (state.run?.canContinue) ctx.openTerm('continue', state.run.id);
+    else if (ctx.oldChatContinue(state.run)) ctx.openTerm('external', ctx.oldChatContinue(state.run)); // 240 e2
     else if (state.run?.canTakeOver) ctx.takeOver(state.run); // 123
     else if (state.run?.sessionId) ctx.openSession(state.run);
     else toast('select a run with a session first', 'info');

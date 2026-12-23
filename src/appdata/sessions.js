@@ -1,29 +1,25 @@
 // Interactive terminal sessions, helper sessions, chat actions, external sessions, and approval decisions.
 import fs from 'node:fs';
-import { randomUUID } from 'node:crypto';
 import { listRuns } from '../core/store.js';
 import { MODEL_ALIASES, AGENTS, AGENT_LABELS } from '../core/config.js';
 import { adapterOf, isAgentId } from '../agents/index.js';
 import { commandExists } from '../core/registry.js';
 import { agentState } from '../agents/agents.js';
-import { commandParts, resumeArgv, noSessionReason, decideDeferred } from '../sessions/runner.js';
-import { sessionPlan, branchPlan, newSessionId, defaultSessionAgent, continuePlan } from '../sessions/session.js';
+import { resumeArgv, noSessionReason, decideDeferred } from '../sessions/runner.js';
+import { sessionPlan, branchPlan, defaultSessionAgent, continuePlan } from '../sessions/session.js';
 import * as chat from '../sessions/chat.js';
 import { assistantRaw } from '../sessions/assistant-env.js';
 import { decide, readTerminalMeta } from '../guards/approve.js';
 import * as external from '../sessions/external.js';
-import { installSkill, addWithClaudePrompt, improveWithClaudePrompt, ADD_WITH_CLAUDE_ARGS } from '../guards/skill.js';
-import { isKnown, isAssistantDir, isPending, engineOf, homeEngine, validRunId, findRun, oneLineTitle, eachProjectRuns } from './guards.js';
-import { focusRunText } from './runs.js';
+import { isKnown, isAssistantDir, isPending, homeEngine, validRunId, findRun, eachProjectRuns } from './guards.js';
 import { beginMessage, newMessageId, validMessageId } from '../sessions/message-log.js';
 import { readRun } from '../core/store-runs.js';
 
 /**
  * What to run in the terminal panel – the same argv as the TUI builds:
  *  resume  → <command> --resume <sessionId> in the run's folder (domek resume / o)
- *  add     → <command> --disallowedTools=AskUserQuestion "<add prompt>" (new task → with Claude)
- *  improve → same with the improve prompt and the verifier's notes (i)
- * add/improve install the domek skill first and expect DOMEK_RETURN_FILE (Claude touches it when done).
+ * (243: the "With Claude" / "Improve with Claude" sessions – kinds add / improve – are gone; automations are
+ * added and changed in the New automation chat. Old history entries of those sessions still open as sessions.)
  */
 export function sessionSpec(hub, dir, kind, ref) {
   if (!isKnown(hub, dir)) throw new Error('unknown project – add the folder first');
@@ -35,67 +31,9 @@ export function sessionSpec(hub, dir, kind, ref) {
     // sessionId/agent stay on the server (per PTY) – the Messages view reads that session's transcript
     // a name the user gave the entry goes to Claude Code too (--name)
     const a = adapterOf(r);
-    return { kind, cwd: r.cwd || dir, argv: [...resumeArgv(r), ...a.nameArgs(r)], title: r.name, returnFile: false, sessionId: r.sessionId, agent: a.id };
-  }
-  if (kind === 'add' || kind === 'improve') {
-    const p = helperSessionPlan(hub, dir, kind, ref);
-    return { kind, cwd: p.cwd, argv: p.argv, title: p.title, returnFile: true, sessionId: p.run.sessionId, agent: 'claude', run: p.run, helper: p.helper };
+    return { kind, cwd: r.cwd || dir, argv: [...resumeArgv(r), ...a.nameArgs(r)], title: r.name, sessionId: r.sessionId, agent: a.id };
   }
   throw new Error(`unknown session kind "${kind}"`);
-}
-
-/**
- * "New automation → With Claude" (add) and "Improve with Claude" (improve) as OUR live session – a plan like
- * "New session" (customSessionPlan): a history entry (kind session, fixed name, run.helper), the shared PTY of the
- * terminal host (Messages and Terminal on the Mac and the phone), DOMEK_RETURN_FILE for the skill's hand-back.
- * Without the entry the session was listed as one "started outside domek.sh" – the phone could not write to it.
- * argv: <command> --disallowedTools=AskUserQuestion "<prompt>" --session-id <uuid> (the TUI's argv + the id).
- */
-export function helperSessionPlan(hub, dir, kind, ref) {
-  if (!isKnown(hub, dir)) throw new Error('unknown project – add the folder first');
-  if (isPending(hub, dir)) throw new Error('this project waits for approval – approve it first');
-  const e = engineOf(hub, dir);
-  let prompt;
-  let name;
-  let task = null;
-  if (kind === 'add') {
-    prompt = addWithClaudePrompt(e.projectDir, typeof ref === 'string' ? ref : ''); // 217: ref – what the form had filled in
-    name = 'New automation · with Claude';
-  } else if (kind === 'improve') {
-    // "<task id>\n<run id>" – Fix with Claude from one run: that run (its error / remark) goes first
-    const [taskId, focusId] = String(ref ?? '').split('\n');
-    const s = e.schedules.find((x) => x.id === ref) || e.schedules.find((x) => x.id === taskId);
-    if (!s) throw new Error(`no task "${taskId}"`);
-    const runs = listRuns(e.projectDir).filter((r) => r.scheduleId === s.id);
-    const focus = focusId && validRunId(focusId) ? runs.find((r) => r.id === focusId) || null : null;
-    if (focusId && !focus) throw new Error('this run is not a run of the automation');
-    prompt = improveWithClaudePrompt(e.projectDir, s, runs, focus ? focusRunText(e.projectDir, focus) : null);
-    name = `Improve “${oneLineTitle(s.name)}” · with Claude`;
-    task = s.id;
-  } else throw new Error(`unknown session kind "${kind}"`);
-  installSkill();
-  const sessionId = randomUUID(); // given up front (as for New session), so Messages can find the transcript
-  const run = {
-    id: newSessionId(),
-    kind: 'session',
-    trigger: 'custom',
-    name,
-    nameLocked: true, // the history title stays this – not the long /domek instruction it starts with
-    helper: kind,
-    ...(task ? { helperTask: task } : {}),
-    prompt: '',
-    cwd: e.projectDir,
-    agent: 'claude',
-    command: e.command,
-    claudeCommand: e.command,
-    sessionId,
-    startedAt: null,
-    finishedAt: null,
-    status: 'running',
-    pid: null,
-    hostPid: process.pid,
-  };
-  return { agent: 'claude', argv: [...commandParts(e.command), ...ADD_WITH_CLAUDE_ARGS, prompt, '--session-id', sessionId], cwd: e.projectDir, run, title: name, returnFile: true, helper: { kind, task } };
 }
 
 /**

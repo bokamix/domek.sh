@@ -17,20 +17,20 @@ creates its config in `~/.domek/projects/`). Folders get there:
   and folders you hid. Such a folder is ready at once; one with hooks / MCP servers (`.claude/settings*.json`, `.mcp.json`) or its
   own `domek.json` waits for approval like any folder found automatically. Its newest session counts as the
   project's last activity (the app's left column shows the projects active in the last 7 days, the rest under **Show more**,
-  both alphabetical; the TUI dashboard and `domek projects` are ordered by last activity, newest first),
+  both alphabetical; `domek projects` is ordered by last activity, newest first),
 - automatically – domek.sh searches for `domek.json` with Spotlight (macOS, every minute) and by walking
   your home directory (depth 5, every 10 minutes, skipping `node_modules`, `Library`, build folders and dot-folders);
   only files that look like ours (an object with a `"schedules"` array) count,
-- explicitly – `domek init`, `domek add`, `a` on the dashboard, or running `domek` inside a project folder.
+- explicitly – Add folder in the app, `domek init` or `domek add`.
 
 **Projects found automatically do not run until you approve them.** A `domek.json` can name any command
 (`"command"`), so a file that arrived with a cloned repository or a download must not start running on its own. Such
-a project is shown on the dashboard as **◇ needs approval** – its schedule, verification, manual runs and Claude launches from the dashboard are off (an explicit `domek run <id>` in
+a project is shown in the app as **◇ needs approval** – its schedule, verification, manual runs and Claude launches from the app are off (an explicit `domek run <id>` in
 the folder still works – that is you running it).
-Approve it with **`y`** on the dashboard (shows the command and the tasks first), `domek projects approve <dir>` or
+Approve it in the app (shows the command and the tasks first), `domek projects approve <dir>` or
 `domek init` in the folder. Projects you add explicitly are approved right away. If the command of an approved project
 changes later (the top-level `"command"` or a task's own `"command"`), it goes back to **◇ command changed** until you
-approve it again; changing it yourself in `domek` (`c`) counts as approval. Projects registered before approvals existed
+approve it again; changing it yourself in the app counts as approval. Projects registered before approvals existed
 stay approved.
 
 A hidden project (`x`) is not added back by discovery until you add it explicitly. A project whose
@@ -70,7 +70,7 @@ folder" question and `AskUserQuestion` stay in the terminal. A session started w
 `terminalIdleMinutes` – a built-in terminal session (desktop app, `domek serve`) with no input and no output for this
 many minutes sleeps – its process stops and it resumes by itself when opened or written to (a number 1–1440, `0` =
 never; **default `0`** – sessions do not stop on their own, you end them; anything else means the default; Settings →
-Sessions). Sessions not kept in the history (*With Claude*, agent
+Sessions). Sessions not kept in the history (agent
 installers) are closed instead. Read when a terminal starts and when it wakes. The time counts from the process's first
 output (or your first keystroke): until then it gets at least a minute, so a slow start is not taken for idleness.
 
@@ -78,7 +78,7 @@ output (or your first keystroke): until then it gets at least a minute, so a slo
 and **Continue** still works (a whole number 1–365, `0` = never; **default `0`** – a session ends only when you end it; Settings → Sessions).
 
 Sessions end only when you end them (071): values of `terminalIdleMinutes`, `sessionExpireDays` and
-`chatAutoEndHours` written before that change are set to `0` once, when `domek serve`, the daemon, the TUI or the app
+`chatAutoEndHours` written before that change are set to `0` once, when `domek serve`, the daemon or the app
 starts (marked by `"autoEndOff"` in `~/.domek/config.json`); a value you set again afterwards (Settings → Sessions or
 by hand) is kept.
 
@@ -111,6 +111,10 @@ the runs.
 
 `journalModel` – the Claude model that writes the project journal (`haiku` by default; `sonnet`, `opus`, … or a full
 `claude-…` name; an unknown name → `haiku`). Used when the project's main agent is Claude Code, or when the journal falls back to it; Hermes Agent writes with its own default model.
+
+`asksModel` – `false` turns off the small model (`journalModel`, haiku) that checks whether the last message of a live
+Claude Code session asks you something when the built-in check sees no question (default on; one call per turn, its
+calls and cost in Settings → Diagnostics; also `DOMEK_NO_ASKS_MODEL=1`).
 
 `mcpRunsPerHour` – how many runs and sessions agents may start over MCP (`domek mcp`: `run_task`, `start_session`) in
 one hour, all projects together (default 20, `0` = no limit). Above it they are refused with a message that says so.
@@ -147,12 +151,17 @@ last entry, the project's **main agent** writes a new entry (Claude Code: a smal
 sentences and a few points – about what happened since the previous one. The material: the conversations in the
 folder (sessions and chats of domek.sh and Claude Code / Hermes sessions started outside it – their summaries, or the
 last prompts and answers, shortened), the automation runs (status, verifier note) and the git commits. Shell
-terminals are listed only as a fact: their content is never sent to a model. Entries are only added
+terminals are listed only as a fact: their content is never sent to a model. Secrets (tokens, keys, `NAME=value`) are
+taken out of every line of the material first, as in the app's other summaries. The entry is written with their one prompt and result
+([one generator of summaries](desktop-app.md)); only the call is the journal's own – a separate process that finishes even
+when the app is closed. Each call, also a failed or stopped one, is counted (its cost, else its cap) in the summaries'
+daily ledger `~/.domek/assistant/summaries-budget.json` (242). Entries are only added
 (`.domek/journal.jsonl`); a failed call writes nothing and is retried after the interval. Written by the process
 that runs the project's schedules (`domek serve`, the daemon, the app), never twice. All projects shows the newest
 entry's headline on the project's card. The project's Overview shows the journal as its **Timeline**, under the
-automations and sessions (⋯ → Timeline scrolls to it): days with sticky headers, a *Now* node with what happened since the last entry (and **Update now**), every entry opened to its sources (sessions with one line of their summary – a click opens them –, automation runs with their status, commits with +/− lines), filters (Active / Conversations / Automations / Commits) and older entries loading as you scroll. **Active** shows only what lives now, the same as the left column's list: open
-sessions (also idle and sleeping ones, however long ago they started) and automation runs in progress or waiting for you.
+automations and sessions (⋯ → Timeline scrolls to it): days with sticky headers, a *Now* node with what happened since the last entry (and **Update now**), every entry opened to its sources (sessions with one line of their summary – a click opens them –, automation runs with their status, commits with +/− lines), filters (All / Automations / Commits) and older entries loading as you scroll. It is the journal, not a list of sessions:
+*Now* only counts the conversations (its rows are runs and commits) – the sessions themselves, live and ended, are in
+the **Sessions** card (244).
 
 **Build history** (at the end of a short or empty timeline) writes entries for the days before the journal: at most
 the last 30 days, only days with conversations, runs or commits, one model call per day, newest day first, with a

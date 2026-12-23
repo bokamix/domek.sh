@@ -2,7 +2,7 @@
 // Clean-install check of the npm package – nothing is published:
 //   1. release export of a ref (scripts/export-release.mjs, scan must be clean) into a temp folder
 //   2. `npm pack` there → the file list must contain what the app needs and nothing from the dev repo
-//   3. `npm install -g --prefix <temp> <tarball>` (needs the npm registry for ink/react/ws; node-pty is optional –
+//   3. `npm install -g --prefix <temp> <tarball>` (needs the npm registry for ws; node-pty is optional –
 //      a failed native build must not fail the install)
 //   4. from the installed prefix: domek --version, domek serve --help, `domek serve` on a free port (fetch /,
 //      /style.css, /sw.js), domek skill install into a temp folder; the short command zb exists

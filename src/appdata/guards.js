@@ -168,7 +168,7 @@ export function openChatIds(opts) {
  * The user's shell runs the session as a login + interactive shell, so PATH (and aliases/version managers from
  * .zprofile/.zshrc) are the same as in their terminal, also when the app was started from Finder/Dock.
  * The words are passed as positional arguments ($@), never pasted into the script – prompts contain backticks and
- * "$DOMEK_RETURN_FILE". A non-POSIX $SHELL (fish, nu, …) parses -c differently, so /bin/sh -l runs those.
+ * "$VARIABLES". A non-POSIX $SHELL (fish, nu, …) parses -c differently, so /bin/sh -l runs those.
  */
 const POSIX_SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'ash']);
 export function shellLaunch(argv, shell = process.env.SHELL || '/bin/zsh') {

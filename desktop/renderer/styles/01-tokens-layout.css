@@ -117,12 +117,12 @@
     --dim: #5e5b55;
     --faint: #615e58; /* 063 F: ≥ 4.5:1 on --s0…--s3 and on a selected row (was #7d818b, 3.1–3.9) */
     --accent: #b4552a;
-    --accent-text: #a54d25;
+    --accent-text: #98431f; /* 225: ≥ 4.5:1 on accent-tinted buttons (was #a54d25, 4.2) */
     --accent-fill: #1b1a18;
     --accent-fill-hover: #000000;
     --on-accent: #ffffff;
-    --live: #3a72e0;
-    --waiting: #b26a00;
+    --live: #2a58b8; /* 225: ≥ 4.5:1 as text on tinted rows (was #3a72e0, 3.2–4.0) */
+    --waiting: #8a5200; /* 225: ≥ 4.5:1 as text on tinted rows (was #b26a00, 3.4–4.0) */
     --on-waiting: #ffffff;
     --ok: #1d8045;
     --warn: #855600;
@@ -169,12 +169,12 @@
   --dim: #5e5b55;
   --faint: #615e58;
   --accent: #b4552a;
-  --accent-text: #a54d25;
+  --accent-text: #98431f; /* 225: ≥ 4.5:1 on accent-tinted buttons (was #a54d25, 4.2) */
   --accent-fill: #1b1a18;
   --accent-fill-hover: #000000;
     --on-accent: #ffffff;
-  --live: #3a72e0;
-  --waiting: #b26a00;
+  --live: #2a58b8; /* 225: ≥ 4.5:1 as text on tinted rows (was #3a72e0, 3.2–4.0) */
+  --waiting: #8a5200; /* 225: ≥ 4.5:1 as text on tinted rows (was #b26a00, 3.4–4.0) */
   --on-waiting: #ffffff;
   --ok: #1d8045;
   --warn: #855600;
@@ -406,6 +406,13 @@ body.web .side-brand { padding-left: 18px; -webkit-app-region: no-drag; }
 .remote-lock { border: 0; padding: 0; margin: 0; min-width: 0; opacity: 0.6; }
 .ntfy-form .hs-label { display: block; margin-top: 10px; }
 .ntfy-form .hs-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+/* 245: Settings → Notifications → More channels (ntfy, Telegram), folded */
+.more-channels > summary { cursor: pointer; list-style: none; min-height: 32px; }
+.more-channels > summary::-webkit-details-marker { display: none; }
+.more-channels > summary::before { content: '›'; display: inline-block; width: 12px; transition: transform 0.15s; }
+.more-channels[open] > summary::before { transform: rotate(90deg); }
+.more-channels > .hint { margin: 4px 0 10px; }
+.more-channels > .settings-sec { margin-left: 12px; }
 /* Settings → Telegram */
 .tg-settings .hs-label { display: block; margin-top: 10px; }
 .tg-settings .hs-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
@@ -488,7 +495,8 @@ body.rp-dragging #panes > :not(#rpanel) { pointer-events: none; } /* the termina
 .ft-row { --d: 0; display: flex; align-items: center; gap: 5px; height: 26px; padding: 0 6px 0 calc(8px + var(--d) * 14px); cursor: pointer; white-space: nowrap; border-radius: 0; outline: none; }
 .ft-row:focus-visible { background: var(--hover); }
 @media (hover: hover) { .ft-row:hover { background: var(--hover); } }
-.ft-row:focus-visible { box-shadow: inset 2px 0 0 var(--live); }
+.ft-row:focus-visible { outline: 2px solid var(--live); outline-offset: -2px; } /* 225: a full ring, not a bar on the left */
+::placeholder { color: var(--faint); opacity: 1; } /* 225: the browser grey was 4.3:1 */
 .ft-note { cursor: default; font-size: 12px; padding-left: calc(27px + var(--d) * 14px); }
 @media (hover: hover) { .ft-note:hover { background: none; } }
 .ft-name { overflow: hidden; text-overflow: ellipsis; min-width: 0; }

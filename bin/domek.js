@@ -8,7 +8,7 @@ import { Engine } from '../src/core/engine.js';
 import { findProjectDir, loadConfig, saveConfig, emptyConfig, configPath, upsertSchedule, CONFIG_NAME, isKnownModel, MODEL_ALIASES, moveConfig, configLocation } from '../src/core/config.js';
 import { listRuns, dataDir, dataPath, listGlobalRuns } from '../src/core/store.js';
 import { resumeSession, resumeCommand, commandParts, noSessionReason } from '../src/sessions/runner.js';
-import { installSkill, uninstallSkill, skillStatus, skillPath, addWithClaudePrompt, ADD_WITH_CLAUDE_ARGS } from '../src/guards/skill.js';
+import { installSkill, uninstallSkill, skillStatus, skillPath } from '../src/guards/skill.js';
 import { Hub, projectStats, sortByActivity } from '../src/core/hub.js';
 import { assistantDir } from '../src/sessions/assistant-env.js';
 import { registerProject, listProjects, defaultCommand, commandExists, homeDir, canon, approveProject, projectApproval, fileConfig } from '../src/core/registry.js';
@@ -17,16 +17,15 @@ import { PERMISSION_MODES, EFFORTS, TASK_AGENTS, AGENT_LABELS } from '../src/cor
 import { adoptAgentPaths } from '../src/agents/agents.js';
 import { adapterOf } from '../src/agents/index.js';
 import { discoverProjects } from '../src/core/discover.js';
-import { ensureDaemon, daemonPid, claimDaemon, releaseDaemon, stopDaemon, ensureServe, stopAutoServe, autoServePidFile } from '../src/server/daemon.js';
+import { daemonPid, claimDaemon, releaseDaemon, stopDaemon, ensureServe, stopAutoServe, autoServePidFile } from '../src/server/daemon.js';
 import { watchCode, recordProcess, runningProcesses, supervised, respawnSelf, startStamp, diskStamp, codeStale } from '../src/server/codestamp.js';
 import { startAutoUpdates } from '../src/server/auto-update.js';
 import { servePort, turnOffAutoEndOnce } from '../src/core/config.js';
 import { findServer } from '../src/sessions/session-host.js';
 import { describeSchedule, formatWhen, nextRun, parseSchedule } from '../src/core/schedule.js';
 import { cloneSchedule } from '../src/core/clone.js';
-import { envVar, envPair, APP_NAME, CMD, LAUNCHD_LABEL, LEGACY_LAUNCHD_LABELS, PROJECT_DIRS } from '../src/core/brand.js';
+import { envVar, APP_NAME, CMD, LAUNCHD_LABEL, LEGACY_LAUNCHD_LABELS, PROJECT_DIRS } from '../src/core/brand.js';
 import { migrationNotes } from '../src/core/migrate.js';
-import { cleanAgentEnv } from '../src/agents/agent-env.js';
 import { initDiag } from '../src/server/diag.js';
 
 // Flags that take a value always consume the next argument (so --prompt "--verbose please" stays text);
@@ -52,11 +51,12 @@ function parseArgs(argv) {
   return { flags, pos };
 }
 const { flags, pos } = parseArgs(process.argv.slice(2));
-const cmd = pos[0] || 'tui';
+// 240: no terminal dashboard any more – `domek` alone prints the CLI help (the UI is `domek app` / `domek serve`)
+const cmd = pos[0] || 'help';
 // local diagnostic logs (~/.domek/logs) – errors of every command, timings and memory of the long-lived ones
 if (cmd !== 'logs') {
-  const longLived = { daemon: !pos[1], serve: true, tui: true, mcp: !pos[1] };
-  initDiag({ proc: ['daemon', 'serve', 'tui', 'mcp'].includes(cmd) ? cmd : 'cli', memory: !!longLived[cmd] });
+  const longLived = { daemon: !pos[1], serve: true, mcp: !pos[1] };
+  initDiag({ proc: ['daemon', 'serve', 'mcp'].includes(cmd) ? cmd : 'cli', memory: !!longLived[cmd] });
 }
 
 /** Prints an error and sets a failing exit code (the process still ends normally). */
@@ -123,116 +123,6 @@ async function reviewFolder(dir, { interactive = !!(process.stdin.isTTY && proce
   }
 }
 
-async function tui() {
-  if (!process.stdin.isTTY) {
-    console.error('✖ The TUI needs a terminal. For background use: domek daemon');
-    process.exit(1);
-  }
-  await askUpdateModeOnce();
-  const { showTui } = await import('../src/tui.js');
-  // the current folder with domek.json is registered and preselected on the dashboard (075 e2: tasks domek.sh did not
-  // write are listed for approval first)
-  if (hasConfig(projectDir)) await reviewFolder(projectDir);
-  // background daemon keeps the schedules running after this window is closed
-  ensureDaemon(fileURLToPath(import.meta.url));
-  turnOffAutoEndOnce(); // sessions end only by hand
-  const hub = new Hub({ mode: 'tui' }).start();
-  const cleanup = () => hub.stop();
-  process.on('exit', cleanup);
-  process.on('SIGTERM', () => process.exit(0));
-  process.on('SIGHUP', () => process.exit(0));
-
-  // During a Claude / editor session (spawnSync blocks the event loop) a temporary daemon takes over the schedule.
-  const withHandoff = (fn) => {
-    hub.stop();
-    const helper = spawn(process.execPath, [fileURLToPath(import.meta.url), "daemon", "--quiet"], { detached: true, stdio: "ignore" });
-    helper.unref();
-    try {
-      return fn();
-    } finally {
-      try {
-        process.kill(helper.pid, "SIGTERM");
-      } catch {}
-      hub.start();
-    }
-  };
-
-  const idx = listProjects().indexOf(canon(projectDir));
-  let ui = { screen: 'projects', psel: 0, ...(idx >= 0 ? { pdir: canon(projectDir) } : {}) }; // the list is sorted by activity – the cursor finds the folder by path
-  for (;;) {
-    const action = await showTui(hub, ui);
-    if (action.type === 'resume') {
-      ui = action.ui;
-      process.stdout.write(`\x1b[2J\x1b[H▶ Opening session "${action.run.name}" (${action.run.sessionId}). Exiting Claude returns to domek.sh.\n\n`);
-      withHandoff(() => resumeSession(action.run));
-      process.stdout.write('\x1b[2J\x1b[H');
-      continue;
-    }
-    if (action.type === 'claude') {
-      ui = action.ui;
-      const [bin, ...pre] = commandParts(action.command);
-      process.stdout.write(`\x1b[2J\x1b[H▶ Claude (domek skill) in ${action.dir}. When the automation is saved you'll be taken back to domek automatically (or type /exit).\n\n`);
-      // Async spawn: the schedules keep running in this process; Claude signals "done" by creating DOMEK_RETURN_FILE.
-      const retDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ccs-return-'));
-      const returnFile = path.join(retDir, 'done');
-      const returned = await new Promise((resolve) => {
-        const child = spawn(bin, [...pre, ...ADD_WITH_CLAUDE_ARGS, action.prompt || addWithClaudePrompt(action.dir)], { cwd: action.dir, stdio: 'inherit', env: cleanAgentEnv(process.env, envPair('RETURN_FILE', returnFile)) });
-        let signalled = false;
-        const poll = setInterval(() => {
-          if (!signalled && fs.existsSync(returnFile)) {
-            signalled = true;
-            setTimeout(() => child.kill('SIGTERM'), 3000); // let Claude finish printing the summary
-          }
-        }, 500);
-        child.on('error', () => {
-          clearInterval(poll);
-          resolve(false);
-        });
-        child.on('exit', () => {
-          clearInterval(poll);
-          resolve(signalled);
-        });
-      });
-      fs.rmSync(retDir, { recursive: true, force: true });
-      try {
-        hub.get(action.dir).reload();
-      } catch {}
-      ui = { ...ui, notice: returned ? { text: action.prompt ? '✓ back from Claude – the automation was updated' : '✓ back from Claude – the new automation is on the list', color: 'green' } : null };
-      process.stdout.write('\x1b[2J\x1b[H');
-      continue;
-    }
-    if (action.type === 'editor') {
-      ui = action.ui;
-      // private temp dir (0700) – the prompt may be sensitive and a fixed name in /tmp could be pre-created
-      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ccs-prompt-'));
-      const tmp = path.join(tmpDir, 'prompt.md');
-      fs.writeFileSync(tmp, ui.form.values.prompt || '', { mode: 0o600 });
-      const editor = process.env.VISUAL || process.env.EDITOR || 'nano';
-      withHandoff(() => spawnSync(editor, [tmp], { stdio: 'inherit', shell: /\s/.test(editor) }));
-      try {
-        ui = { ...ui, form: { ...ui.form, values: { ...ui.form.values, prompt: fs.readFileSync(tmp, 'utf8').trim() } } };
-      } catch {}
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-      process.stdout.write('\x1b[2J\x1b[H');
-      continue;
-    }
-    if (action.type === 'update') {
-      // Ink is gone: git/npm print straight to this terminal, then domek ends (the new code needs a fresh start).
-      hub.stop();
-      process.stdout.write('\x1b[2J\x1b[H▶ Updating domek.sh …\n\n');
-      const { runUpdate } = await import('../src/server/update.js');
-      const r = await runUpdate({ dir: appDir() });
-      console.log(`\n${r.message}`);
-      // every daemon / serve still on the old code is stopped; the next domek / the app starts fresh ones
-      if (r.ok) await stopOldCli();
-      process.exit(r.ok ? 0 : 1);
-    }
-    break;
-  }
-  hub.stop();
-  process.exit(0);
-}
-
 async function daemon() {
   const sub = pos[1];
   adoptAgentPaths(); // an agent in ~/.local/bin (official installers) runs even when PATH lacks that folder
@@ -250,7 +140,7 @@ async function daemon() {
     const srv = findServer();
     if (srv) console.log(`● domek serve hosts the shared sessions (pid ${srv.pid}, ${srv.host}:${srv.port})`);
     const pid = daemonPid();
-    console.log(pid ? `● background daemon running (pid ${pid}), log: ${path.join(homeDir(), 'daemon.log')}` : '○ background daemon is not running (it starts with domek, or: domek daemon --background)');
+    console.log(pid ? `● background daemon running (pid ${pid}), log: ${path.join(homeDir(), 'daemon.log')}` : '○ background daemon is not running (it starts with the app, or: domek daemon --background)');
     return printProcessVersions([pid, srv?.pid]);
   }
   // without --dir: all registered projects (new ones are picked up on the fly); only one such daemon per user
@@ -611,7 +501,7 @@ async function hookCmd() {
     console.log(hookUrl(h));
     console.error(`  POST this address (the token is part of it – keep it secret)${sub === 'rotate' ? '; the old address stopped working' : ''}`);
     console.error(`  or: POST http://${urlHost(host)}:${port}/hooks/${h.key} with "Authorization: Bearer <the last part of the address>"`);
-    if (!daemonPid()) notes.push('○ the background daemon is not running – webhooks are served by it: domek daemon --background (or just run domek)');
+    if (!daemonPid()) notes.push('○ the background daemon is not running – webhooks are served by it: domek daemon --background (or open the app: domek app)');
     for (const n of notes) console.error(`  ${n}`);
     return;
   }
@@ -632,7 +522,7 @@ async function hookCmd() {
   } catch (e) {
     const why = e.cause?.code || e.code || e.message;
     return fail(
-      `✖ no webhook listener on ${urlHost(host)}:${port} (${why}).\n  ${daemonPid() ? `The daemon runs (pid ${daemonPid()}) but does not listen: it starts the listener only when a project has a task with "webhook": true (checked every few seconds), or the port is taken – see ${path.join(homeDir(), 'daemon.log')}` : 'The background daemon is not running – start it: domek daemon --background (or just run domek)'}`,
+      `✖ no webhook listener on ${urlHost(host)}:${port} (${why}).\n  ${daemonPid() ? `The daemon runs (pid ${daemonPid()}) but does not listen: it starts the listener only when a project has a task with "webhook": true (checked every few seconds), or the port is taken – see ${path.join(homeDir(), 'daemon.log')}` : 'The background daemon is not running – start it: domek daemon --background (or open the app: domek app)'}`,
     );
   }
   const text = (await res.text()).trim();
@@ -1123,21 +1013,6 @@ function version() {
   console.log(JSON.parse(fs.readFileSync(path.join(appDir(), 'package.json'), 'utf8')).version);
 }
 
-/** The first start of the TUI on an install that can update itself: automatic or manual updates? (asked once) */
-async function askUpdateModeOnce() {
-  try {
-    if (!process.stdin.isTTY || !process.stdout.isTTY) return;
-    const au = await import('../src/server/auto-update.js');
-    if (!au.shouldAsk(appDir())) return;
-    const rl = (await import('node:readline/promises')).createInterface({ input: process.stdin, output: process.stdout });
-    const ans = (await rl.question('Install domek.sh updates automatically (when nothing runs)? [Y/n] – change later: domek update --mode ')).trim().toLowerCase();
-    rl.close();
-    const mode = ans === 'n' || ans === 'no' || ans === 'nie' || ans === 'manual' ? 'manual' : 'auto';
-    au.setUpdateMode(mode);
-    console.log(mode === 'auto' ? '✓ automatic updates on' : '✓ manual updates – the TUI and the app show when a new version is out');
-  } catch {}
-}
-
 /** domek update – update the app; domek update --check – only say whether a newer version is out (no cache). */
 async function update() {
   const { runUpdate, checkForUpdate, updateUrl } = await import('../src/server/update.js');
@@ -1176,7 +1051,7 @@ async function stopOldCli({ filter = null, indent = '  ' } = {}) {
   const { stopOldProcesses, stopLines, describeProcess } = await import('../src/server/oldprocs.js');
   const res = await stopOldProcesses({ filter });
   for (const l of stopLines({ ...res, risky: [] })) console.log(indent + l);
-  if (res.stopped.some((p) => p.kind === 'daemon')) console.log(`${indent}(the background daemon starts again with domek / the app)`);
+  if (res.stopped.some((p) => p.kind === 'daemon')) console.log(`${indent}(the background daemon starts again with the app)`);
   for (const p of res.risky) {
     console.log(`${indent}⚠ ${describeProcess(p)} still runs old code and has ${p.children ?? 'maybe some'} child process${p.children === 1 ? '' : 'es'} (live sessions / runs).`);
     console.log(`${indent}  Its code is older than the sleeping sessions (064) – stopping it may END those sessions.`);
@@ -1567,7 +1442,8 @@ domek logs path                         print the folder`);
 function help() {
   console.log(`${APP_NAME} – scheduled prompts for Claude Code   (command: domek, short: zb)
 
-  domek                         UI: dashboard of all projects → tasks → history → session
+  domek app                     the app (desktop window); domek serve: the same UI in a browser / on the phone
+  domek                         this help
   domek init [--command …] [--in-project]   add the current folder to the list; its ${CONFIG_NAME} goes to
                                ~/.domek/projects/ (nothing is written into the folder), --in-project: into the folder
   domek location [project|home] [--path]   where the project's ${CONFIG_NAME} is; project / home moves it into the
@@ -1593,7 +1469,7 @@ function help() {
   domek catchup [--ai] [--json]   what is going on in every active session (--ai: a short summary of each)
   domek answer <runId> <requestId|name> "<text>" | --choice <option> | --file <path>   answer a question
   domek files <id> [add <file> [--copy] | rm <name|path>]   files pinned to a task (listed in every run's prompt)
-  domek daemon status|stop      background daemon (started automatically by domek; runs after you close it)
+  domek daemon status|stop      background daemon (started automatically by the app; runs after you close it)
   domek daemon [--dir …]        run the schedules of all projects without a UI (+ the webhook listener, 127.0.0.1:7789)
   domek hook url <id>           webhook address of a task with "webhook": true (creates its token)
   domek hook rotate <id>        new webhook token – the old address stops working
@@ -1646,6 +1522,11 @@ process.on('exit', () => {
 
 // the first start after an update by the domek.sh-era updater adds the domek command (once; src/update.js)
 if (!fs.existsSync(path.join(homeDir(), '.commands-142'))) (await import('../src/server/update.js')).ensureCommandLinksOnce();
+
+/** 240: the terminal dashboard is gone – an old habit (`domek tui`) gets a pointer instead of "unknown command". */
+function tui() {
+  fail(`✖ the terminal dashboard was removed – open the app: domek app (or in a browser: domek serve); all commands: domek help`);
+}
 
 const commands = { tui, projects, skill, update, version, '--version': version, '-v': version, daemon, list, ls: list, history, runs: history, run: runCmd, resume: resumeCmd, rename: renameCmd, inbox: inboxCmd, overview: overviewCmd, catchup: catchupCmd, answer: answerCmd, files: filesCmd, hook: hookCmd, hooks: hookCmd, hermes: hermesCmd, agents: agentsCmd, add, clone: cloneCmd, init, location: locationCmd, launchd, serve, app: appCmd, mcp: mcpCmd, context: contextCmd, logs: logsCmd, bug: bugCmd, report: bugCmd, feature: featureCmd, help, '-h': help, '--help': help };
 // `domek claude [claude args]`, `domek hermes [args]`, `domek shell`, `domek attach [id]` (036): the arguments go to the agent

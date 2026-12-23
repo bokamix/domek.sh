@@ -197,6 +197,9 @@ test('Build history: the cost limit (sum of --max-budget-usd) stops it; a stop r
     fs.rmSync(costFile, { force: true });
   }
   // the next run goes on with the older days (the newer ones are written) – stopped after its first call
+  const { summaryUsage } = await import('../src/notify/summaries.js');
+  const used = () => summaryUsage().reduce((a, d) => ({ calls: a.calls + (d.kinds.journal?.calls || 0), usd: a.usd + (d.kinds.journal?.usd || 0) }), { calls: 0, usd: 0 });
+  const before = used();
   J.requestBackfill(dir);
   assert.equal(J.journalTick(dir, { intervalMs: 0 }).action, 'started');
   assert.equal(J.readJournalState(dir).backfill.current != null, true);
@@ -205,6 +208,8 @@ test('Build history: the cost limit (sum of --max-budget-usd) stops it; a stop r
   const st = J.readJournalState(dir);
   assert.equal(st.backfill.state, 'stopped');
   assert.equal(st.job, null, 'the call in flight is dropped');
+  assert.equal(used().calls, before.calls + 1, '242: the stopped call is in the summaries ledger');
+  assert.ok(Math.abs(used().usd - before.usd - 0.1) < 1e-9, 'with its whole cap');
   assert.equal(st.lastError ?? null, null, 'a stop is no error');
   assert.equal(J.journalTick(dir, { intervalMs: 0 }).action !== 'started', true, 'nothing more starts');
   assert.equal(J.readJournal(dir).length, 3);

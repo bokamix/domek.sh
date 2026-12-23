@@ -79,11 +79,14 @@ export function guardRoots(projectDir, run) {
   return [...new Set([projectDir, run?.cwd].filter(Boolean).map((d) => path.resolve(d)))];
 }
 
-export function hookCommand(runId, { execPath = process.execPath, roots = [], agentFiles = false, outbox = null } = {}) {
+export function hookCommand(runId, { execPath = process.execPath, roots = [], agentFiles = false, outbox = null, readOnly = false } = {}) {
   const env = ['ELECTRON_RUN_AS_NODE=1', `DOMEK_HOME=${shq(envVar('HOME') || homeDir())}`];
-  const extra = [...roots.map((r) => `--root ${shq(r)}`), ...(agentFiles ? ['--agent-files'] : []), ...(outbox ? [`--outbox ${shq(outbox)}`] : [])];
+  const extra = [...roots.map((r) => `--root ${shq(r)}`), ...(agentFiles ? ['--agent-files'] : []), ...(outbox ? [`--outbox ${shq(outbox)}`] : []), ...(readOnly ? ['--read-only'] : [])];
   return `${env.join(' ')} exec ${shq(execPath)} ${shq(DEFER_HOOK_SCRIPT)} --run ${runId}${extra.length ? ` ${extra.join(' ')}` : ''}`;
 }
+
+/** 234: a readOnly run's deny rules (besides the hook): no built-in tool that writes files. */
+export const READ_ONLY_DENY = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'];
 
 /** Claude Code's absolute path rule: //Users/me/x (a single "/" would be relative to the settings file). */
 const ruleAbs = (p) => `//${p.replace(/^\/+/, '')}`;
@@ -114,9 +117,11 @@ export function runSettings(run, { execPath, projectDir = null, defer = !DEFER_M
   // the run's own outbox in ~/.domek-outbox/ (data outside the project) – the only place there the night
   // guard lets it write; it is not under the deny rule of ~/.domek/** below (a deny always wins over --add-dir)
   const outbox = projectDir && !dataInProject(projectDir) ? path.join(projectOutboxPath(projectDir), run.id) : null;
-  const hook = [{ matcher: '*', hooks: [{ type: 'command', command: hookCommand(run.id, { execPath, roots, agentFiles, outbox }), timeout: 15 }] }];
+  const readOnly = run?.readOnly === true; // 234: the hook refuses everything but reading (src/guards/read-only.js)
+  const hook = [{ matcher: '*', hooks: [{ type: 'command', command: hookCommand(run.id, { execPath, roots, agentFiles, outbox, readOnly }), timeout: 15 }] }];
   const out = { hooks: defer ? { PreToolUse: hook, PermissionRequest: hook, PermissionDenied: hook } : { PreToolUse: hook } };
-  if (!agentFiles && roots.length) out.permissions = { deny: agentFileDenyRules(roots) };
+  const deny = [...(!agentFiles && roots.length ? agentFileDenyRules(roots) : []), ...(readOnly ? READ_ONLY_DENY : [])];
+  if (deny.length) out.permissions = { deny };
   return out;
 }
 

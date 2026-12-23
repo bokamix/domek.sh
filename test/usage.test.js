@@ -48,6 +48,12 @@ test('runUsage: helper costs added, shells skipped, open sessions marked', () =>
   const r = runUsage({ agent: 'claude', billing: sub, costUsd: 1, verify: { costUsd: 0.25 }, recap: { costUsd: 0.25 }, startedAt: ago(1), finishedAt: ago(1), tokens: { input: 5, output: 1 } }, { readStreams: false });
   assert.equal(r.cost, 1.5);
   assert.equal(r.billing, 'plan');
+  assert.equal(r.ownCost, true);
+  // only its summary cost something: in the sums, and still an entry without cost data
+  const recap = runUsage({ agent: 'claude', kind: 'session', recap: { state: 'done', costUsd: 0.01 }, startedAt: ago(1), finishedAt: ago(1), tokens: { input: 5, output: 1 } }, { readStreams: false });
+  assert.deepEqual([recap.cost, recap.ownCost], [0.01, false]);
+  const g = aggregate([r, recap], 0);
+  assert.deepEqual([g.noCost, g.cost], [1, { plan: 1.5, api: 0, unknown: 0.01 }]);
   assert.equal(runUsage({ agent: 'shell', kind: 'session', startedAt: ago(1) }), null);
   const live = runUsage({ agent: 'claude', kind: 'session', status: 'running', startedAt: ago(1) }, { readStreams: false });
   assert.equal(live.open, true);
@@ -107,6 +113,10 @@ test('today starts at the local midnight', () => {
   const recs = [runUsage({ project: '/p/a', agent: 'claude', billing: sub, costUsd: 1, startedAt: new Date(2026, 11, 12, 23, 50).toISOString(), finishedAt: new Date(2026, 11, 12, 23, 50).toISOString() }, { readStreams: false })];
   assert.equal(aggregate(recs, startOfDay(late)).entries, 0);
   assert.equal(summarize(recs, late).d7.entries, 1);
+  // 7 and 30 days are whole local days, today included (246 e3b)
+  const at = (d, h) => runUsage({ project: '/p/a', agent: 'claude', costUsd: 1, startedAt: new Date(2026, 11, 13 - d, h).toISOString(), finishedAt: new Date(2026, 11, 13 - d, h).toISOString() }, { readStreams: false });
+  const s = summarize([at(6, 0), at(7, 23), at(29, 0), at(30, 23)], late);
+  assert.deepEqual([s.d7.entries, s.d30.entries], [1, 3]);
 });
 
 test('usageView: reads ~/.domek/history, memoised, a changed file read again, old stream tokens filled once', () => {

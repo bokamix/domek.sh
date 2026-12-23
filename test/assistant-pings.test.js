@@ -166,9 +166,11 @@ test('a ping for every kind that needs the user (065), none for signed out / pai
   assert.equal(by.waiting.session, 'Docs');
   assert.equal(by.approval.target.type, 'term');
   assert.ok(
-    pings.every((x) => !('key' in x) && x.replies.every((r) => !('act' in r))),
+    pings.every((x) => x.replies.every((r) => !('act' in r))),
     'acts stay on the server',
   );
+  // 241: the Inbox item's key goes with it – the Inbox shows that item as the ping's row, not as a card too
+  assert.equal(by.approval.key, approval.key);
 });
 
 test('no duplicates: the same item polled again, or seen by a second host, is one ping', async () => {
@@ -213,6 +215,32 @@ test('a ping closes when its item leaves the Inbox, reopens when it comes back; 
   a.observe([approval, question]);
   assert.equal(a.get(P.pingIdOf(question.key)).state, 'dismissed');
   assert.equal(a.list({ openOnly: true }).pings.length, 1);
+});
+
+test('248: the same item back – its time stays when it only went missing, moves when it was asked again after closing', () => {
+  const dir = freshDir();
+  let t = Date.parse('2026-12-14T10:00:00Z');
+  const at = (ms) => new Date(ms).toISOString();
+  const a = P.createPings({ dir, host: 'app', summarize: null, now: () => t });
+  const it = { ...approval, since: at(t - 3600_000) };
+  a.observe([it]);
+  t += 60_000;
+  a.observe([]);
+  t += 60_000;
+  assert.equal(a.observe([it]).reopened.length, 1);
+  assert.equal(a.get(P.pingIdOf(it.key)).since, it.since);
+  a.observe([]);
+  t += 60_000;
+  assert.equal(a.observe([{ ...it, since: at(t) }]).reopened.length, 1);
+  assert.equal(a.get(P.pingIdOf(it.key)).since, at(t), 'the new wait, not the one before');
+  // e2: the same question back with its session after a restart of serve (kept) – as old as it was
+  const q = { ...it, type: 'question', key: 'question:pty-1:agy-1', since: at(t - 5 * 3600_000), question: { id: 'agy-1', questions: [{ question: 'Run it?', choices: ['Yes', 'No'] }] } };
+  a.observe([q]);
+  t += 60_000;
+  a.observe([]);
+  t += 10 * 60_000;
+  assert.equal(a.observe([{ ...q, since: at(t), question: { ...q.question, kept: true } }]).reopened.length, 1);
+  assert.equal(a.get(P.pingIdOf(q.key)).since, q.since, 'not the newest on the list');
 });
 
 test('a ping nobody has seen for a while is closed by any host (the host that made it stopped)', async () => {

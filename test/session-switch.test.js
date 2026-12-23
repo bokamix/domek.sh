@@ -317,6 +317,11 @@ test('064 sleep after /clear: it sleeps and wakes in the new conversation (--res
     delete process.env.CCS_TERMINAL_IDLE_MS;
   }
   assert.equal(r.ok, true, r.error);
+  // 247: a question that waits keeps it awake until everything is said – while /clear's hook starts the fake prints
+  // nothing (Claude Code shows its spinner), and on a busy machine that alone was longer than the idle limit. Asked
+  // before its first output, i.e. still within the grace of a silent start.
+  const { approvalKey } = await p.call('pty:messages', [], { id: r.id, since: 0 });
+  const hold = approve.createRequest(approvalKey, { tool: 'Bash', input: { command: 'ls' } });
   await until(() => p.text(r.id).includes('ARGV'), 8000, 'fake started');
   p.send({ t: 'pty:write', id: r.id, d: 'say one\r' });
   await until(() => p.text(r.id).includes('SAID one'), 8000, 'one');
@@ -324,6 +329,8 @@ test('064 sleep after /clear: it sleeps and wakes in the new conversation (--res
   const sid2 = (await until(() => p.text(r.id).match(/CLEARED ([0-9a-f-]{36})/), 8000, 'cleared'))[1];
   p.send({ t: 'pty:write', id: r.id, d: 'say two\r' });
   await until(() => p.text(r.id).includes('SAID two'), 8000, 'two');
+  assert.ok(!readRun(dir, r.runId).asleep, 'awake so far');
+  approve.finishRequest(approvalKey, hold.id, 'cancelled');
   const asleep = await until(() => readRun(dir, r.runId)?.asleep && readRun(dir, r.runId), 15000, 'asleep');
   assert.equal(asleep.sessionId, sid2, 'it sleeps in the conversation it was in');
   assert.equal(asleep.sessionIds.length, 2);

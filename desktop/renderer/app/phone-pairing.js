@@ -1,8 +1,8 @@
 // Phone & remote access pairing (QR, Tailscale), PWA Home Screen guide, ntfy, and Telegram notification channels.
 import { ctx } from './ctx.js';
-import { fill, h, humanError, I, skel, toast } from './helpers.js';
+import { busyBtn, fill, h, humanError, I, skel, toast } from './helpers.js';
 /**
- * Settings → Phone & Remote → ntfy – Inbox requests as pushes on the phone (ntfy app), approvals with Approve /
+ * Settings → Notifications → More channels → ntfy – Inbox requests as pushes on the phone (ntfy app), approvals with Approve /
  * Deny buttons that reach domek serve at the address set here (Tailscale). Saved in ~/.domek/config.json.
  */
 export function ntfySec() {
@@ -137,7 +137,7 @@ function channelLockOnPhone(box) {
   );
 }
 /**
- * Settings → Phone & Remote → Telegram – one bot of the user (token from @BotFather, kept on the server: only
+ * Settings → Notifications → More channels → Telegram – one bot of the user (token from @BotFather, kept on the server: only
  * "saved" comes back), paired with one Telegram account by a code (/start <code>); Inbox requests arrive with buttons.
  */
 export function telegramSec() {
@@ -177,7 +177,7 @@ export function telegramSec() {
           'div',
           { class: 'hs-row' },
           h('span', { class: 'tg-paired' }, `Paired with ${r.paired.name}`),
-          h('button', { class: 'btn ghost tiny tg-unpair', type: 'button', onclick: async () => show(await call(window.ccs.telegramUnpair)) }, 'Unpair'),
+          h('button', { class: 'btn ghost tiny tg-unpair', type: 'button', onclick: (ev) => busyBtn(ev.currentTarget, 'Unpairing…', async () => show(await call(window.ccs.telegramUnpair))) }, 'Unpair'),
         ),
       );
     } else if (r.pairing) {
@@ -198,7 +198,7 @@ export function telegramSec() {
         h(
           'div',
           { class: 'hs-row' },
-          h('button', { class: 'btn primary small tg-pair-btn', type: 'button', onclick: async () => show(await call(window.ccs.telegramPair)) }, 'Pair'),
+          h('button', { class: 'btn primary small tg-pair-btn', type: 'button', onclick: (ev) => busyBtn(ev.currentTarget, 'Pairing…', async () => show(await call(window.ccs.telegramPair))) }, 'Pair'),
           h('span', { class: 'hint' }, 'Not paired – nothing is sent yet.'),
         ),
       );

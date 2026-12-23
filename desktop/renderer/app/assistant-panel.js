@@ -1,42 +1,46 @@
 // 210 e2: the Assistant's panel – a column on the right of the window, in every view (projects, sessions, Inbox).
-// From the top: the pings (src/notify/pings.js – an agent wants something from you: a 1–2 sentence summary, quick
-// replies, your own answer, Go to chat, Dismiss; answered / closed ones folded and greyed), then the conversation with
-// the Assistant (168 – the same chat: its entries drawn by entryNodes, its drafts Send / Edit / Cancel from
-// assistant.js mounted above the field). The header: Open in tab and close. No memory between conversations
-// (removed – DECYZJE 2026-12-15): each day / a long conversation starts fresh.
+// 228 e2: from the top the **briefing** – what waits for you now, one numbered list of sentences: the open pings
+// (src/notify/pings.js – an agent wants something from you) and the sessions left alone (src/notify/stale.js – waiting
+// > 24 h, finished and idle > 2 days; their exact summary), one row per session, the newest first (248). A row: project, one
+// sentence, how long, and its actions as links (proposed answers, Approve / Deny, Reply – an own answer, Go to chat,
+// Close session – a second click confirms –, Remind me tomorrow, Dismiss). Nothing happens without a click (168).
+// Under it the conversation with the Assistant (168 – the same chat: its entries drawn by entryNodes, its drafts
+// Send / Edit / Cancel from assistant.js mounted above the field). An empty conversation: the briefing takes the
+// panel ("Start with <project>"); nothing waits → "Nothing waits for you" and example questions (227). A conversation
+// with entries: the briefing folds to one line over it (a click unfolds it). The history is the Inbox's (227).
+// The header: Open in tab and close. No memory between conversations (DECYZJE 2026-12-15).
 // A wide window only (> 900 px; the phone is e3). Open / width remembered per browser (zb.ap, zb.apW). ⌘J toggles it.
 // Opening it calls assistantOpen() – the daily reset of the conversation happens there (a thin separator after it).
 // A new ping while it is closed: a quiet toast at the right edge (no sound) and a dot with the count on its button.
 // Everything from the server goes into text nodes (h()), never innerHTML.
 // 210 e3 – a phone / a window ≤ 900 px: the same panel (the same nodes, the same rendering) as a sheet from the bottom
 // (body.ap-sheet-open, a layer of the back stack in phone-gestures.js), opened from a round ✨ bubble at the bottom
-// right with the count of open pings (above the tab bar / a session's field, hidden with the keyboard); a new ping
+// right with the count of the briefing (above the tab bar / a session's field, hidden with the keyboard); a new ping
 // with the sheet closed: a one-line "speech bubble" by it for a few seconds. A notification of an item with a ping
-// (091 / 092, #open/{…, ping}) → openPing(): the panel / sheet with that ping highlighted. Offline (153): the last
-// pings stay readable, their buttons off ("Offline").
+// (091 / 092, #open/{…, ping}) → openPing(): the panel / sheet with that row highlighted. Offline (153): the last
+// rows stay readable, their actions off ("Offline").
+// 230: the rows, their order and their actions come from briefing.js – shared with the ⌘D window (decisions.js).
 import { ctx } from './ctx.js';
-import { $, ctxNode, h, I, lsGet, lsSet, offline, toast } from './helpers.js';
-import { dragGrip, rpReclamp, rpVisible, toggleRp } from './right-panel.js';
+import { $, ctxNode, h, I, IS_MAC, lsGet, lsSet, offline, toast } from './helpers.js';
+import { dragGrip, rpReclamp, rpVisible } from './right-panel.js';
+import { bf, briefItems, briefSupported, goToItem, isHidden, loadBrief, offTitle, onBrief } from './briefing.js';
+import { briefList } from './brief-list.js';
 
 const AP_W = 360;
 const AP_MIN = 300;
 const AP_MAX = 640;
-const CLOSED_SHOWN = 8; // answered / dismissed pings kept (folded) under the open ones
 const WIDE = window.matchMedia('(min-width: 901px)');
-const KIND_TXT = { approval: 'Approval', question: 'Question', waiting: 'Waiting for you', input: 'Input requested' };
 const ASKS_TXT = { trust: 'Its agent asks whether you trust the Assistant’s folder (once).', approval: 'The Assistant asks for your permission.', question: 'The Assistant asks you something.' };
 const RESET_TXT = { daily: 'New day – fresh conversation', limit: 'Fresh conversation – the last one got long' };
+const WORDS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
 
 export const ap = {
   open: false,
   w: AP_W,
-  pings: [],
-  openN: 0,
-  loaded: false,
-  seen: new Set(), // ping ids known to this page (a new open one while the panel is closed → the toast)
-  busy: new Set(), // ping ids with a reply / dismiss on its way
-  texts: new Map(), // ping id → own answer being typed
-  nodes: new Map(), // ping id → { node, sig }
+  openN: 0, // rows of the briefing
+  list: /** @type {any} */ (null), // 241: its rows – brief-list.js, the same drawing as the Inbox's list
+  briefOpen: false, // the folded briefing (a conversation going on) unfolded
+  wasShown: false,
   chat: null, // { dir, id, entries, next, busy, sending, pending, timer, gen, openTools }
   needOpen: true, // assistantOpen() is due (each time the panel opens)
   opening: null,
@@ -49,22 +53,30 @@ export const ap = {
   hlOn: /** @type {string|null} */ (null), // the ping lit right now
   hlTimer: 0,
   bubbleTimer: 0,
-  offNode: /** @type {HTMLElement|null} */ (null), // the 'Offline' line over the pings
   offWas: false, // offline when last drawn
+  bf: /** @type {Record<string, HTMLElement>|null} */ (null), // the briefing's fixed parts
+  inDec: false, // 236: the conversation's nodes are in the ⌘D window (apChatTo)
+  decHead: /** @type {HTMLElement|null} */ (null), // 236: its line there
 };
 
-const supported = () => !!window.ccs?.assistantPings && !!window.ccs.assistantOpen && !!window.zbAssistant && !ctx.state.screenshot;
-/** The panel is on screen – a column of a wide window or the sheet of a narrow one. */
-export const apShown = () => supported() && (WIDE.matches ? ap.open : ap.sheet);
+const supported = briefSupported;
+/**
+ * The panel is on screen – the sheet of a narrow window. 236: a wide window has no column any more – the ⌘D window
+ * (decisions.js) holds the briefing and this conversation there (apChatTo); ⌘J, ✨ and the palette open it.
+ */
+export const apShown = () => supported() && !WIDE.matches && ap.sheet;
 /** 210 e3: the sheet (narrow window) is open – a layer of the phone's back stack. */
-export const apSheetOpen = () => apShown() && !WIDE.matches;
+export const apSheetOpen = () => apShown();
+/** 236: the conversation is on screen – in the sheet or in the ⌘D window. */
+export const apChatShown = () => apShown() || ap.inDec;
+/** 236: what leaves the conversation for another view (Open in tab, Go to chat): the sheet or the ⌘D window closes. */
+const leave = () => (ap.inDec ? ctx.closeModal() : closeSheet());
 /** Its width while shown as a column (the right panel and the left column leave it room); the sheet takes none. */
 export const apWidth = () => (apShown() && WIDE.matches ? ap.w : 0);
 const MAIN_MIN = 480; // Files + Assistant in a wide window: below this for the main area one of them goes
 /** 210 e3: the Files panel and this one together would leave the main area too little (rpW: the Files panel's width). */
 export const apCrowded = (rpW = rpVisible() ? $('rpanel').getBoundingClientRect().width : 0) =>
   window.innerWidth - ($('sidebar')?.getBoundingClientRect().width || 0) - rpW - Math.max(AP_MIN, ap.w) < MAIN_MIN;
-const offTitle = 'Offline – answer once the connection is back';
 // the main area keeps ≥ 440 px next to the left column and the Files panel (when open); a too narrow window → the minimum
 const rpW = () => (ctx.rpVisible?.() ? $('rpanel').getBoundingClientRect().width : 0);
 const maxW = () => Math.max(AP_MIN, Math.min(AP_MAX, window.innerWidth - ($('sidebar')?.getBoundingClientRect().width || 0) - rpW() - 440));
@@ -74,7 +86,6 @@ function setW(w, save = false) {
   if (save) lsSet('zb.apW', String(ap.w));
 }
 const who = (p) => [p.project || 'Inbox', p.session || p.agentName || 'session'].join(' · ');
-const pingTime = (p) => ctx.relTime?.(p.since || p.createdAt) || '';
 
 // ---------- open / close ----------
 export function applyAp() {
@@ -103,36 +114,34 @@ export function applyAp() {
     hideBubble();
     if (col) setW(ap.w);
     renderHead();
-    renderPings();
     renderConv();
+    renderBrief();
     ensureConv();
     pollConv();
-  } else {
+    if (!ap.wasShown) loadBrief(true); // the full look (a scan of the sessions, up to a few seconds) once per opening
+  } else if (!ap.inDec) {
     ap.needOpen = true;
     clearTimeout(ap.chat?.timer);
     window.zbAssistant?.mountPanel?.(null);
   }
+  ap.wasShown = show;
   if (!sheet) placeFab();
   requestAnimationFrame(() => ctx.termFitSoon?.(ctx.getTerm?.()));
 }
-/** ⌘J, ✨, the palette: a wide window toggles the column (remembered), a narrow one the sheet. */
+/**
+ * ⌘J, ✨, the palette: a narrow window toggles the sheet. 236: a wide one opens the ⌘D window with the focus in the
+ * Assistant's field (⌘J / ✨ again closes it); force false there: nothing (no column to hide – Files has its room).
+ */
 export function toggleAp(force) {
   if (!supported()) return;
   if (!WIDE.matches) {
     ap.sheet = force ?? !ap.sheet;
     if (!ap.sheet) $('apInput').blur();
-    return applyAp(); // no focus in the field: on a phone that would bring the keyboard over the pings
+    return applyAp(); // no focus in the field: on a phone that would bring the keyboard over the briefing
   }
-  const was = ap.open;
-  ap.open = force ?? !ap.open;
-  lsSet('zb.ap', ap.open ? '1' : '0');
-  // 210 e3: with the Files panel open the main area would get too narrow – the one opened last stays
-  if (ap.open && !was && rpVisible() && apCrowded()) {
-    toggleRp(false);
-    toast('Files panel hidden to make room for the Assistant', 'info');
-  }
-  applyAp();
-  if (ap.open) setTimeout(() => $('apInput')?.focus({ preventScroll: true }), 60);
+  if (force === false) return;
+  if (force) return ctx.showDecisions?.({ chat: true });
+  ctx.toggleDecisions?.({ chat: true });
 }
 /** 210 e3: the sheet goes when something takes its place (Go to chat, Open in tab). */
 const closeSheet = () => apSheetOpen() && toggleAp(false);
@@ -171,15 +180,15 @@ function useChat(dir, id, reset = null) {
     clearTimeout(ap.chat?.timer);
     ap.chat = { dir, id, entries: [], next: 0, busy: false, sending: false, pending: null, timer: 0, gen: 0, openTools: new Set(), loaded: false };
     $('apConv').zbSig = null;
-    if (apShown()) renderHead(); // 211: no ctx % of the previous conversation
+    if (apChatShown()) renderHead(); // 211: no ctx % of the previous conversation
   }
-  if (apShown()) window.zbAssistant.mountPanel?.($('apDrafts'), id);
+  if (apChatShown()) window.zbAssistant.mountPanel?.($('apDrafts'), id);
 }
 async function pollConv() {
   const c = ap.chat;
   if (!c) return;
   clearTimeout(c.timer);
-  if (!apShown() || document.hidden) return;
+  if (!apChatShown() || document.hidden) return;
   const gen = ++c.gen;
   let r;
   try {
@@ -208,44 +217,94 @@ async function pollConv() {
     }
     renderConv();
   }
-  if (apShown()) c.timer = setTimeout(pollConv, c.busy || c.sending ? 1000 : 5000);
+  if (apChatShown()) c.timer = setTimeout(pollConv, c.busy || c.sending ? 1000 : 5000);
 }
-/** 223 e2: an empty conversation – another agent for it. */
-function emptyPick() {
-  const btn = window.zbAssistant.pickButton?.('btn ghost tiny', true);
-  btn?.addEventListener('click', () => closeSheet());
-  return btn ? h('div', { class: 'asst-empty-agent' }, 'New conversations run on ', btn) : null;
+/** 223 e2: an empty conversation – another agent for it (227: by the field, not in the empty state). */
+function renderPick(show) {
+  const el = $('apAgent');
+  const btn = show ? window.zbAssistant.pickButton?.('btn ghost tiny ap-agent-pick', true) : null;
+  btn?.addEventListener('click', () => (ap.inDec ? null : closeSheet())); // its menu opens over the ⌘D window
+  el.replaceChildren(...(btn ? [h('span', { class: 'ap-agent-lbl' }, 'New conversations run on'), btn] : []));
+  el.classList.toggle('hidden', !btn);
 }
+/** 227: what to ask – a click puts the text in the field (sent only by you). The same examples as the Assistant's chat. */
+const EXAMPLES = ['What is going on in my sessions?', 'What did we decide about the login last week?', 'Tell the session in api to run the tests.'];
+function useExample(t) {
+  const ta = $('apInput');
+  ta.value = t;
+  ta.dispatchEvent(new Event('input', { bubbles: true }));
+  ta.focus();
+  ta.setSelectionRange?.(t.length, t.length);
+}
+/** Today's line over the briefing: "SUNDAY, 20 DEC · 11:20" (capitals from CSS). */
+function dateLine() {
+  const d = new Date();
+  const day = d.toLocaleDateString('en-GB', { weekday: 'long' });
+  const dm = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  return `${day}, ${dm} · ${d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`;
+}
+/** 228 e2: nothing waits – one sentence and the example questions of 227. */
+const emptyNode = () =>
+  h(
+    'div',
+    { class: 'ap-empty' },
+    h('div', { class: 'bf-date' }, dateLine()),
+    h('h2', { class: 'bf-h' }, 'Nothing waits for you.'),
+    h('div', { class: 'ap-empty-sub' }, 'Ask about any project – what is going on, a past session, a message to a session. Nothing is sent without your OK.'),
+    h('div', { class: 'ap-ex', role: 'group', 'aria-label': 'Example questions' }, EXAMPLES.map((t) => h('button', { type: 'button', class: 'ap-ex-btn', title: 'Put this in the field', onclick: () => useExample(t) }, t))),
+  );
+/** The conversation has something in it (the briefing folds over it). */
+const convBusy = () => !!(ap.chat && (ap.chat.entries.length || ap.chat.pending));
 function renderConv() {
   const el = $('apConv');
   const c = ap.chat;
-  const sig = JSON.stringify([c?.id, c?.next, c?.entries.length, c?.busy, c?.sending, c?.pending, c?.asks, c?.loaded, ap.reset, ap.convErr, !!ap.opening, offline(), window.zbAssistant._state().agent]);
-  if (el.zbSig === sig) return;
-  el.zbSig = sig;
-  const stick = !el.children.length || el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-  const nodes = [];
-  if (ap.reset) nodes.push(h('div', { class: 'chat-compact chat-newconv ap-reset', role: 'separator', title: 'The Assistant starts each day (or a long conversation) fresh' }, h('span', { class: 'cc-line', 'aria-hidden': 'true' }), h('span', { class: 'cc-label' }, RESET_TXT[ap.reset] || RESET_TXT.daily), h('span', { class: 'cc-line', 'aria-hidden': 'true' })));
-  if (ap.convErr) nodes.push(h('div', { class: 'chat-meta err ap-err' }, `The Assistant: ${ap.convErr}`, h('button', { type: 'button', class: 'btn ghost tiny', onclick: () => (ensureConv(), renderConv()) }, 'Try again')));
-  else if (!c || (!c.loaded && !c.entries.length)) nodes.push(h('div', { class: 'ap-hint dim' }, 'Opening the conversation…'));
-  else if (!c.entries.length && !c.pending) nodes.push(h('div', { class: 'ap-hint dim' }, 'Ask what is going on in your projects, find a past session, or have it write to a session – nothing is sent without your OK.', emptyPick()));
-  if (c) {
-    nodes.push(...ctx.entryNodes(c.entries, c.openTools, c.dir));
-    if (c.pending) nodes.push(h('div', { class: 'msg user pending' }, c.pending));
-    const wait = ctx.workingNode(c.entries.concat(c.pending ? [{ role: 'user' }] : []), c.busy || c.sending, 'Assistant');
-    if (wait && !c.asks) nodes.push(wait);
-    if (c.asks) nodes.push(h('div', { class: 'ap-hint ap-asks' }, ASKS_TXT[c.asks], ' ', h('button', { type: 'button', class: 'btn ghost tiny', onclick: () => (closeSheet(), ctx.openAssistant?.({ chatId: c.id })) }, 'Open the conversation')));
+  const dec = ap.inDec; // 236: in the ⌘D window – its list says what waits; here only the conversation
+  const waits = !dec && briefItems().length > 0;
+  const sig = JSON.stringify([c?.id, c?.next, c?.entries.length, c?.busy, c?.sending, c?.pending, c?.asks, c?.loaded, ap.reset, ap.convErr, !!ap.opening, offline(), window.zbAssistant._state().agent, waits, dec]);
+  if (el.zbSig !== sig) {
+    el.zbSig = sig;
+    const stick = !el.children.length || el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    const nodes = [];
+    if (ap.reset) nodes.push(h('div', { class: 'chat-compact chat-newconv ap-reset', role: 'separator', title: 'The Assistant starts each day (or a long conversation) fresh' }, h('span', { class: 'cc-line', 'aria-hidden': 'true' }), h('span', { class: 'cc-label' }, RESET_TXT[ap.reset] || RESET_TXT.daily), h('span', { class: 'cc-line', 'aria-hidden': 'true' })));
+    if (ap.convErr) nodes.push(h('div', { class: 'chat-meta err ap-err' }, `The Assistant: ${ap.convErr}`, h('button', { type: 'button', class: 'btn ghost tiny', onclick: () => (ensureConv(), renderConv()) }, 'Try again')));
+    else if (dec ? !!ap.opening && !c?.entries.length : (!c || (!c.loaded && !c.entries.length)) && !waits) nodes.push(h('div', { class: 'ap-hint dim' }, 'Opening the conversation…'));
+    const empty = !ap.convErr && !!c?.loaded && !c.entries.length && !c.pending;
+    // 236: the ⌘D window – no conversation yet (it opens with the first focus on the field) or an empty one: one line
+    if (dec && !ap.convErr && !ap.opening && (!c || empty)) nodes.push(decEmptyNode());
+    else if (empty && !waits) nodes.push(emptyNode());
+    if (c) {
+      nodes.push(...ctx.entryNodes(c.entries, c.openTools, c.dir));
+      if (c.pending) nodes.push(h('div', { class: 'msg user pending' }, c.pending));
+      const wait = ctx.workingNode(c.entries.concat(c.pending ? [{ role: 'user' }] : []), c.busy || c.sending, 'Assistant');
+      if (wait && !c.asks) nodes.push(wait);
+      if (c.asks) nodes.push(h('div', { class: 'ap-hint ap-asks' }, ASKS_TXT[c.asks], ' ', h('button', { type: 'button', class: 'btn ghost tiny', onclick: () => (leave(), ctx.openAssistant?.({ chatId: c.id })) }, 'Open the conversation')));
+    }
+    el.replaceChildren(...nodes);
+    renderPick(empty && !dec);
+    if (stick) el.scrollTop = el.scrollHeight;
+    $('apSend').disabled = (!c && !dec) || !!ap.convErr || offline();
+    $('apInput').placeholder = offline() ? 'Offline' : dec ? 'Ask the Assistant about any project…' : waits && !convBusy() ? 'Ask about any of these…' : 'Ask the Assistant…';
   }
-  el.replaceChildren(...nodes);
-  if (stick) el.scrollTop = el.scrollHeight;
-  $('apSend').disabled = !c || !!ap.convErr || offline();
-  $('apInput').placeholder = offline() ? 'Offline' : 'Ask the Assistant…';
+  if (!dec) renderBrief(); // folds / unfolds with the conversation
 }
+/** 236: the ⌘D window's empty conversation – one quiet line with the example questions (a click: into the field). */
+const decEmptyNode = () =>
+  h(
+    'div',
+    { class: 'dec-chat-empty' },
+    h('span', { class: 'dim' }, 'Ask about any project – nothing is sent to a session without your OK. Try: '),
+    ...EXAMPLES.flatMap((t, i) => [i ? h('span', { class: 'dim' }, ' · ') : null, h('button', { type: 'button', class: 'linkish dec-ex', title: 'Put this in the field', onclick: () => useExample(t) }, t)]),
+  );
 async function sendConv(e) {
   e?.preventDefault();
-  const c = ap.chat;
   const ta = $('apInput');
   const text = ta.value.trim();
-  if (!text || !c) return;
+  if (!text) return;
+  // 236: the ⌘D window opens the conversation with the field's first focus – a quick Enter waits for it
+  if (ap.inDec && !ap.chat) ensureConv();
+  if (ap.opening) await ap.opening;
+  const c = ap.chat;
+  if (!c) return;
   if (offline()) return toast(offTitle, 'warn');
   if (c.sending) return;
   if (c.busy) return toast('The Assistant is still answering – send when it is done', 'info');
@@ -292,7 +351,9 @@ function grow() {
 // ---------- the header ----------
 /** The agent of the conversation shown (the left column's list knows it). */
 const chatAgent = () => (ctx.state.act?.assistant?.chats || []).find((c) => c.runId === ap.chat?.id)?.agent || null;
+const waitsTxt = (n) => `${n} thing${n === 1 ? '' : 's'} wait${n === 1 ? 's' : ''} for you`;
 function renderHead() {
+  if (ap.inDec) return renderDecHead();
   const el = $('apHead');
   const n = ap.openN;
   const nodes = [
@@ -300,42 +361,162 @@ function renderHead() {
     h('span', { class: 'ap-title' }, 'Assistant'),
     ctx.asstAgentTag?.(chatAgent()), // 223 e2
     ctxNode(ap.chat?.context), // 211: how full its context is
-    n ? h('span', { class: 'ap-count', title: `${n} agent${n === 1 ? '' : 's'} want${n === 1 ? 's' : ''} something from you` }, `${n} waiting`) : null,
+    n ? h('span', { class: 'ap-count', title: waitsTxt(n) }, `${n} waiting`) : null,
     h('span', { class: 'spacer' }),
     h('button', { type: 'button', class: 'btn ghost icon ap-tab-btn', title: 'Open the conversation in a tab', 'aria-label': 'Open the conversation in a tab', onclick: () => (closeSheet(), ctx.openAssistant?.(ap.chat ? { chatId: ap.chat.id } : {})) }, I('external', 14)),
     h('button', { type: 'button', class: 'btn ghost icon ap-close', title: WIDE.matches ? 'Hide the panel (⌘J)' : 'Close', 'aria-label': 'Hide the Assistant panel', onclick: () => toggleAp(false) }, I('close', 14)),
   ];
   el.replaceChildren(...nodes.filter(Boolean));
 }
-// ---------- the pings ----------
-async function loadPings() {
-  if (!supported()) return;
-  let r;
-  try {
-    r = await window.ccs.assistantPings({ limit: 40 });
-  } catch {
+
+// ---------- 236: the conversation in the ⌘D window (a wide window) ----------
+/** Its line over the conversation: "Assistant", its agent, how full its context is, Open in tab. */
+function renderDecHead() {
+  const el = ap.decHead;
+  if (!el) return;
+  el.replaceChildren(
+    ...[
+      h('span', { class: 'dec-chat-t' }, 'Assistant'),
+      ctx.asstAgentTag?.(chatAgent()),
+      ctxNode(ap.chat?.context),
+      h('span', { class: 'spacer' }),
+      h('button', { type: 'button', class: 'btn ghost icon tiny', title: 'Open the conversation in a tab', 'aria-label': 'Open the conversation in a tab', onclick: () => (leave(), ctx.openAssistant?.(ap.chat ? { chatId: ap.chat.id } : {})) }, I('external', 14)),
+    ].filter(Boolean),
+  );
+}
+const CHAT_IDS = ['apConv', 'apDrafts', 'apAgent', 'apForm'];
+const chatHome = CHAT_IDS.map((id) => [$(id), $(id).parentNode, $(id).nextSibling]); // where they go back to
+/**
+ * The ⌘D window lends a place to the conversation (host) – the same nodes as the sheet's, so the same chat, drafts,
+ * field, its text and retry; null: they go back (decisions.js calls it as the window closes, before it is emptied).
+ * The conversation itself (assistantOpen – its daily reset, a live session) opens with the field's first focus.
+ */
+export function apChatTo(host) {
+  if (host) {
+    ap.inDec = true;
+    hideToast(); // what it announced is in the window now (and it would lie over its close button)
+    ap.decHead = h('div', { class: 'dec-chat-h' });
+    host.append(ap.decHead, ...CHAT_IDS.map((id) => $(id)));
+    $('apAgent').classList.add('hidden');
+    const id = window.zbAssistant?.chatId?.();
+    const dir = window.zbAssistant?.dir?.();
+    if (!ap.chat && id && dir) useChat(dir, id);
+    else if (ap.chat) window.zbAssistant.mountPanel?.($('apDrafts'), ap.chat.id);
+    $('apConv').zbSig = null;
+    renderDecHead();
+    renderConv();
+    grow();
+    pollConv();
     return;
   }
-  if (!r?.ok) return;
-  const pings = Array.isArray(r.pings) ? r.pings : [];
-  const fresh = pings.filter((p) => p.state === 'open' && !ap.seen.has(p.id));
-  for (const p of pings) ap.seen.add(p.id);
-  const first = !ap.loaded;
-  ap.loaded = true;
-  ap.pings = pings;
-  ap.openN = typeof r.open === 'number' ? r.open : pings.filter((p) => p.state === 'open').length;
-  paintBadge();
-  if (!first && fresh.length && !apShown()) (WIDE.matches ? showToast : showBubble)(fresh[0], fresh.length);
-  if (apShown()) (renderHead(), renderPings());
+  if (!ap.inDec) return;
+  ap.inDec = false;
+  ap.decHead = null;
+  for (const [el, par, next] of [...chatHome].reverse()) par.insertBefore(el, next && next.parentNode === par ? next : null);
+  $('apConv').zbSig = null;
+  if (!apShown()) {
+    ap.needOpen = true; // the next opening: assistantOpen() again (its daily reset)
+    clearTimeout(ap.chat?.timer);
+    window.zbAssistant?.mountPanel?.(null);
+  } else renderConv();
 }
+
+// ---------- 228 e2: the briefing – pings and sessions left alone, one row per session (230: briefing.js) ----------
+// 241: its rows are brief-list.js – the same drawing as the top of the Inbox
+/** The briefing's fixed parts – made once, so a row being typed in never leaves the page. */
+function bfParts() {
+  if (ap.bf) return ap.bf;
+  const line = h('button', { type: 'button', class: 'bf-line', 'aria-expanded': 'false', onclick: () => ((ap.briefOpen = !ap.briefOpen), renderBrief()) });
+  ap.list = briefList({ goTo, changed: () => renderBrief() });
+  ap.bf = {
+    line,
+    date: h('div', { class: 'bf-date' }),
+    head: h('h2', { class: 'bf-h' }),
+    list: ap.list.el,
+    others: h('p', { class: 'bf-others' }),
+    start: ap.list.watch(h('button', { type: 'button', class: 'btn primary bf-start' })),
+  };
+  $('apBrief').replaceChildren(ap.bf.line, ap.bf.date, ap.bf.head, ap.bf.list, ap.bf.others, ap.bf.start);
+  return ap.bf;
+}
+function renderBrief() {
+  const el = $('apBrief');
+  const b = bfParts();
+  const items = ap.list.render(briefItems()); // the rows drawn (248: a new one may wait while the list is held); 153: offline – they stay, their actions off
+  const n = items.length;
+  // a conversation going on: one line over it – unless an answer is being typed in a row
+  if (convBusy() && ap.list.typing(items)) ap.briefOpen = true;
+  const mode = !n ? 'none' : !convBusy() ? 'full' : ap.briefOpen ? 'open' : 'line';
+  el.classList.toggle('hidden', mode === 'none');
+  el.dataset.mode = mode;
+  el.parentElement.classList.toggle('brief-full', mode === 'full');
+  if (mode === 'none') return;
+  b.line.classList.toggle('hidden', mode === 'full');
+  b.line.setAttribute('aria-expanded', String(mode === 'open'));
+  b.line.replaceChildren(I(mode === 'open' ? 'chevron-down' : 'chevron-right', 14), h('span', {}, waitsTxt(n)));
+  b.date.classList.toggle('hidden', mode !== 'full');
+  b.date.textContent = dateLine();
+  b.head.classList.toggle('hidden', mode !== 'full');
+  b.head.textContent = n === 1 ? 'One thing waits for you.' : `${WORDS[n] || n} things wait for you. The newest is on top.`;
+  const fold = mode === 'line';
+  b.list.classList.toggle('hidden', fold);
+  const dirs = new Set(items.map((it) => it.dir).filter(Boolean));
+  const other = (ctx.state.snap?.projects || []).filter((p) => !p.pending && !dirs.has(p.dir)).length;
+  b.others.textContent = other === 1 ? 'The other project needs nothing from you.' : `The other ${other} projects need nothing from you.`;
+  b.others.classList.toggle('hidden', fold || !other);
+  b.start.textContent = `Start with ${items[0].project || 'the newest'}`;
+  b.start.title = 'Open the session at the top of the list – the newest one waiting for you';
+  b.start.onclick = () => goTo(items[0]);
+  b.start.classList.toggle('hidden', fold);
+  if (ap.hl && !items.some((it) => it.ping?.id === ap.hl)) ap.hl = null; // closed meanwhile: nothing to light
+  if (ap.hl || ap.hlOn) flashPing();
+}
+/**
+ * 210 e3: the ping opened from a notification / the speech bubble – scrolled to once and lit for a few seconds (also
+ * on a row drawn anew meanwhile – its summary from the model arriving).
+ */
+function flashPing() {
+  const box = $('apBrief');
+  if (ap.hl) {
+    const el = box.querySelector(`[data-ping="${CSS.escape(ap.hl)}"]`);
+    if (!el) return;
+    if (box.dataset.mode === 'line') {
+      ap.briefOpen = true;
+      return renderBrief();
+    }
+    ap.hlOn = ap.hl;
+    ap.hl = null;
+    requestAnimationFrame(() => el.scrollIntoView({ block: 'nearest' }));
+    clearTimeout(ap.hlTimer);
+    ap.hlTimer = setTimeout(() => ((ap.hlOn = null), flashPing()), 4000);
+  }
+  for (const o of box.querySelectorAll('[data-key]')) o.classList.toggle('ap-hl', !!ap.hlOn && o.getAttribute('data-ping') === ap.hlOn);
+}
+function goTo(it) {
+  closeSheet();
+  goToItem(it);
+}
+
+// ---------- loading and acting (briefing.js) → this panel ----------
+onBrief((ev) => {
+  // an action done (here or in the ⌘D window) and its row gone: its own answer and its field go with it
+  if (ev.type === 'act' && ev.r && (ev.r.ok || ev.r.gone) && !briefItems().some((it) => it.key === ev.key)) ap.list?.forget(ev.key);
+  ap.openN = briefItems().length;
+  paintBadge();
+  if (ev.type === 'act' && !ev.r) return renderBrief(); // on its way: the row says "Sending…"
+  if (ev.type === 'load' && !ev.first && ev.fresh?.length && !apShown() && !ctx.decisionsOpen?.()) (WIDE.matches ? showToast : showBubble)(ev.fresh[0], ev.fresh.length);
+  if (apShown()) (renderHead(), renderConv());
+  else if (ap.inDec) renderConv();
+});
 function paintBadge() {
   const b = $('apBadge');
   const n = ap.openN;
   const on = n > 0 && !apShown();
   b.classList.toggle('hidden', !on);
   b.textContent = on ? String(n > 9 ? '9+' : n) : '';
-  const t = n ? `Assistant – ${n} agent${n === 1 ? '' : 's'} want${n === 1 ? 's' : ''} something from you` : 'Assistant';
-  $('apBtn').title = `${t} (⌘J)`;
+  const t = n ? `Assistant – ${waitsTxt(n)}` : 'Assistant';
+  // 236: a wide window – the button opens the ⌘D window (decisions and the Assistant's chat)
+  $('apBtn').title = WIDE.matches ? `${n ? `${waitsTxt(n)} – decisions` : 'Decisions'} and the Assistant (${IS_MAC ? '⌘D' : 'Alt+D'})` : `${t} (⌘J)`;
   // 210 e3: the phone's bubble – the same count
   const f = $('apFabN');
   f.classList.toggle('hidden', !n);
@@ -343,142 +524,14 @@ function paintBadge() {
   $('apFab').title = t;
   $('apFab').setAttribute('aria-label', t);
 }
-const byTime = (a, b) => String(b.since || b.createdAt).localeCompare(String(a.since || a.createdAt));
-function renderPings() {
-  const el = $('apPings');
-  const open = ap.pings.filter((p) => p.state === 'open').sort(byTime);
-  const closed = ap.pings
-    .filter((p) => p.state !== 'open')
-    .sort((a, b) => String(b.closedAt || b.createdAt).localeCompare(String(a.closedAt || a.createdAt)))
-    .slice(0, CLOSED_SHOWN);
-  const nodes = open.map(pingNode);
-  // 153: offline – the last pings stay, their buttons are off; one line says why (the same node while it lasts)
-  if (offline() && nodes.length) nodes.unshift((ap.offNode ||= h('div', { class: 'ap-off', role: 'status' }, I('warning', 13), 'Offline – the last pings; answer once the connection is back')));
-  if (closed.length) nodes.push(h('div', { class: 'ap-earlier dim' }, 'Earlier'), ...closed.map(pingNode));
-  const same = nodes.length === el.children.length && nodes.every((n, i) => el.children[i] === n);
-  if (!same) {
-    const a = document.activeElement;
-    const sel = a && el.contains(a) && 'selectionStart' in a ? [a.selectionStart, a.selectionEnd] : null;
-    el.replaceChildren(...nodes);
-    if (sel && a.isConnected) (a.focus({ preventScroll: true }), a.setSelectionRange?.(...sel));
-  }
-  el.classList.toggle('hidden', !nodes.length);
-  for (const id of [...ap.nodes.keys()]) if (!ap.pings.some((p) => p.id === id)) ap.nodes.delete(id);
-  if (ap.hl || ap.hlOn) flashPing();
-}
-/**
- * 210 e3: the ping opened from a notification / the speech bubble – scrolled to once and lit for a few seconds (also
- * on a node drawn anew meanwhile – its summary from the model arriving).
- */
-function flashPing() {
-  if (ap.hl) {
-    const el = $('apPings').querySelector(`[data-ping="${CSS.escape(ap.hl)}"]`);
-    if (!el) return;
-    ap.hlOn = ap.hl;
-    ap.hl = null;
-    requestAnimationFrame(() => el.scrollIntoView({ block: 'nearest' }));
-    clearTimeout(ap.hlTimer);
-    ap.hlTimer = setTimeout(() => ((ap.hlOn = null), flashPing()), 4000);
-  }
-  for (const o of $('apPings').querySelectorAll('[data-ping]')) o.classList.toggle('ap-hl', o.getAttribute('data-ping') === ap.hlOn);
-}
-function pingNode(p) {
-  const old = ap.nodes.get(p.id);
-  const sig = JSON.stringify([p.state, p.closedBy, p.answer, p.summary?.text, p.replies, p.freeText, ap.busy.has(p.id), pingTime(p), offline()]);
-  const typing = old?.node.isConnected && document.activeElement?.matches?.('.ap-own-in') && old.node.contains(document.activeElement) && p.state === 'open' && !ap.busy.has(p.id);
-  if (old && (old.sig === sig || typing)) return old.node;
-  const node = p.state === 'open' ? openPingNode(p) : closedPing(p);
-  ap.nodes.set(p.id, { node, sig });
-  return node;
-}
-function openPingNode(p) {
-  const off = offline(); // 153: readable, not answerable
-  const busy = ap.busy.has(p.id) || off;
-  const offT = off ? offTitle : null;
-  const replies = (p.replies || []).map((r) =>
-    h('button', { type: 'button', class: `btn small ap-reply${r.suggested ? ' sug' : ''}`, disabled: busy, title: offT || (r.suggested ? 'Proposed by the Assistant – sent to the session as is' : 'Sent to the session at once'), onclick: () => reply(p, { choice: r.id }) }, r.suggested ? I('sparkle', 11) : null, r.label),
-  );
-  let own = null;
-  if (p.freeText) {
-    const send = () => {
-      const t = (ap.texts.get(p.id) || '').trim();
-      if (t) reply(p, { text: t });
-    };
-    const inp = h('input', { type: 'text', class: 'ap-own-in', placeholder: off ? 'Offline' : 'Your own answer…', title: offT, 'aria-label': `Your own answer to ${who(p)}`, value: ap.texts.get(p.id) || '', disabled: busy, oninput: (e) => ap.texts.set(p.id, e.target.value), onkeydown: (e) => (e.key === 'Enter' && !e.isComposing ? (e.preventDefault(), send()) : null) });
-    own = h('div', { class: 'ap-own' }, inp, h('button', { type: 'button', class: 'btn ghost icon', title: offT || 'Send this answer to the session', 'aria-label': 'Send', disabled: busy, onclick: send }, I('arrow-up', 14)));
-  }
-  return h(
-    'article',
-    { class: `ap-ping ap-k-${p.kind}${busy && !off ? ' busy' : ''}${off ? ' off' : ''}`, 'data-ping': p.id, 'aria-label': `${who(p)} wants something from you` },
-    h('div', { class: 'ap-p-meta' }, h('span', { class: 'ap-kind' }, KIND_TXT[p.kind] || 'Needs you'), h('span', { class: 'dim', title: ctx.fullDate?.(p.since) || '' }, pingTime(p)), busy && !off ? h('span', { class: 'ap-sending dim' }, 'sending…') : null),
-    h('div', { class: 'ap-p-lead' }, h('b', {}, who(p)), ' wants something from you'),
-    h('div', { class: `ap-p-sum${p.summary?.state === 'pending' ? ' pending' : ''}` }, p.summary?.text || p.what || ''),
-    replies.length ? h('div', { class: 'ap-replies' }, replies) : null,
-    own,
-    h('div', { class: 'ap-p-acts' }, h('button', { type: 'button', class: 'btn ghost tiny ap-go', onclick: () => goTo(p) }, 'Go to chat', I('chevron-right', 12)), h('span', { class: 'spacer' }), h('button', { type: 'button', class: 'btn ghost tiny ap-dismiss', disabled: busy, title: offT || 'Hide this ping – the session still waits', onclick: () => dismiss(p) }, 'Dismiss')),
-  );
-}
-function closedPing(p) {
-  const st = p.state === 'dismissed' ? 'dismissed' : p.closedBy === 'elsewhere' ? 'answered elsewhere' : 'answered';
-  return h(
-    'div',
-    { class: `ap-ping ap-closed ap-st-${p.state}`, 'data-ping': p.id, title: p.summary?.text || p.what || '' },
-    I(p.state === 'dismissed' ? 'close' : 'check', 12),
-    h('span', { class: 'ap-c-who' }, who(p)),
-    h('span', { class: 'ap-c-st' }, st, p.answer && p.closedBy === 'panel' ? `: ${p.answer}` : ''),
-    h('button', { type: 'button', class: 'btn ghost tiny ap-c-go', title: 'Go to the chat', 'aria-label': `Go to ${who(p)}`, onclick: () => goTo(p) }, I('chevron-right', 12)),
-  );
-}
-function goTo(p) {
-  closeSheet();
-  ctx.openInboxTarget(p.target || { type: 'inbox' });
-}
-function replaceLocal(np) {
-  if (!np?.id) return;
-  const i = ap.pings.findIndex((x) => x.id === np.id);
-  if (i >= 0) ap.pings[i] = np;
-}
-async function reply(p, body) {
-  if (ap.busy.has(p.id)) return;
-  ap.busy.add(p.id);
-  renderPings();
-  let r;
-  try {
-    r = await window.ccs.assistantPingReply({ pingId: p.id, ...body });
-  } catch (e) {
-    r = { ok: false, error: e.message };
-  }
-  ap.busy.delete(p.id);
-  replaceLocal(r?.ping);
-  if (r?.gone) toast('Already answered or ended – nothing was sent', 'info');
-  else if (r?.ok) {
-    ap.texts.delete(p.id);
-    toast(`✓ Sent to ${who(p)}`, 'ok');
-  } else toast(`✗ ${r?.error || 'not sent'}`, 'err');
-  renderPings();
-  loadPings();
-}
-async function dismiss(p) {
-  if (ap.busy.has(p.id)) return;
-  ap.busy.add(p.id);
-  renderPings();
-  let r;
-  try {
-    r = await window.ccs.assistantPingDismiss(p.id);
-  } catch (e) {
-    r = { ok: false, error: e.message };
-  }
-  ap.busy.delete(p.id);
-  if (!r?.ok) toast(`✗ ${r?.error || 'could not dismiss'}`, 'err');
-  loadPings();
-}
+
 
 // ---------- the quiet toast (a new ping, the panel closed) ----------
 function showToast(p, n) {
   const el = $('apToast');
   const more = n > 1 ? h('span', { class: 'ap-t-more' }, `+${n - 1}`) : null;
   el.replaceChildren(
-    h('button', { type: 'button', class: 'ap-t-main', title: 'Open the Assistant panel', onclick: () => toggleAp(true) }, h('span', { class: 'ap-av', 'aria-hidden': 'true' }, I('sparkle', 13)), h('span', { class: 'ap-t-txt' }, h('b', {}, who(p)), ` – ${p.summary?.text || p.what || 'wants something from you'}`), more),
+    h('button', { type: 'button', class: 'ap-t-main', title: 'Open the decisions waiting for you', onclick: () => (hideToast(), ctx.showDecisions?.({ ping: p.id })) }, h('span', { class: 'ap-av', 'aria-hidden': 'true' }, I('sparkle', 13)), h('span', { class: 'ap-t-txt' }, h('b', {}, who(p)), ` – ${p.summary?.text || p.what || 'wants something from you'}`), more),
     h('button', { type: 'button', class: 'ap-t-x', title: 'Dismiss', 'aria-label': 'Dismiss', onclick: hideToast }, I('close', 12)),
   );
   el.classList.remove('hidden');
@@ -507,16 +560,17 @@ function hideBubble() {
   $('apBubble').classList.add('hidden');
 }
 /**
- * A notification of an Inbox item with a ping (#open/{…target, ping}): the panel / sheet with it highlighted while it
- * is open; answered, dismissed or unknown (no Assistant here) → its window, as before (openInboxTarget).
+ * A notification of an Inbox item with a ping (#open/{…target, ping}): the panel / sheet with its row highlighted while
+ * it is open; answered, dismissed or unknown (no Assistant here) → its window, as before (openInboxTarget).
  */
 export async function openPing(tg) {
   const { ping, ...target } = tg || {};
   if (supported() && typeof ping === 'string') {
-    if (!ap.loaded || !ap.pings.some((p) => p.id === ping)) await loadPings(); // a cold start from a push: none yet
-    if (ap.pings.some((p) => p.id === ping && p.state === 'open')) {
+    if (!bf.loaded || !bf.pings.some((p) => p.id === ping)) await loadBrief(); // a cold start from a push: none yet
+    if (bf.pings.some((p) => p.id === ping && p.state === 'open') && !isHidden(ping)) {
+      if (WIDE.matches) return ctx.showDecisions?.({ ping }); // 236: the ⌘D window with its item selected
       ap.hl = ping;
-      if (apShown()) renderPings();
+      if (apShown()) renderBrief();
       else toggleAp(true);
       return;
     }
@@ -589,10 +643,11 @@ window.addEventListener('resize', placeFab);
   const mo = new MutationObserver(() => {
     placeFab();
     if (document.body.classList.contains('drawer') && apSheetOpen()) toggleAp(false); // a swipe from the edge: the drawer wins
-    // 153: offline came or went – the pings' buttons and the field follow
+    // 153: offline came or went – the briefing's actions and the field follow
     if (ap.offWas !== offline()) {
       ap.offWas = offline();
-      if (apShown()) (renderPings(), renderConv(), renderHead());
+      if (apShown()) (renderConv(), renderHead());
+      else if (ap.inDec) renderConv();
     }
   });
   mo.observe(document.body, { attributes: true, attributeFilter: ['class', 'data-win'] });
@@ -607,31 +662,31 @@ window.addEventListener('resize', placeFab);
 
 // ---------- start ----------
 export function apInit() {
-  ap.open = lsGet('zb.ap') === '1';
+  ap.open = false; // 236: no column in a wide window any more (zb.ap of before is ignored)
   setW(lsGet('zb.apW') || AP_W);
-  // 210 e3: both side panels remembered open in a window too narrow for both – the Assistant (every view) stays
-  if (ap.open && supported() && WIDE.matches && rpVisible() && apCrowded()) toggleRp(false);
   applyAp();
   if (!supported()) return;
-  loadPings();
-  // the server's push ('assistant': a ping, a draft, the conversation) – the desktop app sends no kinds
+  loadBrief();
+  // the server's push ('assistant': a ping, a stale item, a draft, the conversation) – the desktop app sends no kinds
   window.ccs.onChanged?.((kinds) => {
     if (Array.isArray(kinds) && kinds.length && !kinds.includes('assistant')) return;
     clearTimeout(ap.deb);
     ap.deb = setTimeout(() => {
-      loadPings();
-      if (!apShown()) return;
+      loadBrief();
+      if (!apChatShown()) return;
       const cur = window.zbAssistant.chatId?.();
       if (cur && ap.chat && cur !== ap.chat.id) useChat(window.zbAssistant.dir(), cur); // a new conversation elsewhere
       pollConv();
     }, 250);
   });
-  setInterval(() => !document.hidden && loadPings(), 30000);
-  document.addEventListener('visibilitychange', () => !document.hidden && (loadPings(), pollConv()));
+  // every 30 s: what the server knows (it looks at the sessions itself every 10 minutes; a full look only on opening)
+  setInterval(() => !document.hidden && loadBrief(), 30000);
+  document.addEventListener('visibilitychange', () => !document.hidden && (loadBrief(), pollConv()));
 }
 $('apBtn').addEventListener('click', () => toggleAp());
 $('apForm').addEventListener('submit', sendConv);
 $('apInput').addEventListener('input', grow);
+$('apInput').addEventListener('focus', () => ap.inDec && ensureConv()); // 236: the ⌘D window – the conversation opens here
 $('apInput').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) sendConv(e);
 });

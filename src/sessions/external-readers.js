@@ -377,6 +377,22 @@ function hermesSession(dir, id) {
   });
 }
 
+/**
+ * 246: the times of a Hermes session's messages (and of its children's – sub-agents, a compressed continuation) since
+ * `sinceSec` – [{ session_id, role, timestamp, calls, asks }], never a text; null without a readable state.db.
+ */
+export function hermesWorkRows(id, sinceSec = 0) {
+  if (!HERMES_ID_RE.test(String(id || ''))) return null;
+  return withHermesDb((db) =>
+    db
+      .prepare(
+        `SELECT session_id, role, timestamp, COALESCE(tool_calls, '') NOT IN ('', '[]') AS calls, COALESCE(tool_calls, '') LIKE '%"clarify"%' AS asks
+         FROM messages WHERE timestamp >= ? AND session_id IN (SELECT id FROM sessions WHERE id = ? OR parent_session_id = ?) ORDER BY timestamp, id`,
+      )
+      .all(sinceSec, id, id),
+  );
+}
+
 /** Every folder Hermes worked in (top-level sessions with a message) with its newest activity – [{ dir, lastMs }]. */
 export function hermesFolders() {
   return (

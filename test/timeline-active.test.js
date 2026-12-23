@@ -1,7 +1,7 @@
-// 218: the Timeline's "Active" filter (desktop/renderer/timeline.js) – only what lives now, by the app's Active list
-// (one definition of "live") + external sessions flagged live; its counter, the empty state, a session opened long ago,
-// live ones first in "Now" before the limit of 4, no redraw while nothing changed. The page script runs in a vm with a
-// tiny stand-in for the DOM; no server, no agent.
+// 218 / 244 e2: what of the Timeline is live (desktop/renderer/timeline.js) – by the app's Active list (one definition of
+// "live") + external sessions flagged live – and the filters: All / Automations / Commits, no second list of sessions
+// (no Active / Conversations chips, no session rows under Now). The page script runs in a vm with a tiny stand-in for
+// the DOM; no server, no agent.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -63,11 +63,7 @@ function page({ act = null, now = null, entries = [], hasMore = false, projects 
     reduceMotion: () => true,
     busy: () => false,
     openSource: (dir, x) => st.opened.push(['source', dir, x.ref]),
-    openActive: (a) => st.opened.push(['active', a.runId || a.pty]),
     active: () => st.act,
-    unreadOf: () => false,
-    plainTitle: (t) => String(t || ''),
-    stateMark: (s) => `<${s}>`,
     withSig: (el) => el,
     patchKids: (root, kids) => (st.draws++, (root.kids = kids.flat(Infinity).filter(Boolean))),
   });
@@ -81,8 +77,7 @@ test('liveModel: the Active list is what counts – idle and sleeping too; a sta
   const { liveModel } = page().T;
   const act = { active: [term('s1'), term('s2', { state: 'sleeping' }), term('r1', { type: 'run', pty: null, state: 'working' }), term('r2', { type: 'run', pty: null, state: 'waiting' }), term('x', { dir: OTHER })] };
   const m = liveModel({ act, dir: DIR, sources: [{ dir: DIR, x: sess('ended', { live: true }) }, { dir: DIR, x: sess('s1', { live: true }) }] });
-  assert.deepEqual(J(m.sessions.map((x) => x.ref)), ['s1', 's2']);
-  assert.deepEqual(J(m.runs.map((x) => x.ref)), ['r1', 'r2']);
+  for (const id of ['s1', 's2', 'r1', 'r2']) assert.equal(m.has({ ref: id }, DIR), true, id);
   assert.equal(m.n, 4);
   assert.equal(m.has(sess('ended', { live: true }), DIR), false);
   assert.equal(m.has(sess('s1'), DIR), true);
@@ -107,71 +102,50 @@ test('liveModel: external sessions by their live flag, once, whichever list tell
   }
 });
 
-test('Active: an old open session and every live row (no limit of 4), the counter, entries with a live source only', async () => {
-  const act = { active: [term('old', { startedAt: ago(24 * 9), title: 'Open for days' }), ...[1, 2, 3, 4, 5].map((i) => term(`s${i}`)), term('run', { type: 'run', pty: null, title: 'Nightly', state: 'waiting' })] };
-  const en = (id, sessions) => ({ id, to: ago(30), from: ago(31), title: `Entry ${id}`, detail: { sessions, runs: [], commits: [{ hash: 'abc', subject: 'a commit' }] } });
-  const { st, T } = page({ act, entries: [en('with', [sess('s1'), sess('gone')]), en('without', [sess('gone2', { live: true })])], hasMore: true });
+const chips = (root) => root.all('tl-chip').filter((c) => !String(c.attrs.class).includes('tl-pchip')).map((c) => c.text.replace(/\d+$/, ''));
+const run = (ref, o = {}) => ({ ref, name: `R ${ref}`, outcome: 'done', at: ago(1), ...o });
+
+test('the filters: All / Automations / Commits – in a project and in the Inbox', async () => {
+  const projects = [{ dir: DIR, name: 'a', entries: 1 }, { dir: OTHER, name: 'b', entries: 1 }];
+  const { T } = page({ act: { active: [term('s1')] }, projects });
   const root = T.view({ dir: DIR, runs: [] });
+  const all = T.globalView();
   await tick();
-  assert.equal(chipOf(root, 'Active').text, 'Active7', 'the counter shows under All too');
-  chipOf(root, 'Active').attrs.onclick();
-  assert.equal(root.all('tl-active-row').length, 7);
-  assert.match(root.text, /7 active now/);
-  assert.match(root.text, /6 conversations · 1 automation run/);
-  assert.match(root.text, /Open for days/);
-  assert.match(root.text, /Nightlywaiting for you/);
-  assert.match(root.text, /Entry with/);
-  assert.doesNotMatch(root.text, /Entry without/);
-  assert.equal(root.all('tl-sentinel').length, 0, 'no paging through the whole journal');
-  root.all('tl-active-row')[0].attrs.onclick();
-  assert.deepEqual(st.opened, [['active', 'old']], 'opened as its row in the left column');
+  assert.deepEqual(J(chips(root)), ['All', 'Automations', 'Commits']);
+  assert.deepEqual(J(chips(all)), ['All', 'Automations', 'Commits']);
 });
 
-test('Active: nothing lives – it says so; a session that ends leaves the list and the counter; no redraw without a change', async () => {
-  const { st, T } = page({ act: { active: [term('s1'), term('s2')] }, now: { count: 1, counts: { sessions: 1 }, detail: { sessions: [sess('s1', { live: true })], runs: [], commits: [] } } });
+test('Now: conversations are counted, not listed; live runs come before the limit of 4', async () => {
+  const detail = { sessions: [sess('a'), sess('b')], runs: ['1', '2', '3', '4', '5', '6'].map((x) => run(x)), commits: [{ hash: 'abc', subject: 'a commit' }] };
+  const { T } = page({ act: { active: [term('6', { type: 'run', pty: null }), term('a')] }, now: { count: 9, counts: { sessions: 2, runs: 6, commits: 1 }, detail } });
+  const root = T.view({ dir: DIR, runs: [] });
+  await tick();
+  assert.match(root.text, /2 conversations · 6 runs · 1 commit/);
+  assert.equal(root.all('tl-sess').length, 0);
+  assert.deepEqual(root.all('tl-run').map((r) => r.all('tl-row-title')[0].text), ['R 6', 'R 1', 'R 2', 'R 3']);
+  assert.match(root.text, /\+2 more/);
+  assert.match(root.text, /a commit/);
+  chipOf(root, 'Commits').attrs.onclick();
+  assert.equal(root.all('tl-run').length, 0);
+  assert.match(root.text, /a commit/);
+});
+
+test('Now with conversations only: the node stays, without a list; an opened entry keeps its conversations, live ones marked', async () => {
+  const en = { id: 'e1', to: ago(30), from: ago(31), title: 'Entry', detail: { sessions: [sess('s1'), sess('gone', { live: true })], runs: [], commits: [] } };
+  const { st, T } = page({ act: { active: [term('s1')] }, entries: [en], now: { count: 1, counts: { sessions: 1 }, detail: { sessions: [sess('s1')], runs: [], commits: [] } } });
   const p = { dir: DIR, runs: [] };
   const root = T.view(p);
   await tick();
-  chipOf(root, 'Active').attrs.onclick();
+  assert.match(root.text, /Not written up yet/);
+  assert.equal(root.all('tl-now')[0].all('tl-detail').length, 0);
+  root.all('tl-entry')[0].all('tl-card')[0].attrs.onclick({ target: { closest: () => null } });
+  const titles = () => root.all('tl-sess').map((r) => r.all('tl-row-title')[0].text);
+  assert.deepEqual(titles(), ['S s1live', 'S gone']);
   const n = st.draws;
-  st.act = { active: [term('s1', { lastAt: ago(0) }), term('s2')] };
+  st.act = { active: [term('s1', { lastAt: ago(0) })] };
   T.view(p);
   assert.equal(st.draws, n, 'only its last activity moved – nothing is drawn');
-  st.act = { active: [term('s2')] };
-  T.view(p);
-  assert.equal(root.all('tl-active-row').length, 1);
-  assert.equal(chipOf(root, 'Active').text, 'Active1');
   st.act = { active: [] };
   T.view(p);
-  assert.equal(root.all('tl-active-row').length, 0);
-  assert.equal(chipOf(root, 'Active').text, 'Active0');
-  assert.match(root.text, /Nothing is active right now/);
-  assert.match(root.text, /No open sessions and no automations running in this project/);
-});
-
-test('All / Conversations: Now lists the live ones first, before its limit of 4', async () => {
-  const sessions = ['a', 'b', 'c', 'd', 'e', 'f'].map((x) => sess(x));
-  const { T } = page({ act: { active: [term('f'), term('e')] }, now: { count: 6, counts: { sessions: 6 }, detail: { sessions, runs: [], commits: [] } } });
-  const root = T.view({ dir: DIR, runs: [] });
-  await tick();
-  const titles = () => root.all('tl-sess').map((r) => r.all('tl-row-title')[0].text);
-  assert.deepEqual(titles(), ['S elive', 'S flive', 'S a', 'S b']);
-  assert.match(root.text, /\+2 more/);
-  chipOf(root, 'Conversations').attrs.onclick();
-  assert.deepEqual(titles(), ['S elive', 'S flive', 'S a', 'S b']);
-});
-
-test('Inbox: every project together with its label; a picked project narrows it', async () => {
-  const act = { active: [term('s1'), term('s2', { dir: OTHER, project: 'b' })] };
-  const projects = [{ dir: DIR, name: 'a', entries: 1 }, { dir: OTHER, name: 'b', entries: 1 }];
-  const { T } = page({ act, projects });
-  const root = T.globalView();
-  await tick();
-  chipOf(root, 'Active').attrs.onclick();
-  assert.match(root.text, /2 active now2 conversations in 2 projects/);
-  assert.deepEqual(root.all('tl-proj').map((x) => x.text), ['a', 'b']);
-  chipOf(root, 'Bb').attrs.onclick();
-  await tick();
-  assert.equal(root.all('tl-active-row').length, 1);
-  assert.equal(chipOf(root, 'Active').text, 'Active1');
+  assert.deepEqual(titles(), ['S s1', 'S gone'], 'ended – no badge');
 });

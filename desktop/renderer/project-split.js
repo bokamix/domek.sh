@@ -79,7 +79,7 @@
   root.zbProjSplit = { split, order, lastSeen, reason, seenFromActivity, ACTIVE_DAYS, WINDOW_MS, MIN_SHOWN };
 })(typeof window !== 'undefined' ? window : globalThis);
 
-// the "By project" sessions layout (the default; Settings → Appearance → Sessions layout, pref `sessionsLayout`)
+// the "By project" sessions layout (the only one since 240 e2)
 // – pure helpers, no DOM.
 // Lives in project-split.js so live-reload (068) ships it immediately to desktop & mobile without restarting serve.
 (function (root) {
@@ -211,7 +211,7 @@
   }
   /**
    * The rows the left column shows next to a window of `dir`, in the same order: under its project, or under the Inbox
-   * for the Assistant's folder (o.home). o.flat: the Classic layout – the flat Active list, only this project's rows.
+   * for the Assistant's folder (o.home).
    */
   function hopRows(act, dir, o = {}) {
     if (!act || !dir) return [];
@@ -219,8 +219,7 @@
       const { runs, chats } = homeRows(act);
       return [...runs, ...chats];
     }
-    const items = (act.active || []).filter((a) => a && !a.home && a.dir === dir);
-    return o.flat ? items : sessionsInOrder(items);
+    return sessionsInOrder((act.active || []).filter((a) => a && !a.home && a.dir === dir));
   }
   /** The row of the window on screen: by its tab key, else the same session under another row (its run id); -1 = none. */
   function hopIndex(rows, t, keyOf) {
@@ -674,5 +673,25 @@
     const inbox = dir ? ((o.inboxDirs || []).includes(dir) ? 1 : 0) : Math.max(0, Number(o.inboxCount) || 0);
     return { needs: needs.sort(byStart), working: working.sort(byStart), done: doneAll.slice(0, limit), doneMore: Math.max(0, doneAll.length - limit), inbox };
   }
-  root.zbPilot = { sections, liveSection };
+  /**
+   * 244: the rows of the project's Sessions card. o: { runs (its history rows), isSession(r), isLive(r), filter
+   * ('sessions' | 'scheduled' | 'all'), taskId (only this automation's runs), above (a phone: the run ids the sections on
+   * top show live; null = desktop), size (rows of the short list), more (rows added by "Show more") }.
+   * Desktop: live ("Live now") + rest. A phone: no live part – a live session is on top or, when the sections leave it
+   * out, first in rest, before the cut: never behind "Show more".
+   * Returns { live, rest (the rows to show), total, left (rows cut), cap, openAbove (an open session is on top – an
+   * automation's run going on is not one) }.
+   */
+  function sessionCard(o) {
+    const phone = !!o.above;
+    const sess = o.runs.filter((r) => o.isSession(r) && !r.headless);
+    const isAbove = (r) => phone && o.above.has(r.id);
+    const open = o.filter === 'scheduled' ? [] : sess.filter((r) => o.isLive(r) && !isAbove(r));
+    const older = o.runs.filter((r) => (o.isSession(r) ? o.filter !== 'scheduled' && !r.headless && !o.isLive(r) && !isAbove(r) : o.filter !== 'sessions' && (!o.taskId || r.scheduleId === o.taskId)));
+    // a phone's cut does not depend on the open ones: a session leaving the sections must not re-cut a scrolled list
+    const cap = (phone ? o.size : Math.max(3, o.size - open.length)) + (o.more || 0);
+    const cut = older.slice(0, cap);
+    return { live: phone ? [] : open, rest: phone ? [...open, ...cut] : cut, total: open.length + older.length, left: older.length - cut.length, cap, openAbove: sess.some(isAbove) };
+  }
+  root.zbPilot = { sections, liveSection, sessionCard };
 })(typeof window !== 'undefined' ? window : globalThis);

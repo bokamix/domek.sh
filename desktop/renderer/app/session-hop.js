@@ -12,7 +12,7 @@ function place() {
   if (!ctx.isPhone()) return null;
   const t = ctx.curTab();
   if (!['term', 'chat', 'run'].includes(t.type)) return null;
-  const rows = T.hopRows(ctx.state.act, t.dir, { home: ctx.homeDir(), flat: !ctx.isByProject() });
+  const rows = T.hopRows(ctx.state.act, t.dir, { home: ctx.homeDir() });
   const i = T.hopIndex(rows, t, keyOf);
   return i < 0 || rows.length < 2 ? null : { rows, i };
 }

@@ -208,7 +208,7 @@ test('the pickers grey a missing agent and lead to Agents (app.js)', () => {
   const app = readRendererApp(root);
   assert.match(app, /choice-\$\{it\.a\.id\}\$\{it\.a\.found \? '' : ' missing'\}/);
   assert.match(app, /it\.a\.found \? it\.go\(\) : (?:ctx\.)?agentsDlg\(\)/);
-  assert.match(app, /o\.disabled = miss && o\.value !== agent\.value/); // the automation form keeps a task's own agent
+  // (243: the automation form with its agent picker is gone – the chat keeps a task's own agent)
   assert.match(app, /agentMissing\(id\) && !\(m\.own && m\.agent === id\)/); // "⋯" → Main agent
   assert.match(app, /(?:ctx\.)?openTerm\(install \? 'agent-install' : 'agent-login', a\.id\)/);
 });

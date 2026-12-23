@@ -11,7 +11,6 @@
 // (persist) saves its sessions asleep when it stops and adopts them when it starts; sessionExpireDays asleep = the end
 // (071: default 0 = never – a session ends only when a person ends it).
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import * as data from '../appdata.js';
@@ -22,9 +21,12 @@ import vm from 'node:vm';
 import { createMessageTracker, settleOrphans } from './message-track.js';
 import { newMessageId, validMessageId, readMessage } from './message-log.js';
 import { writeKeySeen, writeKeyAdd, writeKeysDrop } from './write-keys.js';
-import { waitingState, replyWrites, inboxPollMs } from '../notify/inbox-wait.js';
+import { waitingState, replyWrites, inboxPollMs, askMaxAgeMs } from '../notify/inbox-wait.js';
+import { bgBusy } from '../bg/index.js';
+import { asksUser } from '../mcp/asks.js';
+import { createAsksModel, createBootGate } from '../notify/asks-model.js';
 import { hermesSessionMessages, liveHermesSession } from '../agents/hermes-live.js';
-import { envVar, envPair } from '../core/brand.js';
+import { envVar } from '../core/brand.js';
 import { cleanAgentEnv } from '../agents/agent-env.js';
 import { cliSessionTitle, launchEnv, noteSessionId, noteSessionChain, claudeTranscriptPath } from './session.js';
 
@@ -81,6 +83,8 @@ const ACTIVE_MS = 5000; // = WORKING_MS of live-watch / appdata: output closer t
 // 212: a claude turn silent this long is over (its spinner always prints) – only a backstop for a lost Stop in a quiet
 // TUI; one that keeps redrawing relies on idle_prompt (Notification) and Esc / Ctrl+C to end a turn without Stop
 const BUSY_SILENT_MS = 60_000;
+// 237: how often a quiet claude's transcript is looked at for background work (the session list polls every few s)
+const BG_LOOK_MS = 3000;
 const KILL_AFTER_MS = 4000; // SIGHUP first; SIGKILL when it is still there after this
 
 /** Keeps the last `max` characters, cut after a line end when one is near (never in the middle of a line). */
@@ -95,16 +99,16 @@ export function trimOutput(s, max = BUFFER_MAX) {
 
 /**
  * A set of PTY sessions on top of a node-pty module. Each session has viewers (attach/detach): every viewer gets
- * its output, exit and "returned"; any of them may write (the size = the last one that resized).
- * With spec.returnFile the session gets DOMEK_RETURN_FILE: when Claude touches it (entry saved), the PTY is
- * closed 3 s later – exactly like "Add with Claude" in the TUI – and onReturn() runs.
+ * its output and exit; any of them may write (the size = the last one that resized).
  * spec.exec = { file, args } runs that directly (the shell); otherwise argv goes through the user's login shell.
  */
 export const DEFAULT_MAX_PTYS = 24;
 export const DEFAULT_MAX_TRACKED_PTYS = 64;
 
-export function createTerminals(pty, { track = null, idleMs = terminalIdleMs, startGraceMs = START_GRACE_MS, hermesLook = (info) => hermesSessionMessages(info, 0), pollMs = inboxPollMs, maxSessions = null, redrawMs = REDRAW_MS } = {}) {
+export function createTerminals(pty, { track = null, idleMs = terminalIdleMs, startGraceMs = START_GRACE_MS, hermesLook = (info) => hermesSessionMessages(info, 0), bgLook = (info) => adapterOf('claude').live.bg?.(info) ?? null, bgLookMs = BG_LOOK_MS, pollMs = inboxPollMs, maxSessions = null, redrawMs = REDRAW_MS, asksModel = undefined } = {}) {
   const sessions = new Map(); // id -> session
+  // 237 e1b: the small model behind the heuristic (false = none; tests inject their own)
+  const asksM = asksModel === false ? null : asksModel || createAsksModel();
   const envLimit = Number(envVar('MAX_PTYS'));
   const maxActive = Number.isInteger(maxSessions) && maxSessions > 0 ? maxSessions : Number.isInteger(envLimit) && envLimit > 0 ? envLimit : DEFAULT_MAX_PTYS;
   const maxTracked = Math.max(maxActive, DEFAULT_MAX_TRACKED_PTYS);
@@ -118,7 +122,8 @@ export function createTerminals(pty, { track = null, idleMs = terminalIdleMs, st
     if (s.ended || !r?.ok || r.source !== 'hermes') return; // (the reader's source value: 'text' = state.db unreadable)
     const q = r.question && Array.isArray(r.question.questions) && r.question.questions.length ? { id: String(r.question.id), questions: r.question.questions } : null;
     // just answered from the Inbox: Hermes needs a moment to write the result – not the same card again meanwhile
-    if (q) q.since = s.question?.id === q.id ? s.question.since : new Date().toISOString();
+    // its own time in state.db when known: the same question found again after a restart is no new one (248)
+    if (q) q.since = s.question?.id === q.id ? s.question.since : new Date(r.question.at || Date.now()).toISOString();
     s.question = q && !(q.id === s.answeredQ && Date.now() - s.answeredAt < 15_000) ? q : null;
     const all = Array.isArray(r.entries) ? r.entries : [];
     const said = all.filter((e) => e.role === 'user' || e.role === 'assistant');
@@ -145,8 +150,36 @@ export function createTerminals(pty, { track = null, idleMs = terminalIdleMs, st
     if (r !== null) s.sessSig = sig;
   }
   /** The last ended turn of a session: Claude – its Stop hook's file; a watched agent – what its poll saw. */
-  const turnOf = (s) => (s.info.agent === 'claude' && s.info.approvals ? toTurn(readTurn(s.info.approvals)) : watcherOf(s)?.turn(s) || null);
+  const turnOf = (s) => (s.info.agent === 'claude' && s.info.approvals ? modelAsks(s, claudeTurn(s.info.approvals)) : watcherOf(s)?.turn(s) || null);
+  /**
+   * The last ended turn of a live claude – none while a newer one runs. 237: a turn that started without a prompt (a
+   * background agent's result, 212 – no UserPromptSubmit, so turn.json stays) shows only in prompt.json (its tool
+   * calls); its old question is not open any more – it is not "waiting for you" while the agent works.
+   */
+  const claudeTurn = (key) => {
+    const t = toTurn(readTurn(key));
+    if (!t) return null;
+    const p = Date.parse(readPrompt(key)?.at || '');
+    return p && p > t.at ? null : t;
+  };
   const toTurn = (t) => (t && Date.parse(t.at) ? { at: Date.parse(t.at), text: t.text } : null);
+  /**
+   * 237 e1b: a Claude turn the heuristic reads as "asks nothing" – the small model's answer (src/notify/asks-model.js,
+   * cached per text, one call per turn) may say it asks. Not for an answered turn or one of the Assistant's own
+   * terminals. Unknown yet → the heuristic decides (asks stays unset).
+   * 239: a turn older than askMaxAgeMs never goes to the model, and of the turns that ended before this host adopted
+   * their sessions (a restart) only the BOOT_CALLS newest do – the others use an answer cached before, if any.
+   */
+  const bootGate = createBootGate(() => [...sessions.values()].filter((x) => x.bootAt && !x.ended && x.info?.agent === 'claude' && x.info.approvals).map((x) => ({ id: x.id, bootAt: x.bootAt, turn: toTurn(readTurn(x.info.approvals)) })));
+  const modelAsks = (s, turn, now = Date.now()) => {
+    if (!turn || !asksM || !turn.text || (s.repliedAt || 0) >= turn.at || asksUser(turn.text)) return turn;
+    try {
+      if (isAssistantDir(s.meta?.cwd || '')) return turn;
+    } catch {}
+    const cachedOnly = now - turn.at >= askMaxAgeMs() || (s.bootAt > turn.at && !bootGate.allow(s.id, turn.at, now));
+    const m = asksM.lookup(turn.text, { cachedOnly });
+    return m?.asks ? { ...turn, asks: true, question: m.question || '' } : turn;
+  };
   /**
    * 212: whether a live claude runs a turn – from its hooks (prompt.json: UserPromptSubmit → Stop / idle_prompt), not
    * from its output: an idle claude keeps redrawing (its status line), which read as "working" for every session.
@@ -156,7 +189,26 @@ export function createTerminals(pty, { track = null, idleMs = terminalIdleMs, st
   const claudeBusy = (s, now = Date.now()) => {
     if (s.info?.agent !== 'claude' || !s.info.approvals || !s.proc || s.sleeping) return null;
     const at = Date.parse(readPrompt(s.info.approvals)?.at || '');
-    return !!at && at >= (s.claudeQuietAt || 0) && now - s.last < BUSY_SILENT_MS;
+    if (!!at && at >= (s.claudeQuietAt || 0) && now - s.last < BUSY_SILENT_MS) return true;
+    return claudeBgBusy(s, now);
+  };
+  /**
+   * 237: a live claude whose background sub-agent / command still runs is working – its Stop hook fired when the main
+   * agent ended its turn ("Waiting for 1 background agent to finish"), so prompt.json is gone and turn.json written.
+   * No silence backstop here: the agent's terminal is quiet while it waits; a hung task ends by src/bg's own staleness.
+   * Looked up at most every BG_LOOK_MS (its transcript is cached); the moment it ended (bgEndAt) restarts the Inbox clock.
+   */
+  const claudeBgBusy = (s, now = Date.now()) => {
+    if (s.info?.agent !== 'claude' || !s.info.approvals || !s.proc || s.sleeping || s.ended) return false;
+    if (s.bgLookAt && now - s.bgLookAt < bgLookMs) return !!s.bgBusy;
+    s.bgLookAt = now;
+    let busy = false;
+    try {
+      busy = bgBusy(bgLook(s.info));
+    } catch {}
+    if (s.bgBusy && !busy) s.bgEndAt = now;
+    s.bgBusy = busy;
+    return busy;
   };
   // a viewer from the local socket (`domek claude` / `domek attach` – a terminal window of the Mac) has no tabs to report:
   // while it is attached, the session counts as watched
@@ -164,7 +216,17 @@ export function createTerminals(pty, { track = null, idleMs = terminalIdleMs, st
   const waitingOf = (s, now = Date.now()) => {
     if (s.ended) return null;
     if (localViewer(s)) s.watchedAt = now;
-    return waitingState(turnOf(s), { watchedAt: s.watchedAt, repliedAt: s.repliedAt, now });
+    let turn = turnOf(s);
+    if (turn && s.info.agent === 'claude' && s.info.approvals) {
+      // 237: work in the background – the user is not asked yet; once it ended, the clock counts from that moment
+      // (a notice starts a new turn whose own Stop writes turn.json again)
+      // …nor while a turn runs: the turn of a notice may come without UserPromptSubmit (turn.json still the old one) –
+      // its first tool call (PreToolUse) writes prompt.json
+      if (claudeBusy(s, now)) return null;
+      // 239: not for a turn from before an adoption – its process (and its background work) ended with the old host
+      if (s.bgEndAt > turn.at && !(s.bootAt && turn.at < s.bootAt)) turn = { ...turn, at: s.bgEndAt };
+    }
+    return waitingState(turn, { watchedAt: s.watchedAt, repliedAt: s.repliedAt, now, bootAt: s.bootAt || 0 });
   };
 
   function broadcast(s, ch, ...args) {
@@ -224,7 +286,13 @@ export function createTerminals(pty, { track = null, idleMs = terminalIdleMs, st
       return null;
     }
     // built again when the transcript's command comes after the first look (the card shows the exact one)
-    if (s.question?.id !== q.id || s.question.agyCmd !== s.agyCmd) s.question = { ...agyQuestionView(q, { command: s.agyCmd, since: s.question?.id === q.id ? s.question.since : null }), agyCmd: s.agyCmd };
+    // 248: kept – on the screen of a session that slept (a restart of serve) and nobody typed in since: the question from
+    // before, not one asked now. Its id is a hash of the text, so only this tells the two apart (src/notify/pings.js)
+    if (s.question?.id !== q.id || s.question.agyCmd !== s.agyCmd) {
+      const same = s.question?.id === q.id;
+      const kept = same ? s.question.kept : !!s.sleptAt && Math.max(s.inAt || 0, s.repliedAt || 0, s.answeredAt || 0) < s.sleptAt;
+      s.question = { ...agyQuestionView(q, { command: s.agyCmd, since: same ? s.question.since : null }), agyCmd: s.agyCmd, ...(kept ? { kept: true } : {}) };
+    }
     return s.question;
   }
 
@@ -324,7 +392,6 @@ export function createTerminals(pty, { track = null, idleMs = terminalIdleMs, st
   function spawnProc(s, spec, { cols = s.cols, rows = s.rows } = {}) {
     const env = cleanAgentEnv(process.env, { TERM: 'xterm-256color', COLORTERM: 'truecolor' });
     delete env.ELECTRON_RUN_AS_NODE;
-    if (s.returnFile) Object.assign(env, envPair('RETURN_FILE', s.returnFile));
     Object.assign(env, launchEnv(s.meta?.dir, s.info.agent)); // 223
     const { file, args } = spec.exec || data.shellLaunch(spec.argv);
     let proc;
@@ -381,6 +448,8 @@ export function createTerminals(pty, { track = null, idleMs = terminalIdleMs, st
         // 064 (ustalenie 6): a session that waits for a permission answer or asks a question is never put to sleep
         // – its card stays in the Inbox; it is looked at again on the next tick
         if (s.respawn && (s.question || (s.info.approvals && pendingRequests(s.info.approvals).length))) return;
+        // 237: nor one whose sub-agent / command works in the background (sleep would kill it) – asked again next tick
+        if (claudeBgBusy(s)) return;
         s.idled = true;
         clearInterval(s.idleTimer);
         if (s.respawn) sleep(s.id);
@@ -397,37 +466,32 @@ export function createTerminals(pty, { track = null, idleMs = terminalIdleMs, st
     syncClaude(s); // the history entry gets every conversation before its hook files are removed (179)
     s.ended = true;
     s.sleeping = false;
-    clearInterval(s.poll);
     clearInterval(s.idleTimer);
     clearInterval(s.readyTick);
     clearTimeout(s.killTimer);
     clearTimeout(s.wakeTimer);
-    cleanupFile(s.returnFile);
     sessions.delete(s.id);
     track?.ended(s.id, s.info, why);
     pollAll();
     try {
       s.onExit?.({ exitCode, signal, idle, output: trimOutput(s.buf) });
     } catch {}
-    broadcast(s, 'pty:exit', s.id, { exitCode, signal, returned: s.returned, idle, idleMinutes: idle && s.idleLimit ? Math.round(s.idleLimit / 60_000) : null });
+    broadcast(s, 'pty:exit', s.id, { exitCode, signal, idle, idleMinutes: idle && s.idleLimit ? Math.round(s.idleLimit / 60_000) : null });
     s.viewers.clear();
   }
 
-  function openSession(spec, { cols, rows, onReturn, onExit, onConversation, onSessions, onSleep, onWake, respawn, seed = '', meta = {} } = {}) {
+  function openSession(spec, { cols, rows, onExit, onConversation, onSessions, onSleep, onWake, respawn, seed = '', meta = {} } = {}) {
     const activeCount = [...sessions.values()].filter((s) => !s.ended && !s.sleeping).length;
     if (activeCount >= maxActive) throw new Error(`too many open terminal sessions (limit ${maxActive}) – close an unused terminal first`);
     if (sessions.size >= maxTracked) throw new Error(`too many tracked terminal sessions (limit ${maxTracked}) – close an unused terminal first`);
     cols = dim(cols, 100);
     rows = dim(rows, 30);
     const id = `t${randomBytes(8).toString('hex')}`; // never reused: a page that kept an old id cannot hit a new PTY
-    const returnFile = spec.returnFile ? path.join(os.tmpdir(), `ccs-return-app-${process.pid}-${id}-${Date.now()}`) : null;
     // info: what the Messages view needs (never sent to the page): the agent and its session id, when known
     // (052: "antigravity" – New session / Continue / a run reopened with `agy --resume`; logPath: its --log-file)
     // (187 e2: "codex" too – before, an Open session of a Codex run was turned into a Claude PTY here)
     const agent = ptyAgent(spec.agent);
     const s = newSession(id, {
-      returnFile,
-      onReturn,
       onExit,
       // respawn() → the spec that wakes it (only sessions kept in the history): idle = asleep, not ended
       respawn: typeof respawn === 'function' ? respawn : null,
@@ -451,18 +515,6 @@ export function createTerminals(pty, { track = null, idleMs = terminalIdleMs, st
       throw e;
     }
     if (spec.holdInput) whenReady(s);
-    if (returnFile) {
-      s.poll = setInterval(() => {
-        if (s.returned || !fs.existsSync(returnFile)) return;
-        s.returned = true;
-        clearInterval(s.poll);
-        try {
-          onReturn?.();
-        } catch {}
-        broadcast(s, 'pty:returned', id);
-        setTimeout(() => kill(id), 3000); // let Claude finish printing the summary
-      }, 500);
-    }
     return { id, pid: s.proc.pid };
   }
 
@@ -470,9 +522,6 @@ export function createTerminals(pty, { track = null, idleMs = terminalIdleMs, st
     return {
       id,
       proc: null,
-      returnFile: null,
-      poll: null,
-      returned: false,
       viewers: new Map(),
       sizes: new Map(), // viewer -> { cols, rows } it asked for (the last viewer that types gets its size back)
       cols: 100,
@@ -523,6 +572,7 @@ export function createTerminals(pty, { track = null, idleMs = terminalIdleMs, st
       meta: { ...rec.meta, agent },
       sleeping: true,
       sleptAt: Date.now(),
+      bootAt: Date.now(), // 239: seen / answered lived in the old host's memory – older turns do not wait (waitingState)
       last: Number(rec.last) || Date.now(),
       actAt: Number(rec.last) || Date.now(),
       startedAt: Number(rec.startedAt) || Date.now(),
@@ -551,7 +601,6 @@ export function createTerminals(pty, { track = null, idleMs = terminalIdleMs, st
   }
 
   function stopProc(s) {
-    clearInterval(s.poll);
     const proc = s.proc;
     try {
       proc.kill('SIGHUP');
@@ -891,7 +940,7 @@ export function createTerminals(pty, { track = null, idleMs = terminalIdleMs, st
     const lastOf = (s, busy) => {
       if (busy !== false || s.info?.agent !== 'claude' || !s.info.approvals) return s.actAt;
       const ms = (t) => Date.parse(t?.at || '') || 0;
-      return Math.max(s.inAt || 0, s.startedAt || 0, ms(readTurn(s.info.approvals)), ms(readPrompt(s.info.approvals))) || s.actAt;
+      return Math.max(s.inAt || 0, s.startedAt || 0, ms(readTurn(s.info.approvals)), ms(readPrompt(s.info.approvals)), s.bgEndAt || 0) || s.actAt;
     };
     return [...sessions.values()]
       .filter((s) => !s.ended)
@@ -912,6 +961,18 @@ export function createTerminals(pty, { track = null, idleMs = terminalIdleMs, st
     s.beatAt = Date.now();
     s.watchedAt = Date.now();
     if (s.sleeping) wake(id);
+  }
+
+  /**
+   * 248: Mark as read – a finished turn that asks nothing counts as looked at, without opening it (a sleeping session
+   * stays asleep). A turn that asks waits for an answer, not for a look: nothing changes. → true when it did.
+   */
+  function markSeen(id) {
+    const s = sessions.get(id);
+    const w = s && waitingOf(s);
+    if (!w || w.asks) return false;
+    s.watchedAt = Date.now();
+    return true;
   }
 
   /**
@@ -1002,7 +1063,7 @@ export function createTerminals(pty, { track = null, idleMs = terminalIdleMs, st
     return s && !s.ended && s.proc && liveOf(s)?.screenQuestions ? agyAsk(s) : null;
   };
 
-  return { openSession, adopt, wake, sleep, sleepAll, attach, detach, attached, write, resize, kill, killAll, list, bySession, watch, reply, answer, agyQuestionOf, trustOf: (id) => sessions.has(id) && trustOpen(sessions.get(id)), has: (id) => sessions.has(id), info: (id) => sessions.get(id)?.info || null, meta: (id) => sessions.get(id)?.meta || null, tail: (id, max = 16384) => (sessions.has(id) ? sessions.get(id).buf.slice(-max) : null) }; // 071 tail: the raw end of its output (catch-up)
+  return { openSession, adopt, wake, sleep, sleepAll, attach, detach, attached, write, resize, kill, killAll, list, bySession, watch, markSeen, reply, answer, agyQuestionOf, trustOf: (id) => sessions.has(id) && trustOpen(sessions.get(id)), has: (id) => sessions.has(id), info: (id) => sessions.get(id)?.info || null, meta: (id) => sessions.get(id)?.meta || null, tail: (id, max = 16384) => (sessions.has(id) ? sessions.get(id).buf.slice(-max) : null) }; // 071 tail: the raw end of its output (catch-up)
 }
 
 let kitCache = null;
@@ -1213,12 +1274,11 @@ export function createTermHost(pty, hub, opts = {}) {
       if (a) return { ok: true, ...a, runId: ref, reused: true };
     }
     try {
-      // "New session" → Terminal (claude | hermes | shell), "Continue" from the history and (081) add / improve with
-      // Claude keep a history entry – our live session, writable from Messages on the phone; resuming a run's session does not
-      const helper = kind === 'add' || kind === 'improve';
+      // "New session" → Terminal (claude | hermes | shell) and "Continue" from the history keep a history entry – our
+      // live session, writable from Messages on the phone; resuming a run's session does not
       const own = asst && kind !== 'takeover' ? assistantPlan(kind, ref) : null;
       if (own?.first) extra = { ...extra, first: own.first };
-      const plan = own ? own.plan : kind === 'takeover' ? data.takeOverPlan(dir, ref) : kind === 'session' ? data.customSessionPlan(hub, dir, ref, extra.args || []) : kind === 'continue' ? data.continueSessionPlan(hub, dir, ref) : kind === 'external' ? data.externalSessionPlan(hub, dir, ref) : kind === 'branch' ? data.branchSessionPlan(hub, dir, ref) : helper ? data.helperSessionPlan(hub, dir, kind, ref) : null;
+      const plan = own ? own.plan : kind === 'takeover' ? data.takeOverPlan(dir, ref) : kind === 'session' ? data.customSessionPlan(hub, dir, ref, extra.args || []) : kind === 'continue' ? data.continueSessionPlan(hub, dir, ref) : kind === 'external' ? data.externalSessionPlan(hub, dir, ref) : kind === 'branch' ? data.branchSessionPlan(hub, dir, ref) : null;
       if (plan && extra.cwd) plan.cwd = plan.run.cwd = extra.cwd; // domek claude in a subfolder of the project
       // `domek claude` / `domek hermes` – "Terminal · <folder> · 14:32", not "Custom session · Claude Code"
       if (plan && kind === 'session' && extra.via === 'cli' && plan.agent !== 'shell') plan.title = cliSessionTitle(plan.cwd);
@@ -1230,7 +1290,7 @@ export function createTermHost(pty, hub, opts = {}) {
         if (extra.first.title) plan.title = extra.first.title;
         if (isAgentId(plan.agent)) plan.argv.push(...adapterOf(plan.agent).live.firstPromptArgs(extra.first.prompt));
       }
-      const spec = plan ? { kind, cwd: plan.cwd, argv: plan.argv, exec: plan.exec || null, title: plan.title, returnFile: !!plan.returnFile, sessionId: plan.run.sessionId, sessionIds: plan.run.sessionIds || null, sessionSources: plan.run.sessionSources || null, branch: branchInfo(plan.run, plan.run.sessionId, plan.agent), agent: plan.agent, holdWhileViewed: !!extra.hold, logPath: plan.logPath || null, holdInput: asst && !extra.first } : data.sessionSpec(hub, dir, kind, ref);
+      const spec = plan ? { kind, cwd: plan.cwd, argv: plan.argv, exec: plan.exec || null, title: plan.title, sessionId: plan.run.sessionId, sessionIds: plan.run.sessionIds || null, sessionSources: plan.run.sessionSources || null, branch: branchInfo(plan.run, plan.run.sessionId, plan.agent), agent: plan.agent, holdWhileViewed: !!extra.hold, logPath: plan.logPath || null, holdInput: asst && !extra.first } : data.sessionSpec(hub, dir, kind, ref);
       const runId = plan ? plan.run.id : kind === 'resume' ? ref : null;
       // one engine per session – the same session open here already: that terminal, not a second claude;
       // live in a terminal of another process, or a chat answering on it: refused
@@ -1269,11 +1329,6 @@ export function createTermHost(pty, hub, opts = {}) {
           .catch(() => {})
           .finally(() => hub.onChange?.());
       };
-      const onReturn = () => {
-        try {
-          hub.engines.get(dir)?.reload(); // never re-create a project hidden meanwhile
-        } catch {}
-      };
       const sz = size && typeof size === 'object' ? size : {};
       let opened;
       try {
@@ -1282,9 +1337,8 @@ export function createTermHost(pty, hub, opts = {}) {
         // 179: claude went on in another conversation (/clear, /resume) – the entry follows (null: no entry yet)
         const onSessions = plan ? ({ ids, sources }) => (entry ? (noteSessionChain(dir, entry.id, ids, sources) && hub.onChange?.(), true) : null) : null;
         // a session kept in the history sleeps after terminalIdleMinutes instead of ending (opts.sleep: false = ends)
-        // add / improve never sleep – a woken process would lose DOMEK_RETURN_FILE (it ends after the idle limit)
-        const hooks = plan && !helper && opts.sleep !== false ? sleepHooks(dir, plan.run.id, () => opened?.id, { approvals: spec.approvals || null, settings: spec.approvals ? spec.argv[spec.argv.indexOf('--settings') + 1] : null, via: extra.via || null }) : {};
-        opened = terms.openSession(spec, { cols: sz.cols, rows: sz.rows, onReturn, onExit, onConversation, onSessions, seed: plan?.seed || '', meta: { dir, runId, ...(extra.via ? { via: extra.via } : {}), ...(plan?.helper?.task ? { helperTask: plan.helper.task } : {}) }, ...hooks });
+        const hooks = plan && opts.sleep !== false ? sleepHooks(dir, plan.run.id, () => opened?.id, { approvals: spec.approvals || null, settings: spec.approvals ? spec.argv[spec.argv.indexOf('--settings') + 1] : null, via: extra.via || null }) : {};
+        opened = terms.openSession(spec, { cols: sz.cols, rows: sz.rows, onExit, onConversation, onSessions, seed: plan?.seed || '', meta: { dir, runId, ...(extra.via ? { via: extra.via } : {}) }, ...hooks });
       } catch (e) {
         endApprovals();
         throw e;
@@ -1563,6 +1617,8 @@ export function createTermHost(pty, hub, opts = {}) {
     kill: (viewer, id) => terms.attached(id, viewer) && terms.kill(id),
     // a page that shows this terminal says so (attached pages only); the Inbox's reply / answer to a question
     watch: (viewer, id) => terms.attached(id, viewer) && terms.watch(id),
+    // 248: Mark as read by the session's mark key (183: "<dir>\n<runId>" or "term:<pty>") – its finished turn is seen
+    markRead: (key) => list().filter((t) => key === `term:${t.id}` || (t.runId && key === `${t.dir}\n${t.runId}`)).some((t) => terms.markSeen(t.id)),
     reply,
     answer: (id, qid, answers) => ofKnown(id, () => terms.answer(id, qid, answers)),
     // only a session this page is attached to; an ended or foreign one answers like a missing one
@@ -1621,11 +1677,4 @@ const LIVE_HOSTS = new Set();
 function dim(v, fallback) {
   const n = Math.floor(Number(v));
   return Number.isFinite(n) && n >= 1 && n <= 1000 ? n : fallback;
-}
-
-function cleanupFile(f) {
-  if (!f) return;
-  try {
-    fs.unlinkSync(f);
-  } catch {}
 }

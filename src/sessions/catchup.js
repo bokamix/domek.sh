@@ -9,17 +9,14 @@
 // Strictly read-only: never attaches to / watches / wakes a session (that would change the states it reports).
 // A shell's content is never sent to a model (as in journal.js / session.js).
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
 import { activeView } from '../appdata.js';
 import { chatEvents, chatEntries } from './chat.js';
 import { readStream } from '../core/store.js';
 import { asksUser } from '../mcp/asks.js';
-import { commandParts } from './runner.js';
-import { commandExists, defaultCommand } from '../core/registry.js';
-import { cleanAgentEnv } from '../agents/agent-env.js';
-import { envVar } from '../core/brand.js';
+import { defaultCommand } from '../core/registry.js';
+import { PROFILES, SUMMARY_SYSTEM, TASKS, summarize as summarizeOne, _resetSummaries } from '../notify/summaries.js';
 
-export const MAX_PARALLEL = 2;
+export const MAX_PARALLEL = PROFILES.catchup.parallel; // 242: the one generator's slots
 export const AI_TIMEOUT_MS = 90_000;
 /** Idle / asleep longer than this → suggestEnd (the panel offers "End?", nothing ends on its own – 071). */
 export const SUGGEST_END_MS = 24 * 3600_000;
@@ -236,7 +233,8 @@ function aiInput(it, entries) {
   const head = [`Project: ${it.project}`, `Agent: ${it.agent}`, `Session: ${it.title}`, it.waitingFor ? `Waiting for the user: ${it.waitingFor.kind}${it.waitingFor.text ? ` – ${it.waitingFor.text}` : ''}` : null].filter(Boolean);
   let body = lines.join('\n');
   if (body.length > AI_INPUT_MAX) body = '…\n' + body.slice(-AI_INPUT_MAX);
-  return `${head.join('\n')}\n\nCONVERSATION (latest last):\n${body}\n`;
+  // 242: the one generator's TASK line first; every line is redacted by it before the call (was not before)
+  return `${TASKS.catchup}\n${head.join('\n')}\n\nCONVERSATION (latest last):\n${body}\n`;
 }
 const sigOf = (input) => crypto.createHash('sha1').update(input).digest('hex').slice(0, 16);
 
@@ -261,6 +259,7 @@ export async function buildCatchup({ hub, liveTerms = [], detail = null, opts = 
   const byId = new Map(details.filter((d) => d?.ok).map((d) => [d.id, d]));
   const items = [];
   const inputs = new Map();
+  const convo = new Map(); // item id → its entries (228: the stale sessions' summaries; never sent to a page)
   for (const a of act) {
     const id = a.type === 'term' ? a.pty : `${a.type}:${a.runId}`;
     const it = { id, type: a.type, dir: a.dir, project: a.project, agent: a.agent || 'claude', title: a.title, runId: a.runId || null, ...(a.pty ? { pty: a.pty } : {}), state: stateWord(a.state), stateText: STATE_TEXT[a.state] || a.state };
@@ -278,7 +277,7 @@ export async function buildCatchup({ hub, liveTerms = [], detail = null, opts = 
       else if (d?.agyWaiting) waitingFor = { kind: 'approval', text: 'an answer in its terminal (a permission or a choice)' };
       // a finished turn nobody has seen – Active shows it as waiting; it asks something (reply) or only reports (unseen)
       else if (x.waiting) waitingFor = { kind: x.waiting.asks ? 'reply' : 'unseen', text: oneLine(x.waiting.text || '', 200) || null };
-      own = ms(x.waiting?.since) || ms(asks[0]?.at) || (it.state !== 'working' ? ms(x.lastAt) || ms(a.lastAt) : 0);
+      own = ms(x.waiting?.since) || ms(asks[0]?.at) || ms(x.question?.since) || (it.state !== 'working' ? ms(x.lastAt) || ms(a.lastAt) : 0);
     } else if (a.type === 'chat') {
       const ev = chatEvents(a.dir, a.runId, 0);
       if (ev?.ok) {
@@ -304,6 +303,7 @@ export async function buildCatchup({ hub, liveTerms = [], detail = null, opts = 
     it.startedAt = a.startedAt || null;
     if ((it.state === 'idle' || it.state === 'sleeping') && since && t - since > SUGGEST_END_MS) it.suggestEnd = true;
     it.brief = briefOf(it);
+    if (entries.length && (a.type !== 'term' || byId.has(a.pty))) convo.set(id, entries);
     const input = aiInput(it, entries);
     if (input) {
       const sig = sigOf(input);
@@ -317,7 +317,7 @@ export async function buildCatchup({ hub, liveTerms = [], detail = null, opts = 
   items.sort((x, y) => (rank[x.state] ?? 4) - (rank[y.state] ?? 4));
   const counts = { working: 0, waiting: 0, idle: 0, sleeping: 0 };
   for (const i of items) if (i.state in counts) counts[i.state]++;
-  return { view: { ok: true, now: now.toISOString(), line: catchupLine(items, t), counts, items }, inputs };
+  return { view: { ok: true, now: now.toISOString(), line: catchupLine(items, t), counts, items }, inputs, entries: convo };
 }
 
 export async function catchupView(deps) {
@@ -326,13 +326,10 @@ export async function catchupView(deps) {
 
 // ---------- the model summary (on request) ----------
 
-export const CATCHUP_SYSTEM = `You help a developer who runs several coding-agent sessions (Claude Code, Hermes Agent, Antigravity) at once and lost track of them. You get the end of one session's conversation.
-Write 2–3 short sentences: what the agent is working on, what it did or found last, and whether it now waits for the user and for what. Concrete (files, commands, results), no preamble, no lists, no markdown.
-Write in the language the user used in the conversation; if unsure, English.`;
+/** 242: the one prompt of all summaries (the catch-up's task: its TASK line in aiInput). */
+export const CATCHUP_SYSTEM = SUMMARY_SYSTEM;
 
 const cache = new Map(); // item id → { sig, state: 'running'|'ready'|'failed', text, error, at }
-const queue = [];
-let running = 0;
 
 function aiView(id, sig) {
   const c = cache.get(id);
@@ -342,70 +339,21 @@ function aiView(id, sig) {
   return { state: 'stale', sig, ...(c.text ? { text: c.text, at: c.at } : {}) };
 }
 
-function pump(command, model) {
-  while (running < MAX_PARALLEL && queue.length) {
-    const job = queue.shift();
-    running++;
-    runModel(job.input, job.dir, { command, model }).then(
-      (text) => finish(job, { state: 'ready', text }),
-      (e) => finish(job, { state: 'failed', error: oneLine(e?.message || 'the model failed', 300) }),
+function runJob(job, command, model) {
+  // 242: the one generator (src/notify/summaries.js) – its prompt, redaction, slots (catch-up first, at most two), ledger
+  summarizeOne('catchup', job.input, { cwd: job.dir, model, command })
+    .then(
+      (s) => finish({ state: 'ready', text: s.text }),
+      (e) => finish({ state: 'failed', error: oneLine(e?.message || 'the model failed', 300) }),
     );
-  }
-  function finish(job, r) {
-    running--;
+  function finish(r) {
     const c = cache.get(job.id);
     if (c && c.sig === job.sig) Object.assign(c, r, { at: new Date().toISOString() }, r.state === 'failed' ? {} : { error: undefined });
     try {
       job.onDone?.();
     } catch {}
-    pump(command, model);
   }
 }
-
-/** One claude -p call (haiku, no tools, no session saved – like journal.js), killed after AI_TIMEOUT_MS. → text */
-function runModel(input, cwd, { command, model }) {
-  return new Promise((resolve, reject) => {
-    if (!commandExists(command)) return reject(new Error(`Claude Code ("${commandParts(command)[0]}") was not found – the summary is written by Claude Code`));
-    const [bin, ...pre] = commandParts(command);
-    const args = [...pre, '-p', '--output-format', 'json', '--no-session-persistence', '--safe-mode', '--strict-mcp-config', '--max-budget-usd', '0.05', '--model', model, '--system-prompt', CATCHUP_SYSTEM, '--tools', ''];
-    let child;
-    try {
-      child = spawn(bin, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'], env: cleanAgentEnv(process.env, { DOMEK_CATCHUP: '1' }) });
-    } catch (e) {
-      return reject(e);
-    }
-    let out = '';
-    let err = '';
-    const timer = setTimeout(() => {
-      try {
-        child.kill('SIGKILL');
-      } catch {}
-      reject(new Error('the model did not answer in time'));
-    }, aiTimeoutMs());
-    child.stdout.on('data', (d) => (out += d));
-    child.stderr.on('data', (d) => (err += d));
-    child.on('error', (e) => {
-      clearTimeout(timer);
-      reject(e);
-    });
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      let res = null;
-      try {
-        res = JSON.parse(out.trim().split('\n').filter(Boolean).at(-1) || 'null');
-      } catch {}
-      const text = typeof res?.result === 'string' ? res.result.trim() : '';
-      if (code === 0 && res && !res.is_error && text) return resolve(oneLine(text, 900));
-      reject(new Error(oneLine(res?.result || err || `the model exited with code ${code}`, 300)));
-    });
-    child.stdin.on('error', () => {});
-    child.stdin.end(input);
-  });
-}
-const aiTimeoutMs = () => {
-  const v = Number(envVar('CATCHUP_TIMEOUT_MS'));
-  return Number.isFinite(v) && v > 0 ? v : AI_TIMEOUT_MS;
-};
 
 /**
  * "Summarize" on the catch-up panel: starts the model for the given items (ids of the current catchupView; others are
@@ -427,17 +375,16 @@ export function startCatchupAi(built, ids, { command = defaultCommand(), model =
     if (!c || c.sig !== inp.sig || c.state === 'failed') {
       cache.set(id, { sig: inp.sig, state: 'running', text: c?.sig === inp.sig ? c.text : undefined, at: null });
       if (cache.size > 300) cache.delete(cache.keys().next().value);
-      queue.push({ id, sig: inp.sig, input: inp.input, dir: inp.dir, onDone });
+      runJob({ id, sig: inp.sig, input: inp.input, dir: inp.dir, onDone }, command, model);
     }
     out[id] = aiView(id, inp.sig);
   }
-  pump(command, model);
   return { ok: true, ai: out };
 }
 
-/** Tests: forget the cache, the queue and the state times. */
+/** Tests: forget the cache, the generator's cache and the state times. */
 export function _resetCatchup() {
   cache.clear();
-  queue.length = 0;
+  _resetSummaries();
   seen.clear();
 }

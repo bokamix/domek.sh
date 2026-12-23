@@ -32,7 +32,7 @@ import {
   AGENT_STATE, agentLetter, agentMissing, agentSetup, agentSetupEnded, agentsDlg, agentsFirstRun, agentsInfo,
   agentsList, cmdBox, installLink, loadAgents,
 } from './app/agents-modal.js';
-import { mentionCheck, mentionKey, openFindBar, shortcutsDlg, tabShortcut } from './app/palette.js';
+import { mentionCheck, mentionKey, openFindBar, projShortcut, shortcutsDlg, tabShortcut } from './app/palette.js';
 import {
   canReveal, closeCtxMenu, copyPath, copyText, ctxMenu, fileAction, fileIc, finderMac, fv, layoutDragging,
   openFileTab, openFresh, renderRpanel, revealLabel, rp, rpEnsure, rpInit, rpPoll, rpVisible, showFview, toggleRp,
@@ -54,13 +54,13 @@ import {
 } from './app/overview.js';
 import {
   SESS_KIND, autoStatus, deleteRunDlg, elsewhereGroup, fullDate, histLegend, miniHistory, openTaskView, outsideTip,
-  plainTitle, relTime, renderDetail, rescan, section, sessDisplay, sessTitle, sessionRow, stopRun, takeOver, whenLabel,
+  oldChatContinue, plainTitle, relTime, renderDetail, rescan, section, sessDisplay, sessTitle, sessionRow, stopRun, takeOver, whenLabel,
 } from './app/automations.js';
 import { openContext, renderContextView } from './app/context-apply.js';
 import {
   AGENT_ICON, activateTab, agentIcon, barTabs, closeTab, curTab, detachTab, endSessionTarget, glowCls,
   hideTab, historyEntryOf, holdToRename, homeDir, inboxScope, isLiveChat, isLiveSessionTab, isPinned, leaveWindow, liveRow, liveSig,
-  liveStateOf, loadTabs, openTab, projAvatar, pruneTabs, renameBtn, renameDlg, renameTarget, renderTabbar,
+  liveStateOf, loadTabs, oldChatAsRun, openTab, projAvatar, pruneTabs, renameBtn, renameDlg, renameTarget, renderTabbar,
   reopenClosedTab, retitleTab, saveTabs, showWindow, sideProjSel, since, syncGlow, syncTabTitles, tabKey, tabLabel,
   tabOf, tabs, tabsFade, windowsDlg,
 } from './app/tabs.js';
@@ -69,7 +69,7 @@ import {
   originTag, originTitle, outputTile, pilotMore, pilotMoreOpen, pilotSections, renderAll, renderInbox, setPilotMore,
   showAll, showInbox, syncSideSel, thumbNode, thumbs, typingAnswer,
 } from './app/inbox-pilot.js';
-import { deleteTaskDlg, taskDialog } from './app/automation-form.js';
+import { deleteTaskDlg, taskDialog } from './app/automation-edit.js';
 import { addFolder, approveDlg, hideProjectDlg, projectDialog } from './app/projects.js';
 import {
   assistantLimit, branchItem, branchParentTitle, branchSession, branchTarget, canMarkUnread, curDir, isMarkedUnread,
@@ -79,7 +79,8 @@ import {
 } from './app/data.js';
 import { hopEl, paintHop } from './app/session-hop.js'; // 221
 import { prMenuItems } from './app/pr-review.js'; // 220
-import { apCrowded, apInit, apSheetOpen, apShown, apWidth, openPing, toggleAp } from './app/assistant-panel.js'; // 210 e2, e3
+import { apChatShown, apChatTo, apCrowded, apInit, apSheetOpen, apShown, apWidth, openPing, toggleAp } from './app/assistant-panel.js'; // 210 e2, e3, 236
+import { decisionsFromMenu, decisionsOpen, decisionsShortcut, showDecisions, toggleDecisions } from './app/decisions.js'; // 230: ⌘D
 import {
   chatFlushQueue, chatPoll, chatQScope, chatV, coarse, copyStr, endIfEmpty, hideChat, inboxTotal, isPhone, md, mob,
   mobBack, mobBackTarget, mobGo, mobSetPage, mobTab, mobTrack, newMenu, openChat, openExternal, renderChat,
@@ -106,7 +107,7 @@ import {
 } from './app/terminal-touch.js';
 import { chatRetry, flushMsgReports, forgetMsg, msgStates, replaceMsg, reportMsg, setChatRetry } from './app/message-log.js';
 import { keptNote, openMessageLog, renderNotDelivered, syncNotDelivered } from './app/not-delivered.js';
-import { HELPER_INTRO, addTermFiles, dropTermFilesToPty, improveTask, openSession, renderTermAtt } from './app/terminal-files.js';
+import { addTermFiles, dropTermFilesToPty, openSession, renderTermAtt } from './app/terminal-files.js';
 
 const state = { snap: null, dir: null, proj: null, task: null, runId: null, run: null, busy: false, screenshot: false };
 const ux = window.zbUx || {};
@@ -137,25 +138,12 @@ document.addEventListener('selectionchange', () => {
   deferredRender.clear();
   for (const fn of run) try { fn(); } catch {}
 });
-// sessions layout – "By project" (the default: sessions nested under their project in a fixed order, Needs you on
-// top) or "Classic" (the flat Active list). Settings → Appearance; the pref
-// `sessionsLayout` is 'project' | 'classic' (the experiment's old `sidebarTree` key is ignored).
+// sessions layout – one: "By project" (sessions nested under their project in a fixed order, Needs you on top).
+// The "Classic" flat Active list is gone (240 e2); a stored `sessionsLayout: 'classic'` pref is ignored.
 const sideTreeOpen = Object.create(null); // dir -> the user's own open / closed for a project's sessions
-function isByProject() {
-  return !!window.zbSideTree && ux.getPref?.('sessionsLayout') !== 'classic';
-}
-function setSessionsLayout(byProject) {
-  ux.setPref?.('sessionsLayout', byProject ? 'project' : 'classic');
-  applyUxPrefs();
-  state.sig = null;
-  renderLive.sig = null;
-  renderSidebar();
-  renderLive();
-  syncMobNav();
-}
 function applyUxPrefs() {
   document.body.classList.toggle('compact', ux.getPref?.('density') === 'compact');
-  document.body.classList.toggle('zb-tree', isByProject());
+  document.body.classList.add('zb-tree');
 }
 applyUxPrefs();
 
@@ -235,7 +223,7 @@ $('tabNew').addEventListener('click', () => sessionDlg());
 register({
   chatRetry, dropOuts, flushMsgReports, forgetMsg, keptNote, keptOuts, msgStates, openMessageLog, replaceMsg, outSentAgain, outsOf,
   renderNotDelivered, reportMsg, seedOut, setChatRetry, syncNotDelivered, termOutsEnded,
-  AGENT_FULL, AGENT_ICON, AGENT_NAME, AGENT_NAMES, AGENT_STATE, ATT_BYTES, ATT_MAX, HEAD_STATE, HELPER_INTRO,
+  AGENT_FULL, AGENT_ICON, AGENT_NAME, AGENT_NAMES, AGENT_STATE, ATT_BYTES, ATT_MAX, HEAD_STATE,
   MODE_LABEL, RUN_KIND, SESS_KIND, SLEEP_TIP, STATE_TXT, TERM_AGENT,
   activateTab, activeOfTab, addFolder, addTermFiles, afterChatEnd, agentIcon, agentInfo, agentKnown, agentLetter,
   agentMissing, agentOrShell, agentSetup, agentSetupEnded, agentsDlg, agentsInfo, agentsList, ago, allContinueEl,
@@ -249,10 +237,10 @@ register({
   endChatSession, endIfEmpty, endPtySession, endRow, endSessionTarget, enterAnim, entryNodes, exitWaiters, fileAction,
   fileIc, fileKindOf, fileTile, finderMac, fitInst, fmtSize, focusTerm, fullDate, fv, gestureHeld,
   getChatV: () => chatV, getTerm: () => term, glowCls, growTermInput, handleModalKey, hasSelectionIn, hideChat,
-  hideProjectDlg, hideTab, hideTerm, histLegend, histRow, historyEntryOf, holdToRename, homeDir, improveTask, inboxPoll,
-  inboxScope, inboxTotal, inboxV, infoTip, inputCap, installLink, isAsstTerm, asstMixed, asstAgentTag, isByProject, isLiveChat, syncAssistantTerm, isLiveSessionTab, isMarkedUnread,
+  hideProjectDlg, hideTab, hideTerm, histLegend, histRow, historyEntryOf, holdToRename, homeDir, inboxPoll,
+  inboxScope, inboxTotal, inboxV, infoTip, inputCap, installLink, isAsstTerm, asstMixed, asstAgentTag, isLiveChat, oldChatAsRun, syncAssistantTerm, isLiveSessionTab, isMarkedUnread,
   isModeKey, isPhone, isPinned, isShell, kindIc, learnAuto, learnDlg, learnHint, learnLoad, learnV,
-  leaveWindow, legacyBg, linkedLink, linkedStat, linkedThumbs, linkedUsable, openLinkedPath, liveRow, liveSig, liveStateOf, loadAgentInfo, loadAgents, loadAll,
+  leaveWindow, legacyBg, linkedLink, linkedStat, linkedThumbs, linkedUsable, openLinkedPath, liveRow, liveSig, liveStateOf, oldChatContinue, loadAgentInfo, loadAgents, loadAll,
   loadHermesSub, mainAgentItems, markUnreadItem, md, mentionCheck, mentionKey, menuItem, menuLabel, miniHistory, mob,
   mobBack, mobBackTarget, mobGo, mobSetPage, mobTrack, modalOpen, modeKeyLabel, newMenu, notchV, ntfySec, onb,
   onbSync, onboarded, openActive, openAssistant, openChat, openContext, openExternal, openFileSrc, openFileTab,
@@ -266,10 +254,10 @@ register({
   reopenClosedTab, rescan, restoredDrafts, resumeOnboarding, retitleTab, revealLabel, rp, rpEnsure, rpVisible,
   runAgent, runKey, runNow, saveTabs, schedState, section, selectProject, selectRun, selectTask, sessDisplay,
   sessTitle, sessionDlg, sessionRow, setDismissed, setDrawer, setMarkedUnread, setNotchOn, setPilotMore, setQueued,
-  setSessionsLayout, setTermMode, setTermState, settingsDlg, shortcutsDlg, showAll, showChat, showFview, showInbox,
+  setTermMode, setTermState, settingsDlg, shortcutsDlg, showAll, showChat, showFview, showInbox,
   showTerm, showWindow, sideProjSel, sideTreeOpen, since, sinceOf, state, statusSettings, stopRun, subBack, subLabel,
   subV, subsBar, syncAssistantChat, syncAutoTabs, syncGlow, syncMobNav, syncSessionOpen, syncSideSel, syncTabTitles,
-  tabDismissed, tabKey, tabLabel, tabOf, tabShortcut, tabs, takeOver, taskDialog, taskMenuItems, telegramSec,
+  tabDismissed, tabKey, tabLabel, tabOf, tabShortcut, projShortcut, tabs, takeOver, taskDialog, taskMenuItems, telegramSec,
   termDict, termFitSoon, termHasText, termInputHint, termLoaded, termStop, terms, thumbNode, thumbs, tickTimes,
   toggle, toggleRp, toggleTermMode, tokSpans, toolGroup, touchUI, typingAnswer, unreadOf, unreadSig, unreadTabs, upd,
   updateTermBar, updateTitle, updatesSec, uploadOne, userEndingPtys, ux, waitRow, whenLabel, workingNode,
@@ -277,6 +265,8 @@ register({
   prMenuItems, // 220: ⋯ → Check pull requests
   hopEl, paintHop, tabForActive, // 221: ‹ 2/5 › between a project's sessions (phone)
   apCrowded, apSheetOpen, openPing, // 210 e3: the phone's sheet, a notification → its ping, Files ↔ Assistant
+  decisionsFromMenu, decisionsOpen, decisionsShortcut, toggleDecisions, // 230: ⌘D – the decisions waiting for you
+  apChatShown, apChatTo, showDecisions, // 236: ⌘D holds the Assistant's conversation in a wide window
   get agentInfoList() { return agentInfoList; },
   get chatV() { return chatV; },
   set chatV(v) { setChatV(v); },
@@ -358,6 +348,9 @@ register({
       if (!tabOf(t.key)) tabs.list.push(t);
     }
     if (saved.last && typeof saved.last === 'object') for (const [d, k] of Object.entries(saved.last)) if (typeof k === 'string') tabs.last[d] = k;
+    if (Array.isArray(saved.mru)) tabs.mru = [...new Set([...saved.mru.filter((k) => typeof k === 'string'), ...tabs.mru])].slice(0, 200); // 229 e2
+    tabs.ready = true; // saveTabs writes from here on (229 e2)
+    saveTabs();
     pruneTabs(); // drop restored term / chat tabs whose session ended while the page was closed
     if (back && typeof back.active === 'string' && tabOf(back.active)) activateTab(back.active);
     else if (tabOf(saved.active) && saved.active !== 'overview') activateTab(saved.active);

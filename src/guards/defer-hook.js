@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { callHash, noteAsked, preToolDecision, noteGuardBlock } from './run-settings.js';
 import { guardToolCall } from './guard-commands.js';
+import { readOnlyToolCall } from './read-only.js';
 import { homeDir } from '../core/registry.js';
 
 const RUN_ID_RE = /^[\w-][\w.-]*$/;
@@ -29,6 +30,10 @@ const writeOut = (s) => new Promise((ok) => process.stdout.write(s, () => ok()))
 export const guardReason = (label) =>
   `domek.sh night guard: blocked ${label}. This is not allowed in unattended automation runs. Do not try to get around it (another command, a script, another tool); finish the task without it and say in your answer what was blocked and why it was needed.`;
 
+/** 234: the answer to a call a readOnly automation may not make. */
+export const readOnlyReason = (label) =>
+  `domek.sh: this automation may only read – refused ${label}. Allowed: Read, Grep, Glob and read-only commands (git log/show/diff/status, ls, cat, head, tail, grep, rg, find, wc, sort, jq…) with no writing to files. Do not try another way; finish with what you can read and submit your result.`;
+
 /** the answer when the guards themselves failed on a call – refused (fail closed), with a plain reason. */
 export const guardErrorReason = () =>
   'domek.sh night guard: refused this call because the guard could not check it (an internal error in the guard, not a judgement of the call). Unattended automation runs only allow calls the guard has checked. Try a simpler form of the same step (one plain command, no unusual quoting); if it keeps failing, finish without it and say in your answer what was refused.';
@@ -42,7 +47,22 @@ export function hookOutput(runId, ev, now = new Date(), guard = null) {
   const name = String(ev.hook_event_name || '');
   const tool = String(ev.tool_name || '');
   if (!tool) return null;
-  if (name === 'PreToolUse' && guard) {
+  if (name === 'PreToolUse' && guard?.readOnly) {
+    // 234: a readOnly automation – everything but reading is refused, before any other check
+    let r;
+    try {
+      r = readOnlyToolCall(tool, ev.tool_input);
+    } catch (e) {
+      r = { label: `a call the read-only check could not read (${String(e?.message || e).slice(0, 80)})` };
+    }
+    if (r) {
+      try {
+        noteGuardBlock(runId, { tool, label: r.label, detail: String(tool === 'Bash' ? ev.tool_input?.command || '' : '').slice(0, 300) }, now);
+      } catch {}
+      return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: readOnlyReason(r.label) } };
+    }
+  }
+  if (name === 'PreToolUse' && guard?.roots?.length) {
     let g;
     try {
       g = guardToolCall(tool, ev.tool_input, { cwd: typeof ev.cwd === 'string' ? ev.cwd : null, roots: guard.roots, agentFiles: guard.agentFiles, zenoHome: homeDir(), ownOutbox: guard.outbox || null });
@@ -73,15 +93,21 @@ export function hookOutput(runId, ev, now = new Date(), guard = null) {
   return null;
 }
 
+/** 234: what a readOnly run's hook prints when it failed itself – a refusal. */
+export const readOnlyCrashOutput = () => ({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: readOnlyReason('a call the read-only check could not check (an internal error of the hook)') } });
+
 export async function runHook(argv = process.argv.slice(2), { stdin = readStdin, write = writeOut } = {}) {
   const i = argv.indexOf('--run');
   const runId = i >= 0 ? argv[i + 1] : null;
   const raw = await stdin();
   if (!runId || !RUN_ID_RE.test(runId)) return;
+  const readOnly = argv.includes('--read-only');
   let ev;
   try {
     ev = JSON.parse(raw);
   } catch {
+    // a readOnly run fails closed: a tool call the hook could not read is refused
+    if (readOnly && /PreToolUse/.test(raw)) await write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: readOnlyReason('a call the read-only check could not read') } }));
     return;
   }
   const roots = [];
@@ -89,13 +115,16 @@ export async function runHook(argv = process.argv.slice(2), { stdin = readStdin,
     if (a === '--root' && argv[k + 1]) roots.push(argv[k + 1]);
   });
   const o = argv.indexOf('--outbox'); // the run's own outbox outside ~/.domek (written by domek.sh)
-  const guard = roots.length ? { roots, agentFiles: argv.includes('--agent-files'), outbox: o >= 0 ? argv[o + 1] || null : null } : null;
+  const guard = roots.length || readOnly ? { roots, agentFiles: argv.includes('--agent-files'), outbox: o >= 0 ? argv[o + 1] || null : null, readOnly } : null;
   const out = hookOutput(runId, ev, new Date(), guard);
   if (out) await write(JSON.stringify(out));
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   runHook()
-    .catch(() => {})
+    .catch(async () => {
+      // a readOnly run fails closed: the hook itself failing on a tool call refuses it (other runs: Claude decides)
+      if (process.argv.includes('--read-only')) await writeOut(JSON.stringify(readOnlyCrashOutput()));
+    })
     .finally(() => process.exit(0));
 }

@@ -121,6 +121,31 @@ export interface AssistantPingsPayload extends ActionResult {
   pings: AssistantPing[];
 }
 
+/** 228: a session left alone (src/notify/stale.js) – waiting > 24 h or finished and idle > 2 days. */
+export interface AssistantStaleItem {
+  id: string;
+  kind: 'waiting' | 'abandoned';
+  project: string | null;
+  dir: string | null;
+  agent: string;
+  agentName: string;
+  title: string | null;
+  since: string;
+  state: 'open' | 'snoozed' | 'closed';
+  snoozedUntil?: string;
+  waitingFor: { kind: string; text: string } | null;
+  canReply: boolean;
+  target: { type: 'term'; dir: string | null; pty: string | null; runId: string | null; agent: string; title: string };
+  summary: { by?: 'model' | 'fallback'; state: 'pending' | 'done'; text: string; did: string; stopped: string; asks: string; recommendation: 'reply' | 'close' | 'leave' | null; why: string; reply: string; at: string | null; reason?: string; error?: string };
+}
+
+export interface AssistantStalePayload extends ActionResult {
+  open: number;
+  snoozed: number;
+  items: AssistantStaleItem[];
+  projects: { project: string | null; dir: string | null; ids: string[] }[];
+}
+
 export interface MessagesPayload {
   ok: boolean;
   entries?: ChatMessage[];
@@ -219,8 +244,9 @@ export interface WindowCcsApi {
   setEnabled(dir: string, id: string, enabled: boolean): Promise<ActionResult>;
   formOptions(): Promise<{ agents: AgentListItem[]; [key: string]: unknown }>;
   preview(text: string): Promise<Record<string, unknown>>;
-  taskForm(dir: string, id?: string | null): Promise<Record<string, unknown>>;
   saveTask(dir: string, editId: string | null, values: Partial<TaskConfig> & Record<string, unknown>): Promise<ActionResult>;
+  /** 234: the new-automation chat – op: ideas | ideasWait | save | describe | undo | runNow. */
+  newAutomation(dir: string, op: string, arg?: Record<string, unknown>): Promise<Record<string, unknown>>;
   deleteTask(dir: string, id: string, opts?: Record<string, unknown>): Promise<ActionResult>;
   cloneForm(dir: string, id: string): Promise<Record<string, unknown>>;
   cloneSchedule(dir: string, id: string, opts?: Record<string, unknown>): Promise<ActionResult>;
@@ -240,6 +266,8 @@ export interface WindowCcsApi {
   renameSession(dir: string, ref: unknown, name: string): Promise<ActionResult>;
   setUnreadMark(key: string, on: boolean): Promise<ActionResult>;
   usage(opts?: { fresh?: boolean }): Promise<Record<string, unknown>>;
+  /** 246: Stats – usage and work hygiene, all projects or one; export: the file to save instead (src/core/stats.js). */
+  stats(opts?: { project?: string | null; fresh?: boolean; export?: 'csv' | 'json' }): Promise<Record<string, unknown>>;
   stopRun(dir: string, runId: string): Promise<ActionResult>;
   copyResume(dir: string, runId: string): Promise<ActionResult & { command?: string; copied?: boolean }>;
 
@@ -277,6 +305,10 @@ export interface WindowCcsApi {
   assistantPings(opts?: { limit?: number; openOnly?: boolean }): Promise<AssistantPingsPayload>;
   assistantPingReply(opts: { pingId: string; choice?: string | number; text?: string }): Promise<ActionResult & { ping?: AssistantPing; gone?: boolean }>;
   assistantPingDismiss(pingId: string): Promise<ActionResult>;
+  assistantStale(opts?: { all?: boolean; scan?: boolean }): Promise<AssistantStalePayload>;
+  assistantStaleSnooze(o: { id: string; ms?: number }): Promise<ActionResult & { item?: AssistantStaleItem }>;
+  assistantStaleReply(o: { id: string; text?: string; suggested?: boolean }): Promise<ActionResult & { item?: AssistantStaleItem; gone?: boolean }>;
+  assistantStaleEnd(o: { id: string }): Promise<ActionResult & { gone?: boolean }>;
 
   // --- External Sessions & Sub-agents ---
   externalSession(dir: string, agent: AgentId, id: string, since?: number): Promise<MessagesPayload>;
@@ -296,8 +328,7 @@ export interface WindowCcsApi {
   ptyReply(id: string, text: string, opts?: { mid?: string; via?: string }): Promise<ActionResult>;
   ptyAnswer(id: string, qid: string, answers: unknown): Promise<ActionResult>;
   onPtyData(fn: (id: string, data: string) => void): Unsubscribe;
-  onPtyExit(fn: (id: string, info: { exitCode?: number | null; signal?: number | string | null; returned?: boolean; lost?: boolean }) => void): Unsubscribe;
-  onPtyReturned(fn: (id: string, ...args: unknown[]) => void): Unsubscribe;
+  onPtyExit(fn: (id: string, info: { exitCode?: number | null; signal?: number | string | null; lost?: boolean }) => void): Unsubscribe;
   onPtyReset(fn: (id: string) => void): Unsubscribe;
 
   /** A message typed into a session, confirmed; `again`: the session restarted, send all of it; `done`: it has it already. */

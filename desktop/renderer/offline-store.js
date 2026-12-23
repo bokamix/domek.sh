@@ -199,9 +199,13 @@
       case 'sessionAgents':
       case 'chatOptions':
       case 'assistantPings': // 210 e3: the Assistant's last pings (offline: readable, not answerable)
+      case 'assistantStale': // 228 e2: the sessions left alone of the briefing (the same)
         return `c:${name}`;
       case 'project':
         return `c:project:${args[0]}`;
+      case 'stats': // 246: the last Stats per project (the "fresh" flag does not change the answer; an export is another one)
+        if (args[0]?.export) return null;
+        return `c:stats:${(args[0] && typeof args[0] === 'object' && args[0].project) || ''}`;
       case 'run':
         return `c:run:${args[0]}\n${args[1]}`;
       default:

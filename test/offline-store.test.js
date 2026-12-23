@@ -98,6 +98,12 @@ test('conversations: merged piece by piece, a tail kept, replayed from 0 without
   assert.equal(off.readKey('runNow', ['/d', 't']), null); // actions are never kept
   assert.equal(off.readKey('assistantPings', [{ limit: 40 }]), 'c:assistantPings'); // 210 e3: offline, the last pings
   assert.equal(off.readKey('assistantPingReply', [{ pingId: 'p-1' }]), null);
+  // 246: Stats – one answer per project, the "fresh" flag does not change it
+  assert.equal(off.readKey('stats', [{ fresh: true }]), off.readKey('stats', [{}]));
+  assert.equal(off.readKey('stats', []), 'c:stats:');
+  assert.equal(off.readKey('stats', [{ export: 'csv' }]), null); // never kept over the screen's answer
+  assert.equal(off.readKey('stats', [{ project: '/a', fresh: true }]), 'c:stats:/a');
+  assert.notEqual(off.readKey('stats', [{ project: '/a' }]), off.readKey('stats', [{ project: '/b' }]));
   assert.deepEqual(plain(off.forReplay('active', { active: [1], inboxEvents: [{ id: 'e' }] })), { active: [1], inboxEvents: [], cached: true });
 });
 

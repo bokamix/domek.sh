@@ -52,7 +52,9 @@ export function hostName(hostHeader) {
 
 import { tokenMatches } from '../guards/secret.js';
 import { createInboxEvents } from '../notify/inbox-events.js';
+import { asksModelStats } from '../notify/asks-model.js';
 import { createPings, pingsPath } from '../notify/pings.js';
+import { createStale, staleRows, endOnHost } from '../notify/stale.js';
 import { createNtfy, ntfySettings, setNtfySettings } from '../notify/ntfy.js';
 import { createTelegram, telegramSettings, setTelegramSettings, telegramPair, telegramUnpair } from '../notify/telegram.js';
 import { createWebPush } from '../notify/webpush.js';
@@ -489,6 +491,9 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
     detail: async (ids) => (ptys ? (await import('../sessions/catchup.js')).termDetails(ptys, ids) : []),
     opts: opts && typeof opts === 'object' ? opts : {},
   });
+  // 228: the sessions left alone (waiting > 24 h, finished and idle > 2 days) – summaries, Remind me tomorrow, reply / end on a click
+  const stale = createStale({ host: 'serve', collect: async () => staleRows(await (await import('../sessions/catchup.js')).buildCatchup(catchupDeps())), deps: { ptyReply: channelOpts.deps.ptyReply, end: (t) => endOnHost(ptys, t) }, onChange: () => pushChange?.('assistant') });
+  stale.start(); // 228 e2: the panel's briefing shows the items – look every 10 minutes
   // "Update available" badge: same POST + Origin + token checks as every other method (they live in the api map).
   // Restart = stop this process (onRestart, from bin/domek.js) – under systemd the page shows the command instead.
   // 120 codeUpdate (bin/domek.js): { staleInfo, restartStale, staleKind } – the code on disk is newer than this serve
@@ -525,7 +530,7 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
     contextApply: async (dir, code, item, opts) => (dir === null || known(dir) ? (await import('../guards/context-apply.js')).contextApply(dir, code, item ?? null, opts) : notKnown),
     contextUndo: async (dir, id) => (dir === null || known(dir) ? (await import('../guards/context-apply.js')).contextUndo(dir, id ?? null) : notKnown),
     // Settings → Diagnostics and the page's own errors / long tasks (desktop/renderer/diag.js)
-    diagStatus: () => diagStatus(),
+    diagStatus: () => ({ ...diagStatus(), asksModel: asksModelStats() }), // 237: the small model's calls / cost
     diagReport: (events) => reportFromPage(events, 'web'),
     diagExport: () => exportText(),
     diagOpenFolder: () => {
@@ -560,8 +565,8 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
     setEnabled: onTask((dir, id, enabled) => data.toggleEnabled(hub, dir, id, !!enabled)),
     formOptions: () => data.FORM_OPTIONS,
     preview: (text) => data.previewSchedule(text),
-    taskForm: onTask((dir, id) => data.taskForm(hub, dir, id)),
     saveTask: onTask((dir, editId, values) => data.saveTask(hub, dir, editId, values || {})),
+    newAutomation: onTask(async (dir, op, arg) => (await import('../automations/new-automation.js')).automationChat(hub, dir, op, arg)), // 234
     // opts.deleteFiles: also .domek/files/<id>/ (files pinned to the task – the page asks first)
     deleteTask: onTask(async (dir, id, opts) => {
       const r = data.deleteTask(hub, dir, id);
@@ -618,14 +623,20 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
       if (o.pushId && o.focused) webpush.markActive(o.pushId); // this device shows the Inbox itself – no push now
       return { ...v, inboxEvents: inboxEvents.since(o.inboxSince, o.inboxBoot) };
     },
-    setUnreadMark: (key, on) => data.setUnreadMarkFor(key, on), // 183: Mark as unread / read (unread.json in the home)
+    // 183: Mark as unread / read (unread.json in the home) · 248: read also ends "waiting" of a finished turn that asks nothing
+    setUnreadMark: (key, on) => {
+      const r = data.setUnreadMarkFor(key, on);
+      if (r.ok && !on && ptys?.markRead(key)) inboxNow();
+      return r;
+    },
     usage: (opts) => data.usageFor(opts), // 184: tokens and cost (the left column's line and its sheet)
+    stats: (opts) => data.statsFor(opts), // 246: Stats – usage and work hygiene, all projects or one
     inbox: () => inboxNow(),
-    // Settings → Phone & Remote → ntfy (the access token is never sent back – only hasToken)
+    // Settings → Notifications → More channels → ntfy (the access token is never sent back – only hasToken)
     ntfySettings: () => ({ ...ntfySettings(), ...ntfy.status() }),
     setNtfySettings: (patch) => ({ ...setNtfySettings(patch), ...ntfy.status() }),
     ntfyTest: (patch) => ntfy.test(patch),
-    // Settings → Phone & Remote → Telegram (the bot token is never sent back – only hasToken and the bot's name)
+    // Settings → Notifications → More channels → Telegram (the bot token is never sent back – only hasToken and the bot's name)
     telegramSettings: () => ({ ...telegramSettings(), ...telegram.status() }),
     setTelegramSettings: async (patch) => {
       const r = await setTelegramSettings(patch);
@@ -672,6 +683,10 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
     assistantPings: (opts) => pings.list(opts),
     assistantPingReply: (opts) => pings.reply(opts),
     assistantPingDismiss: (id) => pings.dismiss(id),
+    assistantStale: (opts) => stale.list(opts), // 228: { id, ms? } · { id, text | suggested } · { id }
+    assistantStaleSnooze: (o) => stale.snooze(o),
+    assistantStaleReply: (o) => stale.reply(o),
+    assistantStaleEnd: (o) => stale.end(o),
     // the log of messages sent to agents (src/sessions/message-log.js) – arrived, on their way, not delivered
     // (inboxNow: the Inbox moved – told to the other pages at once, not at the next 4 s look)
     messageLog: (opts) => data.messageLogView(hub, opts),
@@ -1385,6 +1400,11 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
               if (result.ok) hub.onChange?.();
               sendWs(ws, { t: 'reply', req: m.req, result });
             });
+        } else if (m.t === 'pty:read') {
+          // 248: Mark as read of the desktop app for a session that lives here (remote-terms call)
+          const ok = typeof args[0] === 'string' && !!ptys?.markRead(args[0]);
+          if (ok) inboxNow();
+          sendWs(ws, { t: 'reply', req: m.req, result: { ok: true, read: ok } });
         } else if (m.t === 'ping') {
           // 146: the page checks the connection when it comes back (a phone's socket can look open but be dead)
           sendWs(ws, { t: 'reply', req: m.req, result: { ok: true } });
@@ -1481,6 +1501,7 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
     outside.stop();
     draftWatch.close();
     pingWatch.close();
+    stale.stop();
     inboxEvents.stop();
     telegram.stop();
     hub.onChange = prevOnChange || (() => {});

@@ -142,7 +142,7 @@ passes through). The app keeps only its static files (page, scripts, icons) in a
 terminal always come live from the server – with no connection it shows an error instead of old data. Only the
 manifest and the icons are served without the token (browsers fetch them without cookies); they contain no data.
 
-**Sessions in the built-in terminal** (Open session, With Claude, New session) have two views, switched in the
+**Sessions in the built-in terminal** (Open session, New session) have two views, switched in the
 panel's header: **Terminal** (the real terminal) and **Messages** (only the conversation as chat bubbles, tool calls
 folded – read from Claude Code's own transcript of that session; for Hermes, which keeps none the app can read, the
 terminal's text without frames and colours). Both views are the same live session: what you send goes to the
@@ -173,9 +173,32 @@ read the token, so for a lost phone always `rotate-token`. A phone signed in bef
 listed – only `rotate-token` signs it out. A terminal also keeps running after the page is closed until it ends,
 you end it (with `terminalIdleMinutes` set it only sleeps after that long – any message wakes it).
 
-## Push to the phone with buttons (ntfy)
+## Notifications
 
-Settings → Phone & Remote → **Push to phone (ntfy)** sends every new Inbox request (an approval, a question, an
+Everything about how a waiting agent (an approval, a question, a request for input) reaches you is in one place:
+**Settings → Notifications**. The standard channels need no account and no extra app:
+
+- **On this device** – a system notification when an agent waits for you, not while you are looking at that session
+  (the desktop app's own notifications; in a browser the switch asks for the site's permission). A subtle sound chime
+  can go with it (**Test** plays it).
+- **Push on this device (Web Push)** – in the PWA on a phone (or an installed browser app): the same requests reach the
+  device even when domek.sh is closed; a tap opens that session. Needs the https address of `tailscale serve`
+  (browsers allow push only there); on iPhone / iPad add domek.sh to the Home Screen first and turn it on from there
+  (iOS 16.4+). Not sent while domek.sh is open and focused on that device. **Send test** checks it. The keys and the
+  devices' subscriptions stay on this computer (`webpush.json` in the domek.sh data folder) – messages go straight to
+  the browser's push service (Apple / Google / Mozilla), no domek.sh server in between. Revoking a device drops its
+  subscriptions.
+- **Notch** (desktop app on a Mac) – the pill at the camera with working / waiting / done sessions of every agent;
+  see [Notch](desktop-app.md#notch-macos).
+
+**More channels** (folded, optional) holds ntfy and Telegram – for a phone without the Home Screen app, or if you
+live in Telegram. Both send every new Inbox request with Approve / Deny and option buttons and need `domek serve`
+running (the app and the daemon keep one). Set them on the computer that runs domek.sh: from a paired phone they are
+read-only.
+
+### ntfy (optional)
+
+Settings → Notifications → More channels → **Push to phone (ntfy)** sends every new Inbox request (an approval, a question, an
 automation's question) as a notification of the free [ntfy](https://ntfy.sh) app (iPhone / Android) – while
 `domek serve` runs, even with no page open. Set the server (`https://ntfy.sh` or your own), a topic (a random one is
 suggested – it works like a password: subscribe to it in the ntfy app), an optional access token for a server with
@@ -193,9 +216,9 @@ do not post it anywhere, and on a public server prefer one with login (the acces
 server (ntfy.sh, or whoever runs yours) sees every message, including those links and the short text of the request;
 for full control run your own ntfy server.
 
-## Inbox requests in Telegram
+### Telegram (optional)
 
-Settings → Phone & Remote → **Telegram** sends every new Inbox request to your own Telegram bot. Create one with
+Settings → Notifications → More channels → **Telegram** sends every new Inbox request to your own Telegram bot. Create one with
 @BotFather (`/newbot`) and paste its token (checked with Telegram, kept in `~/.domek/config.json` – the page only
 shows the bot's name). Press **Pair** and send `/start <code>` to the bot (or open the link and tap Start) in a private
 chat within 10 minutes; from then on only that Telegram account can answer – taps and replies of anyone else are
@@ -255,11 +278,12 @@ domek claude                # any claude arguments work: domek claude --model op
   else the phone and the Mac talk to different servers.
 - **New session = one item per agent:** Claude, Hermes or Shell open the live session (one PTY) with the
   **Terminal | Messages** switch – the Mac starts in Terminal, the phone in Messages, then the view you picked last.
-  Messages has **Stop** while Claude works (Esc to claude). The chat engine (`claude -p` per message, mode *ask* with
-  approvals, allowed tools) is under **More…**, and is what New session starts when the server has no terminal.
+  Messages has **Stop** while Claude works (Esc to claude). The old chat (`claude -p` per message) is no longer offered;
+  a server without the built-in terminal (no `node-pty`) says so in New session instead of starting a chat.
   One engine at a time per session: a chat message on a session that is live in a terminal is refused (continue in the
   terminal), a terminal on a session whose chat is answering is refused, and opening the same session again attaches
-  to its open terminal instead of starting a second claude. Old chats from the history still open as chats.
+  to its open terminal instead of starting a second claude. An ended chat from the history opens as its entry; **Continue**
+  there resumes the same conversation in a live session.
 
 **Files and Changes = the token reads your project files.** The Files / Changes panel lists the folders of a registered
 project, previews its files and shows `git status` / `git diff` – so anyone with the token (or a phone with the cookie)

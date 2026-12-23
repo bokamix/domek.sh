@@ -30,7 +30,6 @@ export {
   renameSessionFor,
   resumeCommandFor,
   stopRunning,
-  focusRunText,
 } from './appdata/runs.js';
 
 export {
@@ -46,6 +45,7 @@ export {
 
 export {
   usageFor,
+  statsFor,
   snapshot,
   pendingInfo,
   approveProject,
@@ -75,7 +75,6 @@ export {
 
 export {
   sessionSpec,
-  helperSessionPlan,
   customSessionPlan,
   externalSessionPlan,
   branchSessionPlan,

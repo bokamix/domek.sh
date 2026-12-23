@@ -1,0 +1,204 @@
+/* =====================================================================================================================
+   232 e1 – the phone: readability and ergonomics (audit on iPhone screenshots, test/manual/232-shots.mjs).
+   Loaded last on purpose: it refines the phone rules of 01–10 without touching them, and every rule sits inside
+   max-width: 600px – the desktop (> 600 px) does not change. Only CSS: the JS of the panels stays as it is.
+   ===================================================================================================================== */
+@media (max-width: 600px) {
+  /* ---- 1. finger-sized controls (the audit measured 28–40 px; 44 px is the floor for a thumb) ---- */
+  /* the top bar and the project's head */
+  #topbar :is(.menu-btn, .files-btn, .win-btn) { min-height: 44px; min-width: 44px; justify-content: center; }
+  .proj-head.compact .ph-actions .btn.primary.new-session, .proj-head.compact .proj-more { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
+  /* a session's field: attach · dictate · stop · send, and ⋯ in its head */
+  :is(#chatForm, .term-form) .btn { min-width: 44px; min-height: 44px; }
+  :is(#chatForm, .term-form) :is(.send-btn, .attach-btn, .stop-btn) { width: 44px; height: 44px; }
+  .conv-head .head-more { min-width: 44px; }
+  /* Copy under a message: 19 px tall, 11.5 px text */
+  .msg-copy { min-height: 32px; padding-inline: 10px; font-size: 13px; }
+  /* segmented controls (Files · Changes · Automations, Preview · Source, Settings' Auto · Dark · Light …) */
+  .rp-tabs button, #fview .seg button, .dialog .seg button { min-height: 40px; }
+  .set-nav-btn { min-height: 44px; }
+  .tl-chip { min-height: 40px; }
+  /* small things that cannot grow without moving the layout get a bigger invisible hit area around them */
+  .tree-chev, #projToggle, .linkish { position: relative; }
+  .tree-chev::after, #projToggle::after, .linkish::after { content: ''; position: absolute; inset: -10px -8px; }
+
+  /* ---- 2. small labels that carry meaning (11 px → 12–13 px): a row's state, the session's state under its
+     title, the project's run place, the run legend, the tab bar's names ---- */
+  .pilot-row .pill, .pilot-row .ss-txt, .ss-label, .sl-text, .side-row .ss-txt, .st-proj { font-size: 13px; }
+  #termState, #chatState, .conv-head.has-hop > .term-state { font-size: 12px; }
+  .abl-item, .lbl, .bf-date, .nr-day, .cont-kicker { font-size: 12px; }
+  .mob-tab { font-size: 12px; }
+
+  /* ---- 3. the ✨ bubble floats bottom right over the screen: the end of every scrolled screen leaves it room, so the
+     last row / the last message's Copy / the footer's buttons are never under it ---- */
+  body:has(#apFab:not(.hidden)) :is(#main, #allp, #inbox) { padding-bottom: calc(var(--mobnav-h, 0px) + 84px); }
+  body:has(#apFab:not(.hidden)) .chat-log { padding-bottom: 76px; }
+  body.mob-projects:has(#apFab:not(.hidden)) #sidebar .side-foot { padding-right: 76px; }
+
+  /* ---- 4. a session's head (232 e2): two rows instead of one crowded row.
+       row 1:  ‹ back │ the title, up to two lines, the whole width │ ⋯
+       row 2:  agent  │ ● state · ctx                       │ [Terminal][Messages] │ ‹ n/m ›
+     every control is 44 px (‹ › and the view icons were 32–34 px), the title is no longer squeezed by them, and the
+     agent's avatar (hidden in e1 to make room) is back under ‹ as a small mark next to the state. The title's
+     container is `display: contents`, so the avatar and the name are placed on their own rows. ---- */
+  .term-head.conv-head {
+    display: grid;
+    grid-template-columns: 44px auto minmax(0, auto) minmax(0, 1fr) auto auto auto;
+    grid-template-rows: minmax(44px, auto) 44px;
+    column-gap: 4px;
+    row-gap: 0;
+    align-items: center;
+    height: auto;
+    min-height: 0;
+    padding-block: 2px 0;
+    padding-inline: 0 4px;
+  }
+  .term-head.conv-head > .back-btn { grid-area: 1 / 1; width: 44px; height: 44px; margin: 0; justify-content: center; }
+  .term-head.conv-head > .term-title { display: contents; }
+  .term-head.conv-head > .term-title .tt-name {
+    grid-area: 1 / 2 / 2 / 7;
+    align-self: center;
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.25;
+    padding-block: 4px;
+  }
+  .term-head.conv-head > .term-title .agent-tag { grid-area: 2 / 1; justify-self: center; display: inline-flex; }
+  /* "resumed" and "started by a tool" marks: no room in a phone head (the session list shows them) */
+  .term-head.conv-head > .term-title > :not(.agent-tag, .tt-name) { display: none; }
+  .term-head.conv-head > .term-dot { grid-area: 2 / 2; display: block; margin: 0; }
+  .term-head.conv-head > .term-state { grid-area: 2 / 3; display: block; min-width: 0; font-size: 13px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--dim); }
+  .term-head.conv-head > .ctx-meter:not(.hidden) { grid-area: 2 / 4; justify-self: start; min-width: 0; overflow: hidden; margin-left: 4px; font-size: 12px; }
+  .term-head.conv-head > .spacer { display: none; }
+  .term-head.conv-head > .head-more { grid-area: 1 / 7; width: 44px; min-width: 44px; height: 44px; padding: 0; justify-content: center; }
+  .term-head.conv-head > .mode-tabs { grid-area: 2 / 5; align-self: center; height: 36px; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: 12px; }
+  #term .term-head.conv-head .mode-tabs button { width: 44px; height: 30px; padding: 0; justify-content: center; border: 0; border-radius: 9px; position: relative; }
+  /* the hit area is the full 44 px row even though the pill is drawn smaller */
+  #term .term-head.conv-head .mode-tabs button::after { content: ''; position: absolute; inset: -7px -1px; }
+  #term .term-head.conv-head .mode-tabs button.on { background: var(--raised, var(--hover)); color: var(--text); box-shadow: 0 0 0 1px var(--line-strong); }
+  .term-head.conv-head .mode-tabs button .ico { display: block; opacity: 1; }
+  .term-head.conv-head .mode-tabs .mt-lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .term-head.conv-head > .sess-hop { grid-area: 2 / 6 / 3 / 8; justify-self: end; }
+  .term-head.conv-head .sess-hop .hop-btn { width: 44px; }
+  .term-head.conv-head .sess-hop .hop-n { min-width: 40px; font-size: 14px; }
+
+  /* ---- 4b. Settings' sections (232 e2): up to six tabs (General · Agents · Sessions · Voice · Phone & Remote ·
+     Diagnostics) ran off the screen in one row ("Voice" cut, the rest invisible); now a grid of three columns with
+     the icon over the name – every section visible at once, each a 52 px target ---- */
+  .settings-tabbed .set-nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; overflow: visible; padding: 0 0 10px; }
+  .settings-tabbed .set-nav-btn { flex-direction: column; justify-content: center; gap: 3px; min-height: 52px; padding: 6px 4px; font-size: 13px; line-height: 1.2; text-align: center; white-space: normal; border-radius: 12px; background: color-mix(in srgb, var(--text) 4%, transparent); }
+  .settings-tabbed .set-nav-btn.on { background: var(--sel); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); }
+
+  /* ---- 4c. an empty Inbox (232 e2, #15): "nothing waits" was lost among five blocks of text – the explanation of
+     the Inbox, the hello, the Assistant's card, the caught-up note and the automations' description. With nothing
+     waiting the phone keeps the short line "You are all caught up", the hello and the lists, and drops the prose. ---- */
+  .inbox-note.ib-none .inbox-note-txt, .inbox-note.ib-none .ib-all-msgs { font-size: 14px; }
+  .inbox-note.ib-none .inbox-note-txt { display: none; }
+  .inbox-note.ib-none .ib-all-msgs { margin-left: -1px; }
+  .inbox-empty.compact .ce-text { display: none; }
+  .inbox-empty.compact .ce-title { font-size: 16px; }
+  #inbox .auto-empty .ae-text { display: none; }
+
+  /* ---- 4d. section heads in capitals with wide spacing ("NEEDS YOU", "CONTINUE", the briefing's date) read slower
+     (232 e2, #16): normal case, a little bigger, still bold and in their colour ---- */
+  body.zb-tree .tree-subhead, .cont-row .cont-kicker, #inbox .inbox-gtitle, .pilot-head, #asstPanel .bf-date, .nr-day, .side-title, #sidebar .side-title, .sec-title, .sess-sub, .tl-src-h { text-transform: none; letter-spacing: 0; }
+  body.zb-tree .tree-subhead, .cont-row .cont-kicker, #inbox .inbox-gtitle, .pilot-head, .sess-sub { font-size: 14px; }
+  #asstPanel .bf-date, .nr-day, .side-title, #sidebar .side-title, .sec-title, .tl-src-h { font-size: 13px; }
+
+  /* ---- 4e. a session's row in the project list: 40 px measured (#22) – a finger's 44 ---- */
+  body.zb-tree #sidebar :is(.tree-sess, .asst-kids .tree-sess) { min-height: 44px; }
+
+  /* ---- 5. the terminal's key row: eleven keys were squeezed into one row and cut ("Ctrl+(", "Clea"); now each
+     key keeps its label and a 44 px target, and the row scrolls sideways when they do not fit ---- */
+  #term .term-keys { gap: 6px; padding: 8px 10px 0; overflow-x: auto; overscroll-behavior-x: contain; scroll-padding-inline: 10px; }
+  #term .term-keys button { flex: 1 0 auto; min-width: 44px; height: 44px; padding: 0 12px; font-size: 14px; border-radius: 10px; }
+}
+
+/* ---- 6. Assistant sheet on a phone (232 e2, assistant-panel.js PHONE): the chosen look (decision 2026-12-20 –
+   sentences, no cards) kept – a row is its sentence and ONE line under it: the main action as a button (the first
+   proposed answer, else Reply) and a quiet "More"; More unfolds the rest as a list of 44 px rows. e1's pills in
+   several lines took half the screen per row. ---- */
+@media (max-width: 600px) {
+  :is(#asstPanel.ap-sheet, .ib-brief) .bf-item { row-gap: 0; }
+  :is(#asstPanel.ap-sheet, .ib-brief) .bf-a { -webkit-tap-highlight-color: transparent; touch-action: manipulation; text-decoration: none; font-size: 15px; }
+  :is(#asstPanel.ap-sheet, .ib-brief) .bf-prow { display: flex; align-items: center; gap: 4px; margin-top: 8px; }
+  :is(#asstPanel.ap-sheet, .ib-brief) .bf-a.bf-main {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    max-width: calc(100% - 96px);
+    padding: 6px 16px;
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    color: var(--accent-text, var(--accent));
+    font-weight: 600;
+    line-height: 1.3;
+    text-align: left;
+    white-space: normal;
+  }
+  :is(#asstPanel.ap-sheet, .ib-brief) .bf-a.bf-more-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; border-radius: 12px; color: var(--dim); font-weight: 500; }
+  :is(#asstPanel.ap-sheet, .ib-brief) .bf-more-btn[aria-expanded='true'] { color: var(--text); }
+  :is(#asstPanel.ap-sheet, .ib-brief) .bf-mlist { display: flex; flex-direction: column; margin-top: 6px; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  :is(#asstPanel.ap-sheet, .ib-brief) .bf-a.bf-row { display: flex; align-items: center; width: 100%; min-height: 44px; padding: 0 14px; border-radius: 0; color: var(--text); font-weight: 500; }
+  :is(#asstPanel.ap-sheet, .ib-brief) .bf-a.bf-row + .bf-a.bf-row { border-top: 1px solid var(--border); }
+  :is(#asstPanel.ap-sheet, .ib-brief) .bf-a.bf-danger { color: var(--err); font-weight: 600; }
+  :is(#asstPanel.ap-sheet, .ib-brief) .bf-a:disabled { color: var(--faint); }
+  :is(#asstPanel.ap-sheet, .ib-brief) .bf-a.bf-main:disabled { border-style: dashed; background: transparent; }
+  :is(#asstPanel.ap-sheet, .ib-brief) .bf-a:active:not(:disabled) { background: var(--hover); }
+  :is(#asstPanel.ap-sheet, .ib-brief) .ap-own { margin-top: 8px; }
+  #asstPanel.ap-sheet .ap-head .btn.icon { width: 44px; height: 44px; } /* #17: the sheet's close was 36 px */
+}
+
+/* ---- 8. the decisions window (230, decisions.js) on a phone (232 e2): opened from the palette, it fills the screen
+   below the status bar, the keyboard hints are gone (no keys on a phone: neither the footer nor the 1 / R / G marks
+   on the buttons, nor ↵), every action is a 44 px button and the reply field 44 px / 16 px (no iOS zoom) ---- */
+@media (max-width: 600px) {
+  .dec-dlg { width: 100vw; max-width: none; height: var(--vvh, 100dvh); max-height: none; margin: 0; border-radius: 0; border: 0; padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
+  .dec-top { padding: 6px 4px 6px 18px; }
+  .dec-top .x { width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+  .dec-h { font-size: 20px; }
+  .dec-foot, .dec-a kbd, .dec-enter { display: none !important; }
+  .dec-list { padding: 4px 8px 16px; gap: 4px; }
+  .dec-item { min-height: 44px; padding: 10px 12px; font-size: 15px; }
+  .dec-item.on { padding: 14px 14px 16px; }
+  .dec-who { font-size: 16px; }
+  .dec-meta { font-size: 13px; }
+  .dec-sl { grid-template-columns: minmax(0, 1fr); font-size: 15px; }
+  .dec-sl dt { font-size: 12px; letter-spacing: 0.02em; text-transform: none; padding-top: 0; }
+  .dec-acts { gap: 8px; }
+  .dec-a { min-height: 44px; padding: 0 14px; border-radius: 12px; font-size: 15px; }
+  .dec-own-in { min-height: 44px; font-size: 16px; border-radius: 12px; }
+}
+
+/* ---- 8. 235 (Fitts): the target a finger really hits, at least 44×44 – an invisible hit area around controls that
+   measured smaller with room around them (test/manual/232-shots.mjs, metric "eff": probes 21 px around the centre).
+   Nothing moves or changes colour; only where taps land. Controls whose neighbour is closer than 22 px (a chevron
+   next to its project, ‹ n/m ›, Edit · Run now) are left as they are – they need a layout decision (235-raport.md). ---- */
+@media (max-width: 600px) {
+  #addFolder, #rescan, .ft-more, .md-copy, .msg-copy { position: relative; }
+  /* z-index: over the next row, which is painted later and would take the overlap */
+  #addFolder::after, #rescan::after { content: ''; position: absolute; inset: -4px 0; z-index: 1; }
+  .ft-more::after { content: ''; position: absolute; inset: -3px; }
+  .md-copy::after { content: ''; position: absolute; inset: -14px 0; z-index: 1; }
+  .msg-copy::after { content: ''; position: absolute; inset: -7px 0; }
+  #projToggle::after { inset: -13px -8px; z-index: 1; }
+  /* 235 e2: the folded "1 tool · …" line in Messages – only taller (::before: its ::after is the chevron) */
+  .chat-tools > summary { position: relative; }
+  .chat-tools > summary::before { content: ''; position: absolute; inset: -11px 0; }
+  .chat-tools[open] > summary::before { bottom: 0; } /* open: the first tool row right under it keeps its taps */
+}
+
+/* ---- 7. Files (right-panel.js – styles only): a file's preview showed no name on a phone – Preview / Source, Wrap,
+   Copy and the icons took the whole head; the name and path now get their own line under the buttons ---- */
+@media (max-width: 600px) {
+  #fview .fv-head { flex-wrap: wrap; row-gap: 0; }
+  #fview .fv-head > .fv-title { order: 10; flex: 1 0 100%; padding: 2px 6px 6px; }
+  #fview .fv-head > .fv-title .fv-name { font-size: 17px; }
+}

@@ -1,6 +1,7 @@
 // Modals, focus trapping, row keyboard navigation, and the Settings & Phone pairing dialogs.
 import { ctx } from './ctx.js';
 import { $, afterAnims, fill, h, I, IS_MAC, mark, toast } from './helpers.js';
+import { menuButtonKeydown, syncRoving, tabKeydown } from './a11y-keys.js';
 
 // ---------- modals ----------
 let modalKeys = null; // extra keys of the open modal (e.g. y/n in a confirmation)
@@ -12,12 +13,20 @@ const focusables = (root) => [...root.querySelectorAll(FOCUSABLE)].filter((el) =
 export function handleModalKey(e) {
   return !!modalKeys?.(e);
 }
-export function openModal(dialog, keys = null) {
+let modalGone = null; // 236: the open dialog's clean-up – run once, at once, when it closes (or another replaces it)
+const runGone = () => {
+  const f = modalGone;
+  modalGone = null;
+  f?.();
+};
+export function openModal(dialog, keys = null, onClose = null) {
   const m = $('modal');
   ctx.closeStatusPop(true); // 216: it would lie over the dialog (⌘K, ?); the focus comes back to its dot
   const a = document.activeElement;
   if (!modalOpen()) modalBack = a && a !== document.body && !m.contains(a) ? a : null; // a dialog replacing a dialog keeps the first opener
   ctx.setDrawer(false); // a dialog opened from the phone's project drawer (+ Add folder, approve) is not hidden behind it
+  runGone(); // 236: a dialog replacing one – what the first borrowed goes back first
+  modalGone = onClose;
   // 063 B: a real dialog for screen readers – named by its title (dialogBox: #dlgTitle; others: the head's text)
   dialog.setAttribute('role', 'dialog');
   dialog.setAttribute('aria-modal', 'true');
@@ -59,6 +68,7 @@ export function closeModal() {
   // 063 D: closed at once for the app (modalOpen() false, keys and focus back now); on screen the dialog plays its
   // exit (.leaving, inert – no clicks, no focus) and only then is emptied
   const m = $('modal');
+  runGone(); // before the dialog is emptied: what it borrowed goes back
   if (modalOpen()) {
     const gen = ++modalGen;
     m.className = 'leaving';
@@ -170,6 +180,10 @@ document.addEventListener(
   },
   true,
 );
+// 235: APG Tabs (←/→ Home End on the other tablists – Terminal | Messages, Settings, Files | Changes, subagents) and
+// APG Menu Button (↓/↑ on a "⋯" opens its menu)
+document.addEventListener('keydown', tabKeydown, true);
+document.addEventListener('keydown', menuButtonKeydown, true);
 
 // ---------- Settings (029): Hermes Agent's subagent budget of a one-shot run ----------
 // Read and written only through `hermes config get/set delegation.oneshot_max_children` (src/hermes-config.js). The
@@ -452,10 +466,13 @@ export async function settingsDlg(initialTab = 'general') {
     ctx.state.web && typeof Notification !== 'undefined' && Notification.permission === 'denied'
       ? h('div', { class: 'hint warn' }, 'Browser notifications are blocked in site settings.')
       : null;
+  // 245: one place for every channel – the standard ones first (this device, Web Push, the notch), ntfy and Telegram
+  // folded under "More channels" (same forms as before, phone-pairing.js)
   const notifSec = h(
     'div',
     { class: 'settings-sec notif-settings' },
     h('div', { class: 'set-title' }, 'Notifications'),
+    h('div', { class: 'hint notif-intro' }, 'How an agent that waits for you (an approval, a question, input) reaches you. These work without any setup.'),
     h('label', { class: 'chk-row' }, notifChk, h('span', {}, 'System notification when an agent waits for you (approval, question, input) – not while you are looking at it')),
     h('label', { class: 'chk-row' }, soundChk, h('span', {}, 'Subtle sound chime when an agent waits for you'), h('button', { type: 'button', class: 'btn ghost tiny', onclick: () => ux.playChime?.('inbox') }, 'Test')),
     permNote,
@@ -484,44 +501,23 @@ export async function settingsDlg(initialTab = 'general') {
           h('div', { class: 'set-sep' }),
         )
       : null;
+  const extraChannels = [window.ccs.ntfySettings ? ctx.ntfySec() : null, window.ccs.telegramSettings ? ctx.telegramSec() : null].filter(Boolean);
+  const moreSec = extraChannels.length
+    ? h(
+        'details',
+        { class: 'settings-sec more-channels' },
+        h('summary', { class: 'set-title more-channels-sum' }, 'More channels', h('span', { class: 'dim small' }, ' · ntfy, Telegram')),
+        h('div', { class: 'hint' }, 'Optional. Approve / Deny buttons in the ntfy app or in your own Telegram bot – for a phone without the Home Screen app, or if you live in Telegram. Both need domek serve running (the app starts it).'),
+        ...extraChannels,
+      )
+    : null;
 
-  const layoutSeg = h(
-    'div',
-    { class: 'seg sessions-layout-seg', role: 'radiogroup', 'aria-label': 'Sessions layout' },
-    [
-      [true, 'By project'],
-      [false, 'Classic'],
-    ].map(([on, lbl]) =>
-      h(
-        'button',
-        {
-          type: 'button',
-          role: 'radio',
-          'data-layout': on ? 'project' : 'classic',
-          'aria-checked': ctx.isByProject() === on ? 'true' : 'false',
-          class: ctx.isByProject() === on ? 'on' : '',
-          onclick: (e) => {
-            ctx.setSessionsLayout(on);
-            for (const b of layoutSeg.children) {
-              const sel = b.dataset.layout === (on ? 'project' : 'classic');
-              b.classList.toggle('on', sel);
-              b.setAttribute('aria-checked', sel ? 'true' : 'false');
-            }
-            e.currentTarget.focus();
-          },
-        },
-        lbl,
-      ),
-    ),
-  );
   const look = h(
     'div',
     { class: 'settings-sec appearance-settings' },
     h('div', { class: 'set-title' }, 'Appearance'),
     h('div', { class: 'hs-row' }, h('span', { class: 'hs-label' }, 'Theme'), themeSeg),
     h('div', { class: 'hs-row' }, h('span', { class: 'hs-label' }, 'Density'), densitySeg),
-    h('div', { class: 'hs-row hs-row-wrap' }, h('span', { class: 'hs-label' }, 'Sessions layout'), layoutSeg),
-    h('div', { class: 'hint' }, 'By project: live sessions under their project, the ones that need you on top. Classic: one flat list.'),
     h(
       'div',
       { class: 'hs-row' },
@@ -568,22 +564,24 @@ export async function settingsDlg(initialTab = 'general') {
       ? h(
           'div',
           { class: 'settings-sec usage-settings' },
-          h('div', { class: 'set-title' }, 'Usage'),
-          h('div', { class: 'hs-row' }, h('button', { class: 'btn ghost small usage-open', type: 'button', onclick: () => window.zbUsage.open() }, I('usage', 14), 'Tokens and cost…')),
-          h('div', { class: 'hint' }, 'Today, 7 and 30 days – by project and by agent. Plan usage is shown as its API equivalent.'),
+          h('div', { class: 'set-title' }, 'Stats'),
+          h('div', { class: 'hs-row' }, h('button', { class: 'btn ghost small usage-open', type: 'button', onclick: () => window.zbUsage.open() }, I('usage', 14), 'Tokens, cost and work stats…')),
+          h('div', { class: 'hint' }, 'Usage by project and agent (plan usage as its API equivalent), how long decisions waited for you, sessions left alone, automation health, agent time.'),
           h('div', { class: 'set-sep' }),
         )
       : null;
   const panes = {
-    general: h('div', { class: 'set-pane' }, look, usageSec, ctx.updatesSec(), notifSec, notchSec),
+    general: h('div', { class: 'set-pane' }, look, usageSec, ctx.updatesSec()),
+    notifications: h('div', { class: 'set-pane' }, notifSec, notchSec, moreSec),
     agents: h('div', { class: 'set-pane' }, agentsSec),
     sessions: h('div', { class: 'set-pane' }, ctx.statusSettings(), window.ccs.sessionSettings ? sessionSettingsSec() : null),
     voice: window.zbDictation ? h('div', { class: 'set-pane' }, window.zbDictation.settingsSection(null, { inDialog: true })) : null,
-    phone: h('div', { class: 'set-pane' }, ctx.phonePairingSec(), window.ccs.ntfySettings ? ctx.ntfySec() : null, window.ccs.telegramSettings ? ctx.telegramSec() : null),
+    phone: h('div', { class: 'set-pane' }, ctx.phonePairingSec()),
     diagnostics: window.zbDiag ? h('div', { class: 'set-pane' }, window.zbDiag.section()) : null,
   };
   const navItems = [
     ['general', 'settings', 'General'],
+    ['notifications', 'bell', 'Notifications'],
     ['agents', 'robot', 'Agents'],
     ['sessions', 'terminal', 'Sessions'],
     ...(panes.voice ? [['voice', 'mic', 'Voice']] : []),
@@ -600,6 +598,7 @@ export async function settingsDlg(initialTab = 'general') {
       b.classList.toggle('on', on);
       b.setAttribute('aria-selected', on ? 'true' : 'false');
     }
+    syncRoving(nav);
     fill(stage, panes[id]);
   };
   for (const [id, ic, lbl] of navItems) {

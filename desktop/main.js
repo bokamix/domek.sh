@@ -21,11 +21,13 @@ import { createRemoteTerms, annotateRemote } from '../src/sessions/remote-terms.
 import * as diag from '../src/server/diag.js';
 import { createInboxEvents } from '../src/notify/inbox-events.js';
 import { createPings, pingsPath } from '../src/notify/pings.js';
+import { createStale, staleRows, endOnHost } from '../src/notify/stale.js';
 import { watchShell, shellDirs } from '../src/sessions/shell-watch.js';
 import { watchDrafts } from '../src/sessions/assistant-watch.js';
 import { startExternalLive } from '../src/sessions/external-live.js';
 import { messageLogRemove, messageReport } from '../src/sessions/message-track.js';
 import { notchController } from './notch-window.js';
+import { asksModelStats } from '../src/notify/asks-model.js';
 import { isSmokeMode, initSmokeUserData, attachSmokeTest } from './smoke.js';
 
 const SMOKE = isSmokeMode();
@@ -233,6 +235,8 @@ function installMenu() {
         { label: 'Command Palette…', accelerator: 'CommandOrControl+K', click: send('palette') },
         { label: 'Quick Open File…', accelerator: 'CommandOrControl+P', click: send('quick-open') },
         { label: 'Open Inbox', accelerator: 'CommandOrControl+Shift+I', click: send('inbox') },
+        // 230: the page catches the key itself (also in the terminal); a press reaching both counts once (decisions.js)
+        { label: 'Decisions Waiting…', accelerator: isMac ? 'Command+D' : 'Alt+D', click: send('decisions') },
         { type: 'separator' },
         { role: 'reload' },
         { role: 'toggleDevTools' },
@@ -482,8 +486,9 @@ function wireIpc() {
   // task form
   handle('ccs:formOptions', () => data.FORM_OPTIONS);
   handle('ccs:preview', (_e, text) => data.previewSchedule(text));
-  handle('ccs:taskForm', onTask((_e, dir, id) => data.taskForm(hub, dir, id)));
   handle('ccs:saveTask', onTask((_e, dir, editId, values) => data.saveTask(hub, dir, editId, values || {})));
+  // 234: the new-automation chat (ideas, save, describe, undo, run now) – src/automations/new-automation.js
+  handle('ccs:newAutomation', onTask(async (_e, dir, op, arg) => (await import('../src/automations/new-automation.js')).automationChat(hub, dir, op, arg)));
   // opts.deleteFiles: also .domek/files/<id>/ (files pinned to the task – the page asks first)
   handle('ccs:deleteTask', onTask(async (_e, dir, id, opts) => {
     const r = data.deleteTask(hub, dir, id);
@@ -621,13 +626,47 @@ function wireIpc() {
   handle('ccs:assistantPings', (_e, opts) => pings.list(opts));
   handle('ccs:assistantPingReply', (_e, opts) => pings.reply(opts));
   handle('ccs:assistantPingDismiss', (_e, id) => pings.dismiss(id));
+  // 228: the sessions left alone – this app's terminals and the serve's (its catch-up data over the local socket)
+  const staleDetail = async (ids) => {
+    const c = await import('../src/sessions/catchup.js');
+    const mineIds = ids.filter((id) => host.terms.has(id));
+    const theirs = ids.filter((id) => !host.terms.has(id));
+    const r = theirs.length ? await remote.call('pty:catchup', [theirs]) : null;
+    return [...(await c.termDetails(host, mineIds)), ...(Array.isArray(r?.details) ? r.details : [])];
+  };
+  const stale = createStale({
+    host: 'app',
+    collect: async () => {
+      const c = await import('../src/sessions/catchup.js');
+      return staleRows(await c.buildCatchup({ hub, liveTerms: [...host.terms.list(), ...(await remote.list())], detail: staleDetail }));
+    },
+    deps: {
+      ptyReply: (id, text, o) => inboxCall('pty:reply', id, text, o),
+      // End session: here, or on the serve like pty:kill of a terminal the page is not attached to (166)
+      end: async (t) => (host.terms.has(t.pty) || !remote.available() ? endOnHost(host, t) : remote.end('assistant-stale', () => {}, t.pty)),
+    },
+    onChange: () => hub?.onChange?.(),
+  });
+  stale.start(); // 228 e2: the panel's briefing shows the items – look every 10 minutes
+  handle('ccs:assistantStale', (_e, opts) => stale.list(opts));
+  handle('ccs:assistantStaleSnooze', (_e, o) => stale.snooze(o));
+  handle('ccs:assistantStaleReply', (_e, o) => stale.reply(o));
+  handle('ccs:assistantStaleEnd', (_e, o) => stale.end(o));
   handle('ccs:active', async (e, opts) => {
     const o = opts && typeof opts === 'object' ? opts : {};
     const v = data.activeView(hub, [...host.terms.list(), ...(await remote.list())], new Date(), { ...o, onInbox });
     return { ...v, inboxEvents: inboxEvents.since(o.inboxSince, o.inboxBoot) };
   });
-  handle('ccs:setUnreadMark', (_e, key, on) => data.setUnreadMarkFor(key, on)); // 183: the same file as serve's
+  // 183: the same file as serve's · 248: read also ends "waiting" of a finished turn – here or in the serve that has it
+  handle('ccs:setUnreadMark', async (_e, key, on) => {
+    const r = data.setUnreadMarkFor(key, on);
+    if (!r.ok || on || host.markRead(key)) return r;
+    const there = (await remote.list()).some((t) => t.waiting && !t.waiting.asks && (key === `term:${t.id}` || key === `${t.dir}\n${t.runId}`));
+    if (there && !(await remote.call('pty:read', [key]))?.ok) return { ok: false, error: 'domek serve did not answer – try again' };
+    return r;
+  });
   handle('ccs:usage', (_e, opts) => data.usageFor(opts)); // 184: tokens and cost – the same summary as serve's
+  handle('ccs:stats', (_e, opts) => data.statsFor(opts)); // 246: Stats – usage and work hygiene (the same as serve's)
   handle('ccs:inbox', async () => data.inboxView(hub, [...host.terms.list(), ...(await remote.list())]));
   // declared inputs / outputs (028, src/io-api.js – the same as domek serve): answers, uploads, seen, outputs
   const ioApi = () => import('../src/mcp/io-api.js');
@@ -910,7 +949,7 @@ function wireIpc() {
   handle('ccs:contextApply', async (_e, dir, code, item, opts) => (dir === null || known(dir) ? (await import('../src/guards/context-apply.js')).contextApply(dir, code, item ?? null, opts) : notKnown));
   handle('ccs:contextUndo', async (_e, dir, id) => (dir === null || known(dir) ? (await import('../src/guards/context-apply.js')).contextUndo(dir, id ?? null) : notKnown));
   // Settings → Diagnostics + the page's own errors / long tasks (desktop/renderer/diag.js)
-  handle('ccs:diagStatus', () => diag.diagStatus());
+  handle('ccs:diagStatus', () => ({ ...diag.diagStatus(), asksModel: asksModelStats() })); // 237: the small model's calls / cost
   handle('ccs:diagReport', (_e, events) => diag.reportFromPage(events, 'renderer'));
   handle('ccs:diagOpenFolder', async () => {
     const dir = diag.logsDir();

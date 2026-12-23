@@ -1,6 +1,7 @@
 // Right panel (Files, Changes, Automations), context menu, resizable side columns, and file/diff preview tabs.
 import { ctx } from './ctx.js';
 import { $, afterAnims, fill, h, I, IS_MAC, lsGet, lsSet, mark, skel, tilde, toast } from './helpers.js';
+import { isTypeKey, itemLabel, typeaheadIndex, typeBuffer } from './a11y-keys.js';
 
 // ---------- the right panel: Files · Changes · Automations (021 e2b) ----------
 // Always the project of the active tab (state.dir). A wide screen: a column right of the window, toggled with ▥, its
@@ -268,10 +269,16 @@ export function ctxMenu(e, items, opts = {}) {
     if (ev.key === 'Tab') return ev.preventDefault(), ev.stopPropagation(), closeCtxMenu(true);
     // 063 E: a letter typed in the menu is not a shortcut of the page behind it (d would delete the selected automation)
     if (ev.key.length === 1) ev.stopPropagation();
+    // 235 (APG Menu Button): typeahead – a letter goes to the next item starting with it
+    if (isTypeKey(ev)) {
+      const j = typeaheadIndex(list.map(itemLabel), i, typed(ev.key));
+      if (j >= 0) ev.preventDefault(), list[j].focus();
+    }
   };
+  const typed = typeBuffer();
   const m = h(
     'div',
-    { class: 'ctx-menu', role: 'menu', onkeydown: keys },
+    { class: 'ctx-menu', role: 'menu', 'aria-label': opener?.getAttribute('aria-label') || 'Actions', onkeydown: keys },
     items.map(([label, fn]) => h('button', { role: 'menuitem', tabindex: '-1', onclick: (ev) => (ev.stopPropagation(), closeCtxMenu(true), fn()) }, label)),
   );
   ctxOpener = opener;
@@ -348,7 +355,7 @@ function treeRows(rel, depth, out) {
       e.type === 'symlink' ? h('span', { class: 'ft-tag' }, e.outside ? 'outside' : e.broken ? 'broken link' : 'link') : null,
       h('span', { class: 'spacer' }),
       e.git ? (isDir ? h('span', { class: 'ft-gdot', title: 'changed inside' }) : h('span', { class: 'ft-git', title: GIT_TXT[e.git] || e.git }, e.git)) : null,
-      dead ? null : h('button', { class: 'ft-more', title: 'More', 'aria-label': `More for ${e.name}`, onclick: (ev) => ctxMenu(ev, fileMenuItems(rp.dir, e.path, isDir)), onkeydown: (ev) => ev.stopPropagation() }, I('more')),
+      dead ? null : h('button', { class: 'ft-more', title: 'More', 'aria-label': `More for ${e.name}`, 'aria-haspopup': 'menu', onclick: (ev) => ctxMenu(ev, fileMenuItems(rp.dir, e.path, isDir)), onkeydown: (ev) => ev.stopPropagation() }, I('more')),
     );
     row.style.setProperty('--d', depth);
     out.push(row);
@@ -515,7 +522,7 @@ export function renderRpanel() {
       RP_TABS.map(([k, label]) =>
         h(
           'button',
-          { class: rp.tab === k ? 'on' : '', role: 'tab', 'aria-selected': rp.tab === k ? 'true' : 'false', 'data-rptab': k, onclick: () => setRpTab(k) },
+          { class: rp.tab === k ? 'on' : '', role: 'tab', 'aria-selected': rp.tab === k ? 'true' : 'false', tabindex: rp.tab === k ? '0' : '-1', 'data-rptab': k, onclick: () => setRpTab(k) },
           label,
           k === 'changes' && nChanges ? h('span', { class: 'rp-count' }, String(nChanges)) : null,
         ),
@@ -916,12 +923,12 @@ export function renderFview(t, { loading = false } = {}) {
     t.type === 'file' ? null : h('button', { class: 'btn ghost tiny', title: 'Open the file', onclick: () => openFileTab(t.dir, t.path) }, 'File'),
     h('button', { class: `btn ghost tiny fv-reload${loading ? ' busy' : ''}`, title: 'Refresh (r)', 'aria-label': 'Refresh', onclick: () => showFview(t, { reload: true }) }, I('refresh')),
     t.linked
-      ? h('button', { class: 'btn ghost tiny', title: 'More', 'aria-label': 'More', onclick: (e) => ctxMenu(e, linkedMenuItems(t.linked, t.path)) }, I('more'))
+      ? h('button', { class: 'btn ghost tiny', title: 'More', 'aria-label': 'More', 'aria-haspopup': 'menu', onclick: (e) => ctxMenu(e, linkedMenuItems(t.linked, t.path)) }, I('more'))
       : t.out
         ? d?.ok && d.kind !== 'pdf' && d.kind !== 'binary'
           ? fvActions(t, d)
           : null
-        : h('button', { class: 'btn ghost tiny', title: 'More', 'aria-label': 'More', onclick: (e) => ctxMenu(e, fileMenuItems(t.dir, t.path, false).filter(([l]) => l !== 'Open preview')) }, I('more')),
+        : h('button', { class: 'btn ghost tiny', title: 'More', 'aria-label': 'More', 'aria-haspopup': 'menu', onclick: (e) => ctxMenu(e, fileMenuItems(t.dir, t.path, false).filter(([l]) => l !== 'Open preview')) }, I('more')),
   );
   const meta =
     d?.ok && t.type === 'file'

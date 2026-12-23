@@ -9,7 +9,8 @@
 //   - chats: costUsd summed over the turns, tokens + billing from their stream (184)
 //   - terminal sessions: tokens from the transcript when the session ends (src/session.js), cost only for Hermes;
 //     a Claude terminal session has no cost here – it is shown as "no cost data", never priced from a table
-//   - verifier / summary calls of a run (verify.costUsd, recap.costUsd): added to the run's own cost
+//   - verifier / summary calls of a run (verify.costUsd, recap.costUsd): added to the run's own cost. An entry with only
+//     such a cost (a summarised Claude terminal session) still has no cost data of its own: ownCost false, in noCost
 // Nothing is guessed: a missing number stays missing (counted in noCost / noTokens), never 0.
 //
 // Who pays (cost buckets, never summed into one amount):
@@ -18,18 +19,20 @@
 //   api     – billed: an API key / Console login / extra usage / a cloud provider / a token, Hermes' provider cost
 //   unknown – a Claude entry from before the billing record (or without the init line)
 //
-// Windows: "today" = since the server's local midnight, "7d" / "30d" = the last 7 / 30 × 24 h; an entry counts at
-// finishedAt (when its cost was known), a running entry at startedAt. Cache: a small record per file keyed by
-// mtime/size (a file older than 31 days is not read at all), the whole summary memoised for CACHE_MS.
+// Windows: whole local days of the server, today included – "today", "7d" and "30d" start at the local midnight 0, 6
+// and 29 days ago (246 e3b: the same days the bars of Stats show); an entry counts at finishedAt (when its cost was
+// known), a running entry at startedAt. Cache: a small record per file keyed by mtime/size (a file older than 61 days
+// is not read at all), the whole summary memoised for CACHE_MS.
 import fs from 'node:fs';
 import path from 'node:path';
 import { homeDir } from './registry.js';
 import { runFile } from './store-io.js';
 import { isAssistantDir } from '../sessions/assistant-env.js';
+import { runOutcome } from './autostate.js';
 
 export const CACHE_MS = 30_000;
 const DAY = 24 * 3600e3;
-const KEEP_MS = 31 * DAY;
+const KEEP_MS = 61 * DAY; // 246 e3: two 30-day windows – Stats compares the last one with the one before
 const AGENT_LABEL = { claude: 'Claude Code', hermes: 'Hermes Agent', antigravity: 'Google Antigravity', codex: 'OpenAI Codex' };
 export const agentLabel = (a) => AGENT_LABEL[a] || a || 'Agent';
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
@@ -124,7 +127,8 @@ function streamTokens(run) {
 
 /**
  * One history entry → its usage record | null (nothing to count: a shell, an empty entry).
- * { at, project, agent, kind, tokens, cost, billing, open }
+ * { at, project, agent, kind, tokens, cost, ownCost, billing, open } – ownCost: the work itself reported a cost (cost may
+ * be the summary's or the verifier's alone)
  */
 export function runUsage(run, { readStreams = true } = {}) {
   if (!run || typeof run !== 'object') return null;
@@ -138,12 +142,33 @@ export function runUsage(run, { readStreams = true } = {}) {
   const open = run.status === 'running' && !run.finishedAt;
   const at = Date.parse(run.finishedAt || run.startedAt || '');
   if (!Number.isFinite(at)) return null;
-  return { at, project: typeof run.project === 'string' ? run.project : null, agent, kind, tokens, cost, billing: billingClass(run), open };
+  // 246: the facts Stats needs (src/core/stats.js) – kept in the same per-file cache
+  const start = Date.parse(run.startedAt || '');
+  const end = Date.parse(run.finishedAt || '');
+  return {
+    at,
+    project: typeof run.project === 'string' ? run.project : null,
+    agent,
+    kind,
+    tokens,
+    cost,
+    ownCost: num(run.costUsd) != null,
+    billing: billingClass(run),
+    open,
+    id: typeof run.id === 'string' ? run.id : null,
+    name: typeof run.name === 'string' ? run.name.slice(0, 120) : null,
+    scheduleId: typeof run.scheduleId === 'string' ? run.scheduleId : null,
+    outcome: kind === 'task' ? runOutcome(run) : null,
+    start: Number.isFinite(start) ? start : null,
+    end: Number.isFinite(end) ? end : null,
+    // its conversations (the ones before a /clear too) – where Stats finds the working time (src/sessions/work-time.js)
+    sessions: [...new Set([...(Array.isArray(run.sessionIds) ? run.sessionIds : []), run.sessionId])].filter((x) => typeof x === 'string' && x),
+  };
 }
 
 const emptyCost = () => ({ plan: 0, api: 0, unknown: 0 });
 const emptyGroup = (key, label) => ({ key, label, entries: 0, tokens: { input: 0, output: 0, cacheRead: 0 }, cost: emptyCost(), noCost: 0, noTokens: 0 });
-const projectLabel = (dir) => (!dir ? 'Unknown project' : isAssistantDir(dir) ? 'Inbox' : path.basename(dir) || dir);
+export const projectLabel = (dir) => (!dir ? 'Unknown project' : isAssistantDir(dir) ? 'Inbox' : path.basename(dir) || dir);
 const round = (v) => Math.round(v * 1e6) / 1e6;
 
 function addTo(g, r) {
@@ -154,7 +179,7 @@ function addTo(g, r) {
     g.tokens.cacheRead += r.tokens.cacheRead || 0;
   } else g.noTokens++;
   if (r.cost != null) g.cost[r.billing] += r.cost;
-  else g.noCost++;
+  if (!r.ownCost) g.noCost++;
 }
 function finish(g) {
   for (const k of Object.keys(g.cost)) g.cost[k] = round(g.cost[k]);
@@ -186,24 +211,25 @@ export function aggregate(records, since) {
   return { ...finish(all), open, byProject: sorted(byProject), byAgent: sorted(byAgent) };
 }
 
-/** Local midnight of `now`'s day (the server's time zone). */
-export function startOfDay(now) {
+/** Local midnight of the day `back` days before `now` (the server's time zone; 0 = today). */
+export function startOfDay(now, back = 0) {
   const d = new Date(now);
+  d.setDate(d.getDate() - back);
   d.setHours(0, 0, 0, 0);
   return d.getTime();
 }
 
 /** Usage records → { today, d7, d30 }. */
 export function summarize(records, now = new Date()) {
-  const t = now.getTime();
-  return { today: aggregate(records, startOfDay(now)), d7: aggregate(records, t - 7 * DAY), d30: aggregate(records, t - 30 * DAY) };
+  return { today: aggregate(records, startOfDay(now)), d7: aggregate(records, startOfDay(now, 6)), d30: aggregate(records, startOfDay(now, 29)) };
 }
 
 // ---------- reading ~/.domek/history with a per-file cache ----------
 const files = new Map(); // path → { mtimeMs, size, rec }
 let memo = null; // { home, at, value }
 
-function readRecords(now) {
+/** Every usage record of the last 61 days. info.olderAt = the last write of the oldest file left out as older (ms). */
+export function readRecords(now, info = {}) {
   const dir = path.join(homeDir(), 'history');
   let names = [];
   try {
@@ -223,9 +249,10 @@ function readRecords(now) {
     } catch {
       continue;
     }
-    // the file is written whenever the entry changes – one untouched for 31 days cannot fall in any window
+    // the file is written whenever the entry changes – one untouched for 61 days cannot fall in any window
     if (st.mtimeMs < oldest) {
       files.delete(p);
+      info.olderAt = Math.min(info.olderAt ?? Infinity, st.mtimeMs);
       continue;
     }
     let c = files.get(p);

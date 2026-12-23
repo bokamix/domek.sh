@@ -279,7 +279,7 @@ export function createTelegram({ getItem, deps, config = telegramConfig, fetchIm
     if (cfg.paired && m.from?.id === cfg.userId && !code) return reply(cfg, chat.id, `Already paired with domek.sh${cfg.enabled ? '' : ' (messages are off in Settings)'}.`);
     const p = cfg.pairing;
     const open = p && p.exp > now() && p.tries < MAX_PAIR_TRIES;
-    if (!open) return reply(cfg, chat.id, 'No pairing is open. In domek.sh: Settings → Phone & Remote → Telegram → Pair, then send the code shown there.');
+    if (!open) return reply(cfg, chat.id, 'No pairing is open. In domek.sh: Settings → Notifications → More channels → Telegram → Pair, then send the code shown there.');
     if (chat.type !== 'private' || chat.id !== m.from?.id) return reply(cfg, chat.id, 'Pair in a private chat with this bot, not in a group.');
     const given = Buffer.from(String(code || '').toUpperCase());
     const want = Buffer.from(p.code);

@@ -64,6 +64,26 @@ export function claudeSessionBg(entries, { shellEntries = entries, ...opts } = {
 }
 
 /**
+ * 237: does a live Claude session still work in the background (`bg` = claudeSessionBg(…, { live: true }).bg)? Its Stop
+ * hook fires when the main agent ends its turn, while a background sub-agent or command may run on (the screen says
+ * "Waiting for 1 background agent to finish") – the session is working, not done / waiting for the user. Counts:
+ *   – a background sub-agent running or waiting on its own background work (109), with its file (steps known – without
+ *     one nothing would ever make it stale: settle keeps a live sign-less task running);
+ *   – a background command running, with a known start or output file (the same reason).
+ * Not: a Monitor or cron job (they watch / wait by design – a persistent one would keep the session "working" for good),
+ * an endless task, and every ended / unknown / stopped one. Staleness is the module's own (STALE_LIVE_MS,
+ * WAIT_STALE_LIVE_MS, a quiet command → unknown): a hung or killed sub-agent stops counting by those rules.
+ */
+export function bgBusy(bg) {
+  return (Array.isArray(bg) ? bg : []).some((t) => {
+    if (!t || t.endless || (t.state !== 'running' && t.state !== 'waiting')) return false;
+    if (t.kind === 'subagent') return !!t.background && t.steps != null;
+    // a command with neither a start time nor an output file has no sign of life that could ever go stale either
+    return t.kind === 'shell' && t.state === 'running' && t.startedAt != null;
+  });
+}
+
+/**
  * e4 Hermes Agent: every background task of one session (delegate_task sub-agents, `terminal` background processes) →
  * { bg, subagents } – `subagents` (047 e2 cards) from the same tasks for a page of an older build.
  * opts: { data (rows of hermes.js bgQueries, null = none read), live, now, sessionId, alive (Set of live proc ids) }

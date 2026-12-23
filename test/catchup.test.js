@@ -156,9 +156,10 @@ test('catchup: Claude / Hermes / Antigravity / shell terminals and a chat – st
   const other = project();
   chatWith(other, 'chat-1', [['MARK7 rename the API', 'Renamed `getUser` to `fetchUser` in 4 files.']], { lastAt: ago(10 * 60_000) });
   const now = Date.now();
+  const asked30 = new Date(ago(30 * 60_000)).toISOString();
   const liveTerms = [
     { id: 'p-claude', dir, agent: 'claude', title: 'Login work', startedAt: ago(H), lastAt: now },
-    { id: 'p-hermes', dir, agent: 'hermes', title: 'Hermes', startedAt: ago(2 * H), lastAt: ago(10 * 60_000), question: { id: 'q1', questions: [{ question: 'Which database?' }] } },
+    { id: 'p-hermes', dir, agent: 'hermes', title: 'Hermes', startedAt: ago(2 * H), lastAt: ago(10 * 60_000), question: { id: 'q1', since: asked30, questions: [{ question: 'Which database?' }] } },
     { id: 'p-agy', dir, agent: 'antigravity', title: 'Agy', startedAt: ago(5 * H), lastAt: ago(3 * 24 * H), sleeping: true },
     { id: 'p-shell', dir, agent: 'shell', title: 'Shell', startedAt: ago(4 * H), lastAt: ago(2 * H) },
     { id: 'p-work', dir, agent: 'claude', title: 'Busy', startedAt: ago(6 * H), lastAt: now },
@@ -196,6 +197,7 @@ test('catchup: Claude / Hermes / Antigravity / shell terminals and a chat – st
   // Hermes asks a question (clarify)
   assert.equal(by['p-hermes'].state, 'waiting');
   assert.deepEqual(by['p-hermes'].waitingFor, { kind: 'question', text: 'Which database?' });
+  assert.equal(by['p-hermes'].since, asked30, '248: since the question, not the last output');
 
   // Antigravity asleep for 3 days, its last answer asks → reply; End? is offered, nothing ends
   assert.equal(by['p-agy'].state, 'sleeping');

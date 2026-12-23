@@ -29,7 +29,7 @@ test('the rows are exactly the left column’s: same order, branches under the p
   const column = T.groupByProject(active.filter((a) => !a.home), {}).byDir.get('/p/a').items;
   assert.deepEqual(ids(rows), ids(column));
   assert.deepEqual(ids(rows), ['new', 'chat', 'old', 'branch']);
-  assert.deepEqual(ids(T.hopRows({ active }, '/p/a', { flat: true })), ['old', 'new', 'branch', 'chat'], 'Classic: the flat list’s order');
+  assert.deepEqual(ids(T.hopRows({ active }, '/p/a', { flat: true })), ['new', 'chat', 'old', 'branch'], 'the old Classic option is ignored');
   assert.equal(T.hopRows(null, '/p/a').length, 0);
 });
 

@@ -65,7 +65,7 @@ export const LESSONS = [
     group: 'automations',
     title: 'Run it and read the result',
     text: 'Run now starts an automation without waiting for its time. Each run lands in the history with the answer, the files it changed and a verdict. Open a run to read it or continue the conversation with the agent.',
-    show: { view: 'overview', expand: '.all-activity', targets: ['.all-activity .actrow.run', '.automations .task', '#newTask'], tip: 'Open a project with an automation – Run now is on its row.' },
+    show: { view: 'overview', targets: ['.sessions .actrow.run', '.automations .task', '#newTask'], tip: 'Open a project with an automation – Run now is on its row.' },
     auto: 'run',
   },
   {
@@ -73,7 +73,7 @@ export const LESSONS = [
     group: 'automations',
     title: 'Let the verifier check the work',
     text: 'After a run a small read-only agent checks the files and git changes instead of trusting the main agent. Its verdict – done, warning or error – and suggested fixes appear on the run. You can turn it off per automation.',
-    show: { view: 'overview', expand: '.all-activity', targets: ['.all-activity .actrow.run', '.automations .task', '#newTask'], tip: 'The verdict is on every run of an automation; the switch is in the automation editor.' },
+    show: { view: 'overview', targets: ['.sessions .actrow.run', '.automations .task', '#newTask'], tip: 'The verdict is on every run of an automation; the switch is in the automation editor.' },
     auto: null,
   },
   {
@@ -96,8 +96,8 @@ export const LESSONS = [
     id: 'notify',
     group: 'phone',
     title: 'Get notified',
-    text: 'Choose how a waiting question reaches you: Web Push to the Home Screen app, ntfy or Telegram. Notifications carry Approve / Deny buttons where possible, so short answers do not even need the app.',
-    show: { view: 'settings:phone', targets: ['.set-nav-btn[data-stab="phone"]'], tip: 'Settings → Phone & Remote.' },
+    text: 'Choose how a waiting question reaches you: Web Push to the Home Screen app and notifications on the computer work out of the box; ntfy or Telegram are there if you prefer them. Notifications carry Approve / Deny buttons where possible, so short answers do not even need the app.',
+    show: { view: 'settings:notifications', targets: ['.set-nav-btn[data-stab="notifications"]'], tip: 'Settings → Notifications.' },
     auto: 'notify',
   },
   {

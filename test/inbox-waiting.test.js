@@ -94,12 +94,16 @@ test('answerPreview: the last 1–2 sentences, plain text; waitingState: the del
   assert.ok(long.length <= 80 && long.startsWith('…') && long.endsWith('end.'), long);
   const at = Date.now() - 1000;
   const turn = { at, text: 'Done. Should I deploy?' };
-  assert.equal(wait.waitingState(turn, { now: at + 100, waitMs: 500 }), null, 'not before the delay');
+  // 237: a turn that asks waits at once – quiet (no notification) before the delay and once seen
+  assert.deepEqual(wait.waitingState(turn, { now: at + 100, waitMs: 500 }), { since: new Date(at).toISOString(), text: 'Done. Should I deploy?', asks: true, quiet: true }, 'before the delay: quiet');
   assert.deepEqual(wait.waitingState(turn, { now: at + 600, waitMs: 500 }), { since: new Date(at).toISOString(), text: 'Done. Should I deploy?', asks: true });
-  // a plain report waits too (a state in Active) – but asks nothing, so it is no Inbox entry
+  // a plain report waits too (a state in Active) – but asks nothing, so it is no Inbox entry; only after the delay, unseen
   assert.equal(wait.waitingState({ at, text: 'Done. The tests pass.' }, { now: at + 600, waitMs: 500 }).asks, false);
-  assert.equal(wait.waitingState(turn, { watchedAt: at + 1, now: at + 600, waitMs: 500 }), null, 'seen after it ended');
-  assert.ok(wait.waitingState(turn, { watchedAt: at - 1, now: at + 600, waitMs: 500 }), 'seen only before it ended');
+  assert.equal(wait.waitingState({ at, text: 'Done. The tests pass.' }, { now: at + 100, waitMs: 500 }), null, 'a report: not before the delay');
+  assert.equal(wait.waitingState({ at, text: 'Done. The tests pass.' }, { watchedAt: at + 1, now: at + 600, waitMs: 500 }), null, 'a report: seen');
+  assert.equal(wait.waitingState(turn, { watchedAt: at + 1, now: at + 600, waitMs: 500 }).quiet, true, 'seen after it ended: still open, quiet');
+  assert.equal(wait.waitingState(turn, { watchedAt: at - 1, now: at + 600, waitMs: 500 }).quiet, undefined, 'seen only before it ended');
+  assert.equal(wait.waitingState({ at, text: 'Considering both.', asks: true, question: ' Which one? ' }, { now: at + 600, waitMs: 500 }).question, 'Which one?', 'the model’s question');
   assert.equal(wait.waitingState(turn, { repliedAt: at + 5, now: at + 600, waitMs: 500 }), null, 'answered');
   assert.equal(wait.waitingState(null, { now: at + 600, waitMs: 500 }), null);
   assert.deepEqual(wait.replyWrites('yes please'), ['yes please', '\r']);
@@ -171,9 +175,10 @@ test('Claude in a terminal: Stop → Inbox entry after the delay (not while watc
   await sleep(5);
   const t0 = Date.now();
   await runHook(settingsFile, 'Stop', { session_id: 's', hook_event_name: 'Stop', last_assistant_message: 'I fixed the tests. Want me to commit the change?' });
-  // checkable only while the 300 ms delay can't have passed yet (the hook process alone took longer under load)
-  if (Date.now() - t0 < 300) assert.equal(waitingItems().length, 0, 'not before the delay');
-  const it = await until(() => waitingItems()[0], 5000, 'waiting item');
+  // 237: a turn that asks is an Inbox entry at once – quiet (no notification) until the delay has passed
+  // (checkable only while the 300 ms delay can't have passed yet: the hook process alone took longer under load)
+  if (Date.now() - t0 < 250) assert.equal(waitingItems()[0]?.quiet, true, 'quiet before the delay');
+  const it = await until(() => waitingItems().find((i) => !i.quiet), 5000, 'waiting item');
   assert.equal(it.dir, dir);
   assert.equal(it.source.pty, a.id);
   assert.equal(it.source.agent, 'claude');
@@ -208,23 +213,28 @@ test('Claude in a terminal: Stop → Inbox entry after the delay (not while watc
   await runHook(settingsFile, 'UserPromptSubmit', { hook_event_name: 'UserPromptSubmit', prompt: 'yes, commit it' });
   await sleep(5);
   await runHook(settingsFile, 'Stop', { hook_event_name: 'Stop', last_assistant_message: 'Committed. All tests pass.' });
-  // a plain report – "waiting for you" in Active after the delay, but no Inbox entry and not counted
+  // a plain report – "waiting for you" in Active after the delay and in the Inbox (248) – as a finished session, no question
   await until(() => data.activeView(hub, host.terms.list()).active.find((x) => x.pty === a.id)?.state === 'waiting', 5000, 'Active: waiting');
   assert.equal(waitingItems().length, 0, 'a report asks nothing');
-  assert.equal(inbox().count, 0, 'not counted');
+  assert.deepEqual(inbox().items.map((i) => [i.type, i.source.pty, i.text]), [['unseen', a.id, 'Committed. All tests pass.']]);
+  assert.equal(inbox().count, 1, 'counted');
+  host.watch('page-1', a.id);
+  assert.equal(inbox().count, 0, 'opened: gone');
   await runHook(settingsFile, 'UserPromptSubmit', { hook_event_name: 'UserPromptSubmit', prompt: 'and push?' });
   await sleep(5);
   await runHook(settingsFile, 'Stop', { hook_event_name: 'Stop', last_assistant_message: 'Committed. Should I push it too?' });
-  await until(() => waitingItems()[0], 5000, 'waiting again');
+  await until(() => waitingItems().find((i) => !i.quiet), 5000, 'waiting again');
   host.watch('page-1', a.id);
-  assert.equal(waitingItems().length, 0, 'opened');
+  // 237: seen is not answered – the question stays open (Inbox, Active, ⌘D), only quiet
+  assert.equal(waitingItems().length, 1, 'opened: still open');
+  assert.equal(waitingItems()[0].quiet, true, 'opened: quiet');
   // watch only from a page attached to it
   await runHook(settingsFile, 'UserPromptSubmit', { hook_event_name: 'UserPromptSubmit', prompt: 'x' });
   await sleep(5);
   await runHook(settingsFile, 'Stop', { hook_event_name: 'Stop', last_assistant_message: 'Done. Which branch should it go to?' });
-  await until(() => waitingItems()[0], 5000, 'waiting once more');
+  await until(() => waitingItems().find((i) => !i.quiet), 5000, 'waiting once more');
   host.watch('page-2', a.id);
-  assert.equal(waitingItems().length, 1, 'a page not attached to it does not count');
+  assert.equal(waitingItems().filter((i) => !i.quiet).length, 1, 'a page not attached to it does not count');
   // a new turn started in the terminal (UserPromptSubmit) → leaves
   await runHook(settingsFile, 'UserPromptSubmit', { hook_event_name: 'UserPromptSubmit', prompt: 'typed in the terminal' });
   assert.equal(waitingItems().length, 0, 'new turn');
@@ -243,7 +253,7 @@ test('Hermes in a terminal: clarify question = Inbox card at once, answered with
   let look = { ok: true, source: 'hermes', entries: [{ role: 'user', text: 'plan the trip' }], total: 1, working: true, moved: true, question: null };
   const terms = createTerminals(pty, { idleMs: () => 0, hermesLook: async () => look });
   const { id } = terms.openSession({ kind: 'session', cwd: dir, exec: { file: '/bin/sh', args: [] }, agent: 'hermes', title: 'Hermes trip' }, { meta: { dir, runId: null } });
-  const items = () => data.inboxView(hub, terms.list()).items.filter((i) => i.type === 'question' || i.type === 'waiting');
+  const items = () => data.inboxView(hub, terms.list()).items.filter((i) => i.type === 'question' || i.type === 'waiting' || i.type === 'unseen');
   await sleep(150);
   assert.equal(items().length, 0, 'working');
 
@@ -266,16 +276,19 @@ test('Hermes in a terminal: clarify question = Inbox card at once, answered with
   assert.equal(items().length, 0, 'not shown again while Hermes writes the result');
 
   // the turn ends: the last message is Hermes's → after the delay, unless watched
-  // a plain report ("Anything else?" is only a closer) – waits in Active, not in the Inbox
+  // a plain report ("Anything else?" is only a closer) – waits in Active and as a finished session in the Inbox (248)
   look = { ok: true, source: 'hermes', entries: [{ role: 'user', text: 'plan the trip' }, { type: 'tool', name: 'clarify' }, { role: 'assistant', text: 'Paris it is. I booked the window seat. Anything else?' }], total: 3, working: false, moved: true, question: null };
   await until(() => terms.list().find((t) => t.id === id)?.waiting, 3000, 'turn ended');
-  assert.equal(items().length, 0, 'a report asks nothing');
+  assert.deepEqual(items().map((i) => i.type), ['unseen'], 'a report asks nothing');
   assert.equal(data.activeView(hub, terms.list()).active.find((x) => x.pty === id).state, 'waiting');
   look = { ...look, entries: [...look.entries, { role: 'user', text: 'and the hotel?' }, { role: 'assistant', text: 'Two hotels are free. Which one do you prefer – Lutetia or Ritz?' }], total: 5 };
   const w = await until(() => items().find((i) => i.type === 'waiting'), 3000, 'waiting');
   assert.equal(w.text, 'Two hotels are free. Which one do you prefer – Lutetia or Ritz?');
   terms.watch(id);
-  assert.equal(items().length, 0, 'watched');
+  assert.equal(items().length, 1, 'watched: still open (237)');
+  assert.equal(items()[0].quiet, true, 'watched: quiet');
+  terms.reply(id, 'Lutetia');
+  assert.equal(items().length, 0, 'answered');
   // a resumed session that never moved in this terminal does not wait
   look = { ...look, total: 6, moved: false };
   await sleep(500);

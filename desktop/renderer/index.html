@@ -23,15 +23,13 @@
         <!-- 050: the Inbox on top – always there, a counter only when something waits -->
         <!-- 039 e3: on a phone, "Continue: <the last session>" – one tap back to what was going on (hidden on a desktop) -->
         <section id="continueSec" class="side-sec side-continue hidden" aria-label="Continue the last session"></section>
-        <section class="side-sec side-inbox"><div id="inboxRow"></div><nav id="needsYou" class="needs-you hidden" aria-label="Sessions needing attention"></nav></section>
+        <section class="side-sec side-inbox"><div id="inboxRow"></div><div id="sideBrief" class="ib-brief side-brief hidden" role="region" aria-label="Needs you"></div></section>
         <section class="side-sec side-projects" id="projSec">
           <div class="side-title"><button id="projToggle" type="button" class="side-fold" aria-expanded="true" title="Collapse / expand projects"><span data-icon="chevron-down" data-icon-size="12"></span>Projects</button> <span id="pcount" class="dim side-count"></span><span class="spacer"></span><button id="rescan" class="btn ghost tiny side-act" title="Search the disk for projects now (f)" aria-label="Search the disk for projects"><span data-icon="refresh"></span></button><button id="addFolder" class="btn ghost tiny side-act" title="Add a project folder (a)" aria-label="Add folder"><span data-icon="plus"></span><span class="sa-label">Add folder</span></button></div>
           <div id="projFilterWrap" class="proj-filter-wrap hidden"><input id="projFilter" type="search" class="proj-filter" placeholder="Filter projects…" aria-label="Filter projects" autocomplete="off" /></div>
           <nav id="projects"></nav>
         </section>
         <section class="side-sec side-live">
-          <div class="side-title">Active <span id="acount" class="dim side-count"></span></div>
-          <nav id="active"></nav>
           <details id="recentSec" class="side-recent" open>
             <summary class="side-title">Recent</summary>
             <nav id="recent"></nav>
@@ -86,7 +84,7 @@
           <div id="updSlot" class="upd-slot"></div>
           <button id="rpanelBtn" class="tab-new rpanel-btn" title="Side panel: Files · Changes · Automations" aria-label="Side panel"><span data-icon="panel"></span></button>
           <!-- 210 e2: the Assistant's panel on the right of the window (a wide window only); the dot = open pings -->
-          <button id="apBtn" class="tab-new ap-btn hidden" title="Assistant (⌘J)" aria-label="Assistant panel" aria-expanded="false"><span data-icon="sparkle"></span><span id="apBadge" class="ap-badge hidden"></span></button>
+          <button id="apBtn" class="tab-new ap-btn hidden" title="Decisions and the Assistant (⌘D)" aria-label="Decisions and the Assistant" aria-haspopup="dialog" aria-expanded="false"><span data-icon="sparkle"></span><span id="apBadge" class="ap-badge hidden"></span></button>
         </nav>
         <div id="panes">
           <main id="main"></main>
@@ -226,10 +224,12 @@
         <div id="apGrab" class="ap-grab" aria-hidden="true"></div>
         <div id="apHead" class="ap-head"></div>
         <div id="apScroll" class="ap-scroll">
-          <div id="apPings" class="ap-pings" aria-label="Agents that want something from you"></div>
+          <section id="apBrief" class="ap-brief hidden" aria-label="What waits for you"></section>
           <div id="apConv" class="ap-conv" aria-label="Conversation with the Assistant"></div>
         </div>
         <div id="apDrafts" class="asst-drafts in-chat in-panel hidden" aria-label="Drafts of the Assistant"></div>
+        <!-- 227: an empty conversation – the agent it runs on, by the field -->
+        <div id="apAgent" class="ap-agent hidden"></div>
         <form id="apForm" class="ap-form"><textarea id="apInput" rows="1" placeholder="Ask the Assistant…" autocomplete="off" spellcheck="true" aria-label="Message the Assistant"></textarea><button id="apSend" class="btn primary send-btn" type="submit" title="Send (Enter)" aria-label="Send"><span data-icon="arrow-up" data-icon-size="16"></span></button></form>
       </aside>
       <div id="apToast" class="ap-toast hidden" role="status"></div>

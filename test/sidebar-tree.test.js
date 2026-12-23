@@ -112,21 +112,22 @@ test('needsYou: only urgent sessions, waiting before detached', () => {
   assert.deepEqual(J(T.needsYou(active, NOW).map((x) => x.runId)), ['ask', 'd']);
 });
 
-test('wiring: ships inside project-split.js (no serve restart needed), "By project" is the default, Classic in Settings', () => {
+test('wiring: ships inside project-split.js (no serve restart needed), "By project" is the only layout (240 e2)', () => {
   const html = fs.readFileSync(new URL('../desktop/renderer/index.html', import.meta.url), 'utf8');
   assert.match(html, /<script\s+type="module"\s+src="app\.js"><\/script>/);
   assert.equal(html.includes('sidebar-tree.js'), false, 'no extra script route that could 404 on a running serve');
   const app = readRendererApp();
   assert.ok(app.includes("import './project-split.js';"), 'app.js imports project-split.js');
   assert.equal(app.includes('sidebar-tree.js'), false, 'no extra script route that could 404 on a running serve');
-  assert.match(app, /Sessions layout/);
-  assert.match(app, /\[true, 'By project'\]/);
-  assert.match(app, /\[false, 'Classic'\]/);
-  // only an explicit 'classic' turns it off – a missing pref or the experiment's old `sidebarTree: false` does not
-  assert.match(app, /getPref\?\.\('sessionsLayout'\) !== 'classic'/);
+  // Classic is gone: no switch, no pref read – a stored `sessionsLayout: 'classic'` (or the old `sidebarTree`) changes nothing
+  assert.equal(/Sessions layout/.test(app), false);
+  assert.equal(/'Classic'/.test(app), false);
+  assert.equal(/getPref\?\.\('sessionsLayout'\)/.test(app), false, 'the old layout key is not read');
   assert.equal(/getPref\?\.\('sidebarTree'\)/.test(app), false, 'the old experiment key is not read');
+  assert.equal(/isByProject|setSessionsLayout/.test(app), false);
+  assert.match(app, /classList\.add\('zb-tree'\)/);
   const uxCtx = { window: {} };
   vm.runInNewContext(fs.readFileSync(new URL('../desktop/renderer/ux-plus.js', import.meta.url), 'utf8'), uxCtx);
-  assert.equal(uxCtx.window.zbUx.DEFAULT_PREFS.sessionsLayout, 'project');
+  assert.equal('sessionsLayout' in uxCtx.window.zbUx.DEFAULT_PREFS, false);
   assert.equal('sidebarTree' in uxCtx.window.zbUx.DEFAULT_PREFS, false);
 });

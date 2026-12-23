@@ -65,7 +65,27 @@
     return t && t.type !== 'overview' && t.dir === dir ? t.key : 'overview';
   }
 
-  const v = { inInbox, isGlobal, allScope, scopeOf, visibleTabs, shortLabel, neighbour, nthTab, remember, lastTab };
+  /** 229 e2: the most recently active tab first (`mru` is a list of keys); returns a new list, at most 200 keys. */
+  const touch = (mru, key) => [key, ...(Array.isArray(mru) ? mru : []).filter((k) => k !== key)].slice(0, 200);
+
+  /**
+   * 229 e2: where Option+N takes a project – its last tab (lastTab); when that tab is closed (or not known), the most
+   * recently active of the project's other open tabs (`mru`), else its newest tab opened by the user, else the Overview.
+   * The Overview remembered as the last tab stays the Overview.
+   */
+  function jumpTab(list, last, mru, dir) {
+    const k = lastTab(list, last, dir);
+    if (k !== 'overview' || (last && last[dir] === 'overview')) return k;
+    const mine = (t) => !!t && t.type !== 'overview' && t.type !== 'all' && !!dir && t.dir === dir;
+    for (const key of Array.isArray(mru) ? mru : []) {
+      const t = list.find((x) => x.key === key);
+      if (mine(t)) return t.key;
+    }
+    const rest = list.filter((t) => mine(t) && !t.auto);
+    return rest.length ? rest[rest.length - 1].key : 'overview';
+  }
+
+  const v = { inInbox, isGlobal, allScope, scopeOf, visibleTabs, shortLabel, neighbour, nthTab, remember, lastTab, touch, jumpTab };
   if (typeof module === 'object' && module.exports) module.exports = v;
   root.zbTabs = v;
 })(typeof window !== 'undefined' ? window : globalThis);

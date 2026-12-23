@@ -1,8 +1,35 @@
 // Project Overview main panel, project journal, Timeline/What's new/Usage/Assistant glue, and check domek.
 import { ctx } from './ctx.js';
 import { automationsPlace } from './automation-place.js';
-import { $, HIST_FILTERS, I, OFFLINE_TEXT, act, calmGone, calmPill, calmRows, cost, errShort, fill, h, histFilter, humanError, isSessionRow, kbRow, keep, mark, noteScroll, offline, outInfo, patchKids, reduceMotion, runDur, setHistFilter, stateMark, swatch, tilde, toast, withSig } from './helpers.js';
+import { $, I, OFFLINE_TEXT, act, calmGone, calmPill, calmRows, cost, errShort, fill, h, humanError, isSessionRow, kbRow, keep, mark, noteScroll, offline, outInfo, patchKids, reduceMotion, runDur, stateMark, swatch, tilde, toast, withSig } from './helpers.js';
 import { prReviewCard } from './pr-review.js'; // 220
+
+// ---------- 244: the project's Sessions list – its own filter (All projects → Recent activity keeps the shared one) ----------
+// Sessions first: a project with an automation every 30 minutes would bury its conversations under "All"
+export const SESS_FILTERS = [
+  ['sessions', 'Sessions'],
+  ['scheduled', 'Runs'],
+  ['all', 'All'],
+];
+const SESS_MORE = 20; // rows added by one "Show more"
+export function sessFilter() {
+  let v = ctx.state?.sessFilter;
+  if (!v) {
+    try {
+      v = localStorage.getItem('ccs.sessFilter');
+    } catch {}
+  }
+  return SESS_FILTERS.some(([k]) => k === v) ? v : 'sessions';
+}
+function setSessFilter(k) {
+  ctx.state.sessFilter = k;
+  ctx.state.sessMore = 0;
+  try {
+    localStorage.setItem('ccs.sessFilter', k);
+  } catch {}
+  ctx.state.sig = null;
+  ctx.render();
+}
 
 // ---------- main panel ----------
 let autosPlace = null; // 217: where Automations stands in the project on the screen
@@ -57,63 +84,69 @@ export function renderMain() {
   const tasks = ctx.automationsCard(p);
   autosPlace = automationsPlace(autosPlace, { dir: p.dir, count: p.schedules.length });
 
-  // ----- Sessions: chats, terminals and sessions started outside – live ones first, glowing -----
-  // 069 L (P2-1): conversations – "Live now" above "Earlier" – and, folded at the end, the runs started from elsewhere
-  // (claude -p by a script / cron / another scheduler), grouped by job, with a hint when one repeats an automation
-  const sessAll = p.runs.filter(isSessionRow);
+  // ----- 244: Sessions – the project's one list of what ran here: live sessions on top, under them the history of
+  // sessions and automation runs with a filter, "Show more" for older ones. It replaces the Sessions card + the folded
+  // "All activity" (which listed the same sessions twice). Runs of claude -p started elsewhere (a script, cron, another
+  // scheduler) stay folded at the end, grouped by job (069 L).
+  // an automation selected (its row in Automations, Next runs → here): only its runs – the sessions stay; under the
+  // Sessions filter the list shows All while it is selected (else the selection would show nothing)
+  const task = ctx.state.task ? p.schedules.find((s) => s.id === ctx.state.task) : null;
+  const filter = task && sessFilter() === 'sessions' ? 'all' : sessFilter();
   // an open chat glows only while it lives (Active, 031) – an idle one is just a row that a message continues
   const liveOf = (r) => (r.kind === 'external' ? r.active : r.mode === 'chat' ? !!r.chatOpen && !!ctx.liveRow({ type: 'chat', dir: ctx.state.dir, id: r.id }) : r.status === 'running');
-  const bgRuns = sessAll.filter((r) => r.headless);
-  const conv = sessAll.filter((r) => !r.headless);
-  const liveS = conv.filter(liveOf);
-  const restS = conv.filter((r) => !liveOf(r));
-  const SESS_N = window.zbTimeline ? 3 : 12; // 169 e2: compact – the Timeline under it tells the rest
-  const cap = Math.max(3, SESS_N - liveS.length);
-  const shownRest = ctx.state.sessMore ? restS : restS.slice(0, cap);
+  const bgRuns = filter === 'scheduled' ? [] : p.runs.filter((r) => isSessionRow(r) && r.headless);
+  // 244 e2: on a phone the live sessions are in the sections above (Needs you / Working now / Done recently) – the card
+  // is the history. A live one those sections leave out (its turn ended over a day ago, more than they hold) is its first
+  // row, never behind "Show more" (e3: zbPilot.sessionCard in project-split.js – pure)
+  const phone = ctx.isPhone();
+  const pilot = phone ? ctx.pilotSections(main, p.dir, p.runs.map((r) => (r.dir ? r : { ...r, dir: p.dir }))) : null;
+  const SESS_N = window.zbTimeline ? 8 : 12; // 169 e2: compact – the Timeline under it tells the rest
+  const { live: liveS, rest: shownRest, total, left, cap, openAbove } = window.zbPilot.sessionCard({ runs: p.runs, isSession: isSessionRow, isLive: liveOf, filter, taskId: task?.id, above: pilot?.liveIds, size: SESS_N, more: (Number(ctx.state.sessMore) || 0) * SESS_MORE });
   const subHead = (text, cls = '') => withSig(h('div', { class: `sess-sub${cls ? ` ${cls}` : ''}`, role: 'heading', 'aria-level': '3', 'data-keep': `sub:${cls}` }, text));
   // 151 e2: scrolled (or a finger down) – a row keeps its slot, also across "Live now" / "Earlier"; new ones wait
   // 152: on a phone the cards are under a folded "More" – while folded their lists do not follow the view's scroll
-  const phone = ctx.isPhone();
   if (phone && ctx.state.flashTask) ctx.setPilotMore('proj', true); // came to an automation (Next runs): show it
   const moreOff = phone && !ctx.pilotMoreOpen('proj');
-  const sessCalm = calmRows('main:sessions', moreOff ? null : main,`${p.dir}|${!!ctx.state.sessMore}`, [...liveS, ...shownRest], (r) => r.id, (r) => (liveS.includes(r) ? 'live' : 'rest'));
+  const sessCalm = calmRows('main:sessions', moreOff ? null : main, `${p.dir}|${filter}|${task?.id || ''}|${cap}`, [...liveS, ...shownRest], (r) => r.id, (r) => (liveS.includes(r) ? 'live' : 'rest'));
   const liveRowsC = sessCalm.filter((x) => x.tag === 'live');
   const restRowsC = sessCalm.filter((x) => x.tag !== 'live');
-  const calmSessRow = (x) => calmGone(ctx.sessionRow(x.item, !x.gone && liveOf(x.item)), x.gone);
+  // a session reads as in the left column (sessionRow: opens its chat / terminal); a run as a history row (its window)
+  const calmSessRow = (x) => calmGone(isSessionRow(x.item) ? ctx.sessionRow(x.item, !x.gone && liveOf(x.item)) : histRow(x.item, p.dir), x.gone);
+  const anything = p.runs.length > 0;
+  const filterBar = anything
+    ? h(
+        'div',
+        { class: 'seg hist-filter', role: 'group', 'aria-label': 'Show', onclick: (e) => e.stopPropagation() },
+        SESS_FILTERS.map(([k, label]) => h('button', { type: 'button', class: filter === k ? 'on' : null, 'data-filter': k, 'aria-pressed': filter === k ? 'true' : 'false', onclick: (e) => (e.preventDefault(), setSessFilter(k)) }, label)),
+      )
+    : null;
   const sessions = h(
     'div',
     { class: 'card sessions', 'data-patch': 'sessions' },
     // "New session" lives once, in the project's header
-    // 063 E (P3-12): no sessions yet – the title line alone, the explanation under the "i"
-    withSig(h('div', { class: 'card-title', 'data-keep': 'title' }, I('chat'), 'Sessions', conv.length ? h('span', { class: 'dim' }, ` ${conv.length}`) : h('span', { class: 'dim card-empty-line' }, 'none yet', infoTip('Chats and terminal sessions in this folder show up here – also the ones started outside domek.sh. New session (t) starts one.')))),
+    // 063 E (P3-12): nothing yet – the title line alone, the explanation under the "i"
+    withSig(h('div', { class: 'card-title', 'data-keep': 'title' }, I('chat'), 'Sessions', anything ? (total || !openAbove ? h('span', { class: 'dim' }, ` ${total}`) : null) : h('span', { class: 'dim card-empty-line' }, 'none yet', infoTip('Chats, terminal sessions and automation runs in this folder show up here – also the sessions started outside domek.sh. New session (t) starts one.')), h('span', { class: 'spacer' }), filterBar), filter, anything, total, openAbove),
+    task && filter !== 'sessions' ? withSig(h('div', { class: 'sess-only small dim', 'data-keep': 'only' }, `Runs of ${task.name} only · `, h('button', { type: 'button', class: 'linkish', onclick: () => ctx.selectTask(task.id) }, 'Show all runs')), task.id, task.name) : null,
     liveRowsC.length ? [subHead(`Live now · ${liveRowsC.length}`, 'live'), liveRowsC.map(calmSessRow)] : null,
-    liveRowsC.length && restRowsC.length ? subHead('Earlier') : null,
+    (phone || liveRowsC.length) && restRowsC.length ? subHead('Earlier') : null,
     restRowsC.map(calmSessRow),
-    restS.length > cap ? withSig(h('button', { class: 'btn ghost more-btn', 'data-keep': 'more', onclick: () => ((ctx.state.sessMore = !ctx.state.sessMore), ctx.refresh()) }, ctx.state.sessMore ? 'Show fewer' : `Show all ${conv.length}`)) : null,
+    anything && !liveRowsC.length && !restRowsC.length ? withSig(h('div', { class: 'none', 'data-keep': 'none' }, filter === 'scheduled' ? 'No automation runs yet.' : openAbove ? 'No earlier sessions – the open ones are at the top.' : filter === 'sessions' ? 'No sessions in this folder yet.' : 'Nothing has run yet.'), filter, openAbove) : null,
+    left > 0 || ctx.state.sessMore
+      ? withSig(
+          h(
+            'div',
+            { class: 'more-row', 'data-keep': 'more' },
+            left > 0 ? h('button', { type: 'button', class: 'btn ghost more-btn', onclick: () => ((ctx.state.sessMore = (Number(ctx.state.sessMore) || 0) + 1), ctx.refresh()) }, `Show more · ${left}`) : null,
+            ctx.state.sessMore ? h('button', { type: 'button', class: 'btn ghost more-btn', onclick: () => ((ctx.state.sessMore = 0), ctx.refresh()) }, 'Show fewer') : null,
+          ),
+          left,
+          ctx.state.sessMore,
+        )
+      : null,
     bgRuns.length ? ctx.elsewhereGroup(bgRuns, liveOf) : null,
   );
-
-  // ----- All activity: the old mixed timeline, folded (the two lists above are the everyday view) -----
-  // 069 J: an automation's runs are in its own window (openTaskView) – All activity is the project's whole history
-  const taskName = null;
-  const filter = taskName ? 'all' : histFilter();
-  const runs = ctx.state.task ? p.runs.filter((r) => r.scheduleId === ctx.state.task) : p.runs.filter((r) => filter === 'all' || (filter === 'sessions') === isSessionRow(r));
-  const filterBar = taskName
-    ? null
-    : h(
-        'div',
-        { class: 'seg hist-filter', role: 'group', 'aria-label': 'Show', onclick: (e) => e.stopPropagation() },
-        HIST_FILTERS.map(([k, label]) => h('button', { class: filter === k ? 'on' : null, 'data-filter': k, 'aria-pressed': filter === k ? 'true' : 'false', onclick: (e) => (e.preventDefault(), setHistFilter(k)) }, label)),
-      );
-  const hist = h(
-    'details',
-    { class: 'card all-activity', 'data-patch': 'all-activity', open: !!taskName || !!ctx.state.histOpen, ontoggle: (e) => (ctx.state.histOpen = e.target.open) },
-    keep(h('summary', { class: 'card-title' }, taskName ? `All activity · ${taskName}` : 'All activity', h('span', { class: 'dim' }, ` ${runs.length}`), h('span', { class: 'spacer' }), filterBar, taskName ? h('button', { class: 'btn ghost show-all', onclick: (e) => (e.preventDefault(), ctx.selectTask(ctx.state.task)) }, 'All history', h('kbd', {}, 'h')) : null), 'sum', ctx.state.task),
-    runs.length ? null : keep(h('div', { class: 'none' }, filter === 'sessions' ? 'No sessions in this folder yet.' : 'Nothing has run yet.'), 'none'),
-    calmRows('main:hist', (ctx.state.histOpen || taskName) && !moreOff ? main : null, `${p.dir}|${filter}|${ctx.state.task || ''}|${!!ctx.state.histOpen}`, runs.slice(0, 200), (r) => r.id).map((x) => calmGone(histRow(x.item, ctx.state.dir), x.gone)),
-  );
-  // 063 E (P2-1): what you run first – Automations, Sessions; then what happened (Recently), the folded Suggestions,
-  // and All activity – right under Automations while one is selected (its runs, P3-10)
+  // 063 E (P2-1): what you run first – Automations, Sessions; then what happened (the Timeline / Recently) and the
+  // folded Suggestions
   // patched, not replaced – the session rows that did not change stay the same nodes (scroll, glow, finger)
   // 145: the scroll log (Diagnostics) gets a line when a re-render moved #main or changed its height
   const before = { top: main.scrollTop, h: main.scrollHeight };
@@ -123,17 +156,19 @@ export function renderMain() {
   const timeline = window.zbTimeline ? window.zbTimeline.view(p) : keep(journalCard(p), 'journal', p.dir, p.journal, ctx.state.journalBusy === p.dir);
   const review = keep(reviewCard(p), 'review', p.dir, p.review, p.mainAgent, ctx.state.reviewBusy);
   const prs = prReviewCard(p); // 220: pull requests waiting for your review – only while there are any
+  const stats = window.zbUsage?.card ? window.zbUsage.card(p.dir) : null; // 246: the project's numbers, one compact card
   // 217: a project without automations starts with its sessions – the small Automations card goes under them
   const [runA, runB] = autosPlace.first ? [tasks, sessions] : [sessions, tasks];
   // 152: the phone – the project's three sections on top, every card (nothing dropped) under More
-  if (phone) patchKids(main, [head, banner, prs, ctx.pilotSections(main, p.dir, p.runs.map((r) => (r.dir ? r : { ...r, dir: p.dir }))), ctx.pilotMore('proj', ctx.learnHint(), runA, runB, review, hist), timeline]);
-  // 169 e2: the Timeline right under what you run – Suggestions and All activity (folded, one line each) after it
-  else patchKids(main, [head, banner, ctx.learnHint(), prs, runA, taskName ? hist : null, runB, timeline, review, taskName ? null : hist]);
+  if (phone) patchKids(main, [head, banner, prs, pilot, ctx.pilotMore('proj', ctx.learnHint(), runA, runB, stats, review), timeline]);
+  // 169 e2: the Timeline right under what you run – Suggestions (folded, one line) after it
+  else patchKids(main, [head, banner, ctx.learnHint(), prs, runA, runB, stats, timeline, review]);
   ctx.tickTimes(main);
   if (main.scrollTop !== before.top || (before.top && main.scrollHeight !== before.h)) noteScroll('main-render', { from: Math.round(before.top), to: Math.round(main.scrollTop), h0: before.h, h: main.scrollHeight });
-  if (ctx.state.scrollHist && taskName) {
+  // 069 I: an automation selected on a phone – its runs (in Sessions) are below the fold: bring them into view
+  if (ctx.state.scrollHist) {
     ctx.state.scrollHist = false;
-    requestAnimationFrame(() => (noteScroll('main-into-view', { by: 'history' }), hist.scrollIntoView({ block: 'start', behavior: reduceMotion() ? 'auto' : 'smooth' })));
+    if (task) requestAnimationFrame(() => (noteScroll('main-into-view', { by: 'history' }), sessions.scrollIntoView({ block: 'start', behavior: reduceMotion() ? 'auto' : 'smooth' })));
   }
   // "More" of a closed journal entry only when something is hidden – points, sessions, or a summary cut at 2 lines
   for (const b of main.querySelectorAll('.jl-entry:not(.open) .jl-more:not([data-need])')) {
@@ -272,12 +307,8 @@ window.zbTimeline?.init({
   reduceMotion: () => reduceMotion(),
   busy: (dir) => ctx.state.journalBusy === dir,
   updateNow: (dir) => journalUpdate(dir),
-  // 218: the Active list (the left column's) – the Timeline's "Active" filter and its live badges go by it
+  // 218: the Active list (the left column's) – the Timeline's live badges go by it
   active: () => ctx.state.act,
-  openActive: (a) => ctx.openActive(a),
-  unreadOf: (a) => ctx.unreadOf(a),
-  plainTitle: (t) => ctx.plainTitle(t),
-  stateMark,
   patchKids,
   withSig,
   // a source of an entry: a chat / terminal / external session or an automation run (as journalLinks)
@@ -307,7 +338,8 @@ window.zbWhatsNew?.init({
 $('whatsNewBtn')?.addEventListener('click', () => (ctx.setDrawer(false), window.zbWhatsNew?.open()));
 if (!window.ccs.whatsNew) $('whatsNewBtn')?.classList.add('hidden'); // an older server under this page
 // ---------- 184: tokens and cost (desktop/renderer/usage.js) – the line above Settings and its sheet ----------
-window.zbUsage?.init({ h, I, openModal: (d) => ctx.openModal(d), closeModal: () => ctx.closeModal(), dialogBox: (...a) => ctx.dialogBox(...a), isPhone: () => ctx.isPhone() });
+// 246: the line opens Stats; a project's Overview has its compact Stats card (zbUsage.card)
+window.zbUsage?.init({ h, I, openModal: (d) => ctx.openModal(d), closeModal: () => ctx.closeModal(), dialogBox: (...a) => ctx.dialogBox(...a), isPhone: () => ctx.isPhone(), openRun: (dir, id) => ctx.selectRun(id, dir) });
 // ---------- 168 e2: the Assistant (desktop/renderer/assistant.js) – app.js opens its chat and gives it its helpers ----------
 /** Opens the Assistant's conversation (fresh: a new one – the old one's window closes, it stays in the history). */
 export async function openAssistant(opts = {}) {
@@ -384,7 +416,7 @@ window.zbAssistant?.init({
   agentsDlg: () => ctx.agentsDlg(),
   projectName: (dir) => ctx.state.snap?.projects.find((p) => p.dir === dir)?.name || String(dir || '').split('/').filter(Boolean).pop() || 'project',
   // which of its views is on screen: the Inbox, or the Assistant's chat
-  visible: (w) => (w === 'panel' ? !!ctx.apShown?.() : w === 'inbox' ? ctx.tabs.active === 'inbox' : (!$('chat').classList.contains('hidden') && !!window.zbAssistant?.isDir(ctx.chatV.dir)) || (!$('term').classList.contains('hidden') && isAsstTerm())),
+  visible: (w) => (w === 'panel' ? !!(ctx.apChatShown || ctx.apShown)?.() : w === 'inbox' ? ctx.tabs.active === 'inbox' : (!$('chat').classList.contains('hidden') && !!window.zbAssistant?.isDir(ctx.chatV.dir)) || (!$('term').classList.contains('hidden') && isAsstTerm())),
   onDue: () => ctx.termFitSoon?.(ctx.term),
   openAssistant: (o) => openAssistant(o),
   // a sent draft → its session: a live terminal (by its run) or the chat

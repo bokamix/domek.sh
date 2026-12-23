@@ -169,13 +169,13 @@ test('learnState / learnMark in all four places, allowed from the phone (not LOC
 });
 
 // ---------- 130 e2 ----------
-test('e2: Review and ⌘K complete themselves from the page; run lessons point at the run row (All activity) first', () => {
+test('e2: Review and ⌘K complete themselves from the page; run lessons point at the run row (Sessions, 244) first', () => {
   const by = Object.fromEntries(learn.LESSONS.map((l) => [l.id, l]));
   assert.equal(by.review.auto, 'page');
   assert.equal(by.palette.auto, 'page');
   for (const id of ['run-result', 'verifier']) {
-    assert.equal(by[id].show.targets[0], '.all-activity .actrow.run', id);
-    assert.equal(by[id].show.expand, '.all-activity', id);
+    assert.equal(by[id].show.targets[0], '.sessions .actrow.run', id);
+    assert.equal(by[id].show.expand, undefined, `${id}: nothing folded to open any more`);
     assert.ok(by[id].show.targets.includes('#newTask'), `${id}: the old fallback stays`);
     assert.ok(!by[id].show.targets.includes('.task-row'), `${id}: no selector that does not exist`);
   }

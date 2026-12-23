@@ -1,5 +1,6 @@
 // Data refresh, polling, notch sync, manual unread marks, session branching, Inbox notifications, and project/task actions.
 import { ctx } from './ctx.js';
+import { setUnseen } from './briefing.js';
 import { $, OFFLINE_TEXT, act, calmPill, offline, toast } from './helpers.js';
 
 // ---------- data ----------
@@ -55,6 +56,7 @@ export async function refresh() {
         ctx.state.act = a;
         actFresh = true;
         ctx.syncAutoTabs(); // 141
+        setUnseen(a.unseen); // 248: the rows of the finished sessions come with the states of the left column
       } else if (!window.ccs.active) ctx.state.act = null;
     } catch {
       // a failed call keeps the last answer – null would drop the projects only live sessions / the Inbox keep on
@@ -73,7 +75,7 @@ export async function refresh() {
     }
     if (ctx.tabs.active === 'all') ctx.loadAll(); // All projects (026): its own call, renders itself when it comes
     // re-render only when something changed – keeps text selection and scroll while nothing happens
-    const sig = JSON.stringify([{ ...ctx.state.snap, now: 0 }, ctx.state.proj, ctx.state.run, ctx.state.dir, ctx.state.task, ctx.state.runId, ctx.state.sessMore, ctx.liveSig(), ctx.state.act?.inboxDirs, ctx.projFilterText, ctx.projCollapsed, ctx.ux.getPref?.('pinnedProjects'), ctx.ux.getPref?.('projShowAll'), ctx.isByProject()]);
+    const sig = JSON.stringify([{ ...ctx.state.snap, now: 0 }, ctx.state.proj, ctx.state.run, ctx.state.dir, ctx.state.task, ctx.state.runId, ctx.state.sessMore, ctx.liveSig(), ctx.state.act?.inboxDirs, ctx.projFilterText, ctx.projCollapsed, ctx.ux.getPref?.('pinnedProjects'), ctx.ux.getPref?.('projShowAll')]);
     // 151: no unconditional render while something runs – its clocks tick locally (tickTimes), the rest is patched
     if (sig !== ctx.state.sig) {
       // a finger on the page (017 e2): replacing the touched node mid-swipe would cut the gesture off (iOS sends
@@ -190,6 +192,20 @@ export function setMarkedUnread(a, on) {
     });
   repaint();
 }
+/**
+ * 248: Mark as read of a finished session nobody has looked at (a row of the Inbox) – the server ends its "waiting", this
+ * page its unread dot. a: { type: 'term', dir, pty, runId }. → the server's answer.
+ */
+export async function markRead(a) {
+  const k = markKeyOf(a);
+  if (!k || !window.ccs?.setUnreadMark) return { ok: false, error: 'Not a session' };
+  const r = await window.ccs.setUnreadMark(k, false);
+  if (r?.ok) {
+    ctx.unreadTabs.delete(window.zbSideTree.tabKeyOf(a) || '');
+    if (Array.isArray(r.marks) && ctx.state.act) ctx.state.act.unreadMarks = r.marks;
+  }
+  return r;
+}
 /** the menu item: Mark as unread / Mark as read (null where there is nothing to mark). */
 export function markUnreadItem(a, label = ctx.menuItem) {
   if (!a || !canMarkUnread(a)) return null;
@@ -226,6 +242,7 @@ export async function branchSession(b) {
   branching.add(k);
   setTimeout(() => branching.delete(k), 1500);
   if (b.type === 'chat') {
+    toast('↻ Branching this session…', 'info'); // 235 e2 (Doherty): the menu is gone, the new chat takes a moment
     let r;
     try {
       r = await window.ccs.chatStart(b.dir, { branchOf: b.runId });
@@ -307,6 +324,7 @@ export async function pollInboxHidden() {
     const a = await window.ccs.active(activeOpts());
     if (a) {
       ctx.state.act = a;
+      setUnseen(a.unseen);
       if (ctx.ux.notifyOn?.(!!ctx.state.web)) takeInboxEvents(a.inboxEvents);
       if (notchV.on) (trackBackgroundAttention(), syncNotch());
     }
@@ -334,13 +352,19 @@ export const setDrawer = (open) => {
   // 151 e2: the drawer's "N new ↑" pill follows it in / out (after its slide)
   setTimeout(() => calmPill($('sidebar')), 320);
 };
-export function selectProject(dir) {
+/**
+ * A click on a project row – or, with `jump` (229 e2: Option+N), the jump to the project's last open tab: a closed last
+ * tab falls back to its most recent other tab (zbTabs.jumpTab), and the project already shown stays as it is.
+ */
+export function selectProject(dir, { jump = false } = {}) {
+  const same = dir === ctx.state.dir;
+  const inside = same && !window.zbTabs.isGlobal(ctx.curTab(), ctx.homeDir());
+  if (jump && inside) return;
   setDrawer(false);
   if (ctx.mob.page) (ctx.mobSetPage(false), (ctx.mob.last.projects = 'overview')); // a row of the Projects list → its Overview
-  const same = dir === ctx.state.dir;
   // the project comes back to its last window (wide screen); the selected project clicked again = its Overview;
   // the phone always goes to the Overview (windows are layers there)
-  const back = same && !window.zbTabs.isGlobal(ctx.curTab(), ctx.homeDir()) ? 'overview' : ctx.isPhone() ? 'overview' : window.zbTabs.lastTab(ctx.tabs.list, ctx.tabs.last, dir);
+  const back = inside || ctx.isPhone() ? 'overview' : jump ? window.zbTabs.jumpTab(ctx.tabs.list, ctx.tabs.last, ctx.tabs.mru, dir) : window.zbTabs.lastTab(ctx.tabs.list, ctx.tabs.last, dir);
   if (!same) {
     // the project first: the Overview tab then shows it (and the sidebar marks it) right away
     ctx.state.dir = dir;
