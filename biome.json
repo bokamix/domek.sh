@@ -11,6 +11,7 @@
       "types/**",
       "!!**/node_modules",
       "!!desktop/node_modules",
+      "!!desktop/renderer/vendor",
       "!!marketing",
       "!!site",
       "!!topics",

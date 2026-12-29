@@ -1,6 +1,7 @@
 // Files & images pasted/dropped/attached into terminals, and PTY data/exit event listeners.
 import { ctx } from './ctx.js';
 import { $, I, fill, h, mark, toast } from './helpers.js';
+import { startExit, startOutput, startReady } from './start-input.js';
 
 const kit = window.ccsTermKit;
 
@@ -203,8 +204,14 @@ window.ccs.onPtyData((id, d) => {
     if (inst === ctx.term) $('termWake')?.classList.add('hidden');
   }
   if (inst.pend) return void inst.pend.push(d); // attaching: after the kept buffer (showTerm)
+  inst.outAt = Date.now();
   // the first visible output replaces the skeleton (a TUI's opening control sequences alone are a black screen)
-  inst.t.write(d, inst.load ? () => ctx.termHasText(inst) && ctx.termLoaded(inst) : undefined);
+  inst.t.write(d, inst.load ? () => ctx.termHasText(inst) && ctx.termLoaded(inst) : inst.start ? () => startOutput(inst) : undefined);
+});
+// 263: its program reads its input now (or asks something first); everything printed before is on the screen by then
+window.ccs.onPtyReady?.((id, start) => {
+  const inst = ctx.terms.get(id);
+  if (inst?.t) inst.t.write('', () => startReady(inst, start));
 });
 // a reconnect whose missed output is no longer all kept: the whole buffer comes again
 window.ccs.onPtyReset?.((id) => ctx.terms.get(id)?.t?.reset());
@@ -241,13 +248,14 @@ window.ccs.onPtyExit((id, info) => {
   };
   // messages the conversation did not show yet (a session that did not wake up, …): the window stays until it is known
   // what became of them – closed, it took the message with it and nobody was told
-  const open = !info.lost && inst.mOut?.length > 0;
+  const typed = startExit(inst, info); // 263: a text typed during its start that did not get in – kept in the window too
+  const open = !info.lost && (inst.mOut?.length > 0 || typed);
   if (!info.lost && !keepForError && !open) return close();
   if (keepForError || open) inst.keepEnded = true;
-  if (open) {
+  if (open && inst.mOut?.length) {
     ctx.termOutsEnded(inst).then((left) => {
       if (left) toast('✗ the session ended without your message – it is kept in its window', 'err');
-      else if (!keepForError && ctx.terms.get(id) === inst) close();
+      else if (!keepForError && !typed && ctx.terms.get(id) === inst) close();
     });
   }
   const why = info.idle ? `closed after ${idleLabel(info)} without activity` : info.lost ? 'the connection to the terminal was lost' : `session ended${info.exitCode ? ` (exit ${info.exitCode})` : ''}`;

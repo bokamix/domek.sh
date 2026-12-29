@@ -24,6 +24,12 @@ import type {
 export type Unsubscribe = () => void;
 
 /** Terminal viewport dimensions. */
+/** 263: a session's program that starts – "ready" = it reads its input (sure: it said so; paste: bracketed paste is on). */
+export interface PtyStart {
+  state: 'starting' | 'asks' | 'unsure' | 'ready';
+  sure: boolean;
+  paste: boolean;
+}
 export interface PtySize {
   cols: number;
   rows: number;
@@ -34,6 +40,26 @@ export interface ActionResult {
   ok: boolean;
   error?: string;
   [key: string]: unknown;
+}
+
+/** Settings → Computers (260): another computer running domek serve – never with its secret. */
+export interface ComputerInfo {
+  id: string;
+  name: string;
+  url: string;
+  addedAt: string;
+  expiresAt: string | null;
+}
+export interface ComputerStatus {
+  ok: boolean;
+  id: string;
+  error?: string;
+  state?: 'online' | 'offline' | 'revoked';
+  version?: string | null;
+  ownVersion?: string | null;
+  versions?: 'same' | 'older' | 'newer' | 'unsupported' | null;
+  expiresAt?: string | null;
+  detail?: string | null;
 }
 
 /** Snapshot payload returned by `window.ccs.snapshot()`. */
@@ -316,11 +342,12 @@ export interface WindowCcsApi {
   externalContinue(dir: string, agent: AgentId, id: string, text: string, opts?: Record<string, unknown>): Promise<ActionResult>;
 
   // --- Built-in PTY Terminals ---
-  ptyOpen(dir: string | null, kind: string, ref?: unknown, size?: PtySize | null): Promise<ActionResult & { id?: string; total?: number }>;
-  ptyWrite(id: string, d: string): void;
+  ptyOpen(dir: string | null, kind: string, ref?: unknown, size?: PtySize | null): Promise<ActionResult & { id?: string; total?: number; start?: PtyStart }>;
+  /** now: typed in the terminal itself while its program starts – not kept until it is ready (263) */
+  ptyWrite(id: string, d: string, now?: boolean): void;
   ptyResize(id: string, cols: number, rows: number): void;
   ptyKill(id: string): void;
-  ptyAttach(id: string, size?: PtySize | null, from?: number | null): Promise<ActionResult & { buffer?: string; total?: number; reset?: boolean; gone?: boolean; cached?: boolean }>;
+  ptyAttach(id: string, size?: PtySize | null, from?: number | null): Promise<ActionResult & { buffer?: string; total?: number; reset?: boolean; gone?: boolean; cached?: boolean; start?: PtyStart }>;
   ptyDetach(id: string): void;
   ptyMessages(id: string, since?: number, sent?: string[]): Promise<MessagesPayload>;
   ptySubagent(id: string, agentId: string): Promise<Record<string, unknown>>;
@@ -330,6 +357,7 @@ export interface WindowCcsApi {
   onPtyData(fn: (id: string, data: string) => void): Unsubscribe;
   onPtyExit(fn: (id: string, info: { exitCode?: number | null; signal?: number | string | null; lost?: boolean }) => void): Unsubscribe;
   onPtyReset(fn: (id: string) => void): Unsubscribe;
+  onPtyReady(fn: (id: string, start: PtyStart) => void): Unsubscribe;
 
   /** A message typed into a session, confirmed; `again`: the session restarted, send all of it; `done`: it has it already. */
   ptyWriteAck(id: string, d: string, key?: string | null, msg?: MessagePiece | null): Promise<ActionResult & { offline?: boolean; timeout?: boolean; unconfirmed?: boolean; duplicate?: boolean; again?: boolean; done?: boolean }>;
@@ -342,7 +370,20 @@ export interface WindowCcsApi {
   // --- Files, Git Changes, Linked Files & Task Files ---
   listDir(dir: string, rel?: string): Promise<Record<string, unknown>>;
   listAllFiles(dir: string): Promise<Record<string, unknown>>;
-  readFile(dir: string, rel: string): Promise<Record<string, unknown>>;
+  /** 261 e3: files and folders by name → { ok, items: [{ path, name, dir }], total, partial }. */
+  searchFiles(dir: string, query: string): Promise<Record<string, unknown>>;
+  /** 231: opts.unless = a version the caller has → { same: true } without content while unchanged. */
+  readFile(dir: string, rel: string, opts?: { unless?: string | null }): Promise<Record<string, unknown>>;
+  /** 231: the editor's Save – refused with { conflict: true, version } when the file changed since `opts.base`. */
+  writeFile(dir: string, rel: string, text: string, opts: { base: string }): Promise<ActionResult & { conflict?: boolean; version?: string | null; size?: number; mtime?: number | null; same?: boolean }>;
+  /** 261 e2: tidying a project's files. A taken name is never replaced: { ok: false, taken: true }. */
+  newFile(dir: string, rel: string, text?: string, opts?: { eol?: 'lf' | 'crlf' }): Promise<ActionResult & { path?: string; version?: string; size?: number; mtime?: number; taken?: boolean; noFolder?: boolean }>;
+  newFolder(dir: string, rel: string): Promise<ActionResult & { path?: string; taken?: boolean }>;
+  /** `to` is the whole new path (rename, move or both). */
+  moveEntry(dir: string, from: string, to: string): Promise<ActionResult & { path?: string; dir?: boolean; taken?: boolean }>;
+  entryInfo(dir: string, rel: string): Promise<ActionResult & { name?: string; kind?: 'file' | 'dir' | 'link'; id?: string; trash?: boolean; count?: number; more?: boolean; git?: boolean }>;
+  /** To the Trash; for good only with permanent: true. { noTrash: true } = not deleted, ask again. */
+  deleteEntry(dir: string, rel: string, opts: { id: string; permanent?: boolean }): Promise<ActionResult & { permanent?: boolean; noTrash?: boolean; changed?: boolean }>;
   gitStatus(dir: string): Promise<Record<string, unknown>>;
   gitDiff(dir: string, rel?: string, opts?: Record<string, unknown>): Promise<Record<string, unknown>>;
   gitStage(dir: string, rel: string): Promise<ActionResult>;
@@ -366,6 +407,8 @@ export interface WindowCcsApi {
   /** Electron only */
   pickAttachments?(dir: string, chatId: string): Promise<ActionResult>;
   /** Electron only */
+  projectFileData?(dir: string, folder: string, name: string, bytes: ArrayBuffer | Uint8Array, opts?: { keepBoth?: boolean }): Promise<ActionResult & { files?: Array<Record<string, unknown>>; taken?: boolean }>;
+  /** Electron only */
   attachData?(dir: string, chatId: string, name: string, bytes: ArrayBuffer | Uint8Array): Promise<ActionResult>;
   /** Electron only */
   termFileData?(dir: string, termId: string, name: string, bytes: ArrayBuffer | Uint8Array): Promise<ActionResult>;
@@ -377,7 +420,7 @@ export interface WindowCcsApi {
   taskFileData?(dir: string, id: string, name: string, bytes: ArrayBuffer | Uint8Array): Promise<ActionResult>;
 
   /** Web / serve only */
-  uploadFile?(kind: 'chat' | 'task' | 'term' | string, dir: string, ref: string, file: Blob & { name?: string }, onProgress?: (fraction: number) => void): Promise<ActionResult & { files?: Array<Record<string, unknown>> }>;
+  uploadFile?(kind: 'chat' | 'task' | 'term' | 'project' | string, dir: string, ref: string, file: Blob & { name?: string }, onProgress?: (fraction: number) => void, opts?: { keepBoth?: boolean }): Promise<ActionResult & { files?: Array<Record<string, unknown>> }>;
   /** Web / serve only */
   fileUrl?(dir: string, rel: string, opts?: { download?: boolean }): string;
   /** Web / serve only */
@@ -399,6 +442,13 @@ export interface WindowCcsApi {
   pairingInfo(): Promise<Record<string, unknown>>;
   serveAddresses(): Promise<Record<string, unknown>>;
   enableTailscaleServe(): Promise<ActionResult>;
+  /** 260 e4: what waits for the user on the other computers (src/server/far-inbox.js); main: also what waits on this one. */
+  otherInboxes(opts?: { main?: boolean; inboxSince?: number; inboxBoot?: string; pushId?: string; focused?: boolean }): Promise<OtherInboxes>;
+  computers(): Promise<{ ok: boolean; error?: string; self?: { name: string }; computers: ComputerInfo[] }>;
+  computerStatus(id: string): Promise<ComputerStatus>;
+  computerAdd(link: string, name?: string): Promise<ActionResult & { computer?: ComputerInfo; repaired?: boolean }>;
+  computerRename(id: string, name: string): Promise<ActionResult & { computer?: ComputerInfo }>;
+  computerRemove(id: string): Promise<ActionResult & { signedOut?: boolean; note?: string }>;
   ntfySettings(): Promise<Record<string, unknown>>;
   setNtfySettings(v: Record<string, unknown>): Promise<ActionResult>;
   ntfyTest(v?: Record<string, unknown>): Promise<ActionResult>;
@@ -420,6 +470,10 @@ export interface WindowCcsApi {
   offline?: OfflineCacheApi;
   /** Web / serve only */
   reconnectNow?(): void;
+  /** Web / serve only: the computer chosen in the switcher (260), null = the main one */
+  machineState?(): { id: string; name: string; state: 'ok' | 'offline' | 'revoked' | 'unknown' | 'main'; old: boolean; error: string | null } | null;
+  /** Web / serve only */
+  onMachine?(fn: (state: unknown) => void): Unsubscribe;
   /** Web / serve only */
   onOldServer?(fn: (old: boolean) => void): Unsubscribe;
 
@@ -457,8 +511,22 @@ export interface WindowCcsApi {
   dictationLive: boolean;
 }
 
+/** One thing that waits: ready to draw (plain text) and to open (href – a link made on the main computer). */
+export interface FarItem { key: string; type: string; project: string | null; agent: string; title: string | null; text: string; since: string | null; href: string }
+export interface OtherInboxes {
+  ok: boolean;
+  main: { name: string; items: FarItem[] } | null;
+  /** had: how many things waited when it was last reached (it is away now, so items is empty) */
+  computers: { id: string; name: string; state: 'online' | 'offline' | 'revoked' | 'old' | null; asOf: string | null; had: { count: number; at: string } | null; items: FarItem[] }[];
+  inboxEvents: { boot: string; seq: number; events: Record<string, unknown>[] } | null;
+}
+
 declare global {
   interface Window {
     ccs?: WindowCcsApi;
+    /** Electron only: the methods of this computer (the preload). `ccs` is this one, or another computer over `ccsFar` (260). */
+    ccsApp?: WindowCcsApi;
+    /** Electron only: the way to another computer through the main process (desktop/far.js); used by app/far-link.js alone. */
+    ccsFar?: Record<string, (...args: any[]) => any>;
   }
 }

@@ -2,6 +2,7 @@
 import { ctx } from './ctx.js';
 import { $, I, IS_MAC, OFFLINE_TEXT, fill, h, offline, paintCtx, tilde, toast } from './helpers.js';
 import { oscLinks, registerTermLinks } from './term-links.js';
+import { startArmed, startDirect, startDispose, startDraft, startFailed, startFocus, startInput, startInsert, startKeyOf, startKeydown, startLeft, startLook, startMoved, startOpened, startReady, startShown, startTake } from './start-input.js';
 
 const kit = window.ccsTermKit;
 
@@ -82,6 +83,7 @@ export function applyAllTermAppearance() {
     if (!inst.t) continue;
     inst.t.options.fontSize = fs;
     inst.t.options.theme = th;
+    startLook(inst);
     if (inst === term) fitInst(inst);
   }
 }
@@ -119,7 +121,7 @@ function newTermInst() {
       [ctx.menuItem('Paste'), async () => {
         try {
           const txt = await navigator.clipboard.readText();
-          if (txt && inst.id && !inst.ended) window.ccs.ptyWrite(inst.id, kit.pasteText(txt, !!t.modes?.bracketedPasteMode) || txt);
+          if (txt && inst.id && !inst.ended) window.ccs.ptyWrite(inst.id, kit.pasteText(txt, !!t.modes?.bracketedPasteMode) || txt, startDirect(inst));
         } catch {
           toast('Paste with ⌘V / Ctrl+V', 'info');
         }
@@ -133,7 +135,13 @@ function newTermInst() {
   });
   // touch screens: a tap must not open the system keyboard over the terminal – typing goes through the bar
   if (ctx.touchUI()) el.querySelector('.xterm-helper-textarea')?.setAttribute('inputmode', 'none');
-  t.onData((d) => inst.id && !inst.ended && !inst.replaying && window.ccs.ptyWrite(inst.id, d));
+  // 263: keys typed while a start's text is going in (or the attach is on its way) wait for it – in order
+  t.onData((d) => {
+    if (inst.replaying) return;
+    if (inst.holdKeys) return void inst.holdKeys.push(d);
+    if (inst.id && !inst.ended) window.ccs.ptyWrite(inst.id, d, startDirect(inst));
+  });
+  el.addEventListener('keydown', (e) => startKeydown(inst, e), true);
   t.onResize(({ cols, rows }) => inst.id && !inst.ended && window.ccs.ptyResize(inst.id, cols, rows));
   // the window shortcuts (Cmd/Ctrl+1..9, Cmd+W, Cmd+K/P/F/,/+/−/0, Ctrl+Shift+C/V) are the app's, not the program's
   t.attachCustomKeyEventHandler((e) => {
@@ -197,6 +205,7 @@ export function disposeTerm(pty, { kill = false } = {}) {
   if (!inst) return;
   terms.delete(pty);
   clearTimeout(inst.mTimer);
+  startDispose(inst, { over: kill || !!ctx.userEndingPtys?.has(pty) || (inst.ended && !inst.lost) });
   if (inst === term && ctx.termDict) window.zbDictation.cancelFor(ctx.termDict); // nothing left to paste into
   if (!inst.ended && inst.id) {
     if (kill) window.ccs.ptyKill(inst.id);
@@ -217,7 +226,7 @@ function useTerm(inst) {
       window.zbDictation.cancelFor(ctx.termDict);
       toast('Dictation cancelled – another terminal is on screen', 'info');
     }
-    if (term.id) term.draft = $('termInput').value;
+    if (term.id || term.start || term.startKey) term.draft = $('termInput').value;
     $('termInput').value = inst.draft || ''; // its height: updateTermBar, once the bar is laid out
   }
   term = inst;
@@ -228,6 +237,7 @@ function useTerm(inst) {
   ctx.syncSessionOpen();
   paintTermHead();
   fitInst(inst);
+  startShown(inst);
 }
 export function paintTermHead() {
   const hd = term.head;
@@ -258,7 +268,7 @@ export function paintTermState() {
   const runShells = actTasks.filter(ctx.isShell).length; // 133
   const runSubs = actTasks.length - runShells;
   const subTxt = `${runSubs ? ` · ${runSubs} subagent${runSubs === 1 ? '' : 's'}` : ''}${runShells ? ` · ${runShells} in background` : ''}`;
-  $('termState').textContent = term.stateText || (term.ended || !row ? '' : `${ctx.HEAD_STATE[row.state] || ctx.STATE_TXT[row.state] || ''}${term.mModel ? ` · ${term.mModel}` : ''}${subTxt}`);
+  $('termState').textContent = term.stateText || (term.ended || !row || term.start ? '' : `${ctx.HEAD_STATE[row.state] || ctx.STATE_TXT[row.state] || ''}${term.mModel ? ` · ${term.mModel}` : ''}${subTxt}`);
   $('termState').title = !term.stateText && row?.state === 'sleeping' ? ctx.SLEEP_TIP : term.stateTip || '';
   paintCtx($('termCtx'), term.id && term.mode === 'messages' && !term.ended && !term.mText ? term.mCtx : null); // 211
 }
@@ -289,10 +299,8 @@ export const menuLabel = (icon, text) => h('span', { class: 'mi-title' }, I(icon
 export function hideTerm() {
   if (ctx.subV.src?.kind === 'pty') ctx.closeSub();
   clearTimeout(term.mTimer);
-  if (term.id) {
-    term.draft = $('termInput').value;
-    ctx.draftStore.set(`term:${term.id}`, term.draft);
-  }
+  if (term.id || term.start) term.draft = $('termInput').value;
+  if (term.id) ctx.draftStore.set(`term:${term.id}`, term.draft);
   $('termWake')?.classList.add('hidden');
   term = blankTerm();
   ctx.syncAssistantTerm(); // 223
@@ -324,14 +332,14 @@ function showTermInfo(inst, r, kind) {
 }
 /** A new terminal (New session, Continue, Open session, add / improve with Claude) – in a new window (tab). */
 const termOpening = new Set(); // kind:ref of terminals being opened – a double click (Continue, o) opens one
-export async function openTerm(kind, ref) {
+export async function openTerm(kind, ref, { again = false, armed = false } = {}) {
   const setup = kind === 'agent-install' || kind === 'agent-login' || kind === 'agent-connect'; // no project needed
   // 223: a conversation of the Assistant resumes through the Inbox (its folder is not the selected project)
   if ((kind === 'continue' || kind === 'takeover') && window.zbAssistant?.isDir(ctx.curTab()?.dir)) return ctx.openAssistant({ chatId: ref });
   if (!ctx.state.dir && !setup) return;
   if (offline()) return toast(OFFLINE_TEXT, 'warn');
   const once = `${kind}:${ref ?? ''}:${ctx.state.dir || ''}`;
-  if (termOpening.has(once)) return;
+  if (termOpening.has(once) && !again) return;
   termOpening.add(once);
   setTimeout(() => termOpening.delete(once), 1500);
   if (!window.Terminal) return toast('✗ the terminal is not available here (xterm.js is not installed on the server)', 'err');
@@ -347,12 +355,16 @@ export async function openTerm(kind, ref) {
   inst.agent = kind === 'session' ? ref : kind === 'external' ? ctx.agentOrShell(String(ref).split('-')[1]) : setup ? 'shell' : 'claude';
   if (setup) (inst.setup = ref), (inst.setupKind = kind);
   inst.justOpened = true;
+  const startKey = startKeyOf(kind, ref, dir);
+  const left = setup ? '' : startDraft(startKey); // 263: typed in a start of the same kind that failed
+  if (left && ctx.touchUI()) inst.draft = left;
   useTerm(inst);
   ctx.setTermMode('terminal');
   fitInst(inst);
   ctx.enterAnim($('term'));
   const label = startLabel(kind, ref);
-  termLoading(inst, label);
+  if (setup) termLoading(inst, label);
+  else startInput(inst, { label, key: startKey, text: left, armed, req: { kind, ref } }), startFocus(inst); // typed in from the first frame
   setTermState('starting…', inst);
   let r;
   try {
@@ -360,24 +372,28 @@ export async function openTerm(kind, ref) {
   } catch (e) {
     r = { ok: false, error: e.message };
   }
-  if (!r?.ok) return termFail(inst, label, r?.error || 'could not start', { retry: () => openTerm(kind, ref), back, missing: r?.missing });
+  if (!r?.ok) return termFail(inst, label, r?.error || 'could not start', { retry: (o) => openTerm(kind, ref, { again: true, ...o }), back, missing: r?.missing });
   // that session is open already (one engine per session) and this page shows it – its window, not a copy
   if (r.reused && terms.has(r.id)) {
     termLoaded(inst, true);
+    const typed = startTake(inst);
     try {
       inst.t.dispose();
     } catch {}
     inst.el.remove();
-    return attachTerm(r.id);
+    const tab = attachTerm(r.id);
+    startMoved(inst, typed.text, typed.armed, terms.get(r.id), r.start);
+    return tab;
   }
   // the skeleton stays until the program's first output (onPtyData) – a kept buffer counts as output
   replayTerm(inst, r.buffer, () => termHasText(inst) && termLoaded(inst));
   terms.set(r.id, inst);
   showTermInfo(inst, r, kind);
+  startOpened(inst, r.start);
   // the start view – the one picked last, else the phone Messages, the Mac Terminal
   if (term === inst && (kind === 'session' || kind === 'branch' || kind === 'pr-review')) ctx.setTermMode(ctx.pickTermMode());
   // a program that prints nothing for a while: its (empty) screen rather than a skeleton forever
-  inst.loadT = setTimeout(() => termLoaded(inst), 4000);
+  if (inst.load) inst.loadT = setTimeout(() => termLoaded(inst), 4000);
   ctx.openTab({ type: 'term', pty: r.id, dir: dir || null, runId: inst.runId, agent: inst.agent, title: r.title });
   if (kind === 'session' || kind === 'branch' || kind === 'pr-review' || kind === 'continue' || kind === 'external') ctx.refresh();
 }
@@ -425,6 +441,8 @@ export function termLoaded(inst, now = false) {
 function termFail(inst, label, error, { retry, back, missing = null }) {
   inst.ended = true;
   termLoaded(inst, true);
+  const armed = !!inst.start?.armed;
+  const kept = startFailed(inst); // 263
   setTermState('did not start', inst);
   const drop = () => {
     inst.failed = null;
@@ -441,8 +459,8 @@ function termFail(inst, label, error, { retry, back, missing = null }) {
   inst.failed = { drop, close };
   const who = label.replace(/^(Starting|Opening|Resuming) /, '');
   // another window was opened meanwhile: nothing on screen to put the card in
-  if (term !== inst) return drop(), toast(`✗ could not start ${who}: ${error}`, 'err');
-  const again = h('button', { class: 'btn primary term-retry', onclick: () => (drop(), retry()) }, 'Try again');
+  if (term !== inst) return drop(), toast(`✗ could not start ${who}: ${error}${kept ? ' – your text is kept for the next start' : ''}`, 'err');
+  const again = h('button', { class: 'btn primary term-retry', onclick: () => (drop(), retry({ armed })) }, 'Try again');
   inst.el.append(
     h(
       'div',
@@ -452,6 +470,7 @@ function termFail(inst, label, error, { retry, back, missing = null }) {
         { class: 'term-fail-box' },
         h('b', {}, I('error'), `Could not start ${who.startsWith('the ') ? who : who.replace(/^shell$/, 'the shell')}`),
         h('pre', { class: 'term-fail-msg' }, String(error)),
+        kept ? h('div', { class: 'term-fail-kept' }, 'Your text is kept – Try again brings it back.') : null,
         h('div', { class: 'term-fail-acts' }, h('button', { class: 'btn term-fail-close', onclick: close }, 'Close'), missing ? h('button', { class: 'btn primary term-install', onclick: () => ctx.agentsDlg() }, I('download', 14), `Install ${ctx.AGENT_NAMES[missing] || missing}…`) : null, again),
       ),
     ),
@@ -492,6 +511,7 @@ export async function showTerm(t) {
       }, 4500);
     }
     useTerm(have);
+    if (!have.start && have.startSt && have.startSt.state !== 'ready') startReady(have, have.startSt);
     // 221: attached while another window was on screen – its view was never picked
     ctx.setTermMode(t.mode || (have.modeDue ? ctx.pickTermMode() : have.mode) || 'terminal');
     have.modeDue = false;
@@ -508,6 +528,7 @@ export async function showTerm(t) {
   inst.agent = t.agent || 'claude';
   // live output that comes while the attach is on its way waits until the kept buffer is on screen (no double lines)
   inst.pend = [];
+  inst.holdKeys = [];
   if (ctx.restoredDrafts.has(t.key)) {
     inst.draft = ctx.restoredDrafts.get(t.key); // back from a reload – useTerm puts it in the field
     ctx.restoredDrafts.delete(t.key);
@@ -531,7 +552,9 @@ export async function showTerm(t) {
     r = { ok: false, error: e.message };
   }
   const pend = inst.pend || [];
+  const keys = inst.holdKeys || [];
   inst.pend = null;
+  inst.holdKeys = null;
   if (!r?.ok) {
     inst.ended = true;
     if (offline()) {
@@ -551,6 +574,17 @@ export async function showTerm(t) {
   }
   replayTerm(inst, (r.buffer || '') + pend.join(''), () => termLoaded(inst));
   showTermInfo(inst, r, 'attach');
+  // 263: it still starts (or wakes), or a text typed in its start was left here by a reload
+  const left = startLeft(t.pty);
+  const starts = r.start ? r.start.state !== 'ready' : !!r.sleeping;
+  inst.startSt = r.start || null;
+  if (left || (starts && term === inst && ctx.pickTermMode() === 'terminal')) {
+    const name = r.sleeping ? `Waking ${inst.agent === 'shell' ? 'the shell' : TERM_AGENT[inst.agent]}` : starts ? START_LABEL[inst.agent] || 'Starting the session' : 'Opening the session';
+    const seen = /\S/.test(String(r.buffer || '').replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b./g, ''));
+    startInput(inst, { label: name, key: `start:${t.pty}`, text: left, docked: seen, armed: starts && startArmed(t.pty) });
+    startOpened(inst, r.start);
+  }
+  if (keys.length && !startInsert(inst, keys.filter((k) => !/[\x00-\x1f\x7f]/.test(k)).join(''))) for (const k of keys) window.ccs.ptyWrite(inst.id, k);
   ctx.retitleTab(t, r.title, r.agent);
   if (!t.runId && r.runId) t.runId = r.runId;
   if (term === inst) {

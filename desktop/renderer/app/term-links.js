@@ -1,4 +1,5 @@
-// 215: links in the built-in terminal – http(s) addresses open in the browser, paths of existing files in a preview tab.
+// 215: links in the built-in terminal – http(s) addresses open in the browser, paths of existing files in a preview tab,
+// a folder of an added project in the Files panel (261 e3).
 // What may be a link: viewer.js textLinks; where it is on screen: term-kit.js lineAt / cellRange; whether the file is there
 // and may be shown: the server (src/files/linked-files.js), asked through linkedStat – the same as a path in Messages.
 import { ctx } from './ctx.js';
@@ -47,11 +48,11 @@ const openFound = (inst, f) => ctx.openLinkedPath(sessionOf(inst), f.path, f.st)
 /** A hyperlink the program itself made (OSC 8): http(s) → the browser, file:// → as a path, anything else is not opened. */
 async function openUri(inst, uri) {
   if (/^https?:\/\//i.test(uri)) return openWeb(uri);
-  const path = /^file:/i.test(uri) ? view.fileUrlPath(uri) : null;
+  const path = /^file:/i.test(uri) ? view.fileUrlPath(uri, view.softPath) : null;
   if (!path) return toast('This kind of link does not open from here', 'info');
   const f = await findFile(inst, { start: 0, end: 0, path, alts: [] });
   if (f) openFound(inst, f);
-  else toast('✗ this file is not available', 'err');
+  else toast('✗ this file or folder is not available', 'err');
 }
 /** xterm's linkHandler. Its own one asks with confirm() and opens an empty window first – the desktop app refuses that. */
 export const oscLinks = (inst, el) => ({

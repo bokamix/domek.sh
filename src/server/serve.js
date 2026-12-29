@@ -20,6 +20,7 @@ import { updateActions } from './update-actions.js';
 import { listenLocal } from '../sessions/session-host.js';
 import { isLocalRequest, revealPath, revealSupported } from '../files/reveal.js';
 import { watchShell, shellDirs } from '../sessions/shell-watch.js';
+import { apiMax, atPath, createForward } from './forward.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const RENDERER = path.join(ROOT, 'desktop', 'renderer');
@@ -27,7 +28,7 @@ const RENDERER_DEFAULT = RENDERER;
 export const DEFAULT_PORT = 7788;
 const MAX_BODY = 1024 * 1024;
 // API methods that are slow by nature (they ask other programs / the network) – "slow" only past 10 s
-const SLOW_BY_NATURE = new Set(['runUpdate', 'stopOldProcesses', 'updateStatus', 'hermesSubagents', 'setHermesSubagents', 'agents', 'agentsCheck', 'reviewStart', 'prReviews', 'journalUpdate', 'journalTimeline', 'journalTimelineAll', 'journalBackfill', 'searchDirs', 'suggestedProjects', 'diagExport', 'webpushTest', 'bugReport', 'bugSaveDiagnostics', 'bugSend']);
+const SLOW_BY_NATURE = new Set(['runUpdate', 'stopOldProcesses', 'updateStatus', 'hermesSubagents', 'setHermesSubagents', 'agents', 'agentsCheck', 'reviewStart', 'prReviews', 'journalUpdate', 'journalTimeline', 'journalTimelineAll', 'journalBackfill', 'searchDirs', 'suggestedProjects', 'diagExport', 'webpushTest', 'bugReport', 'bugSaveDiagnostics', 'bugSend', 'computerStatus', 'computerAdd', 'computerRemove']);
 export const MIN_TOKEN = 16;
 const PING_MS = 30_000;
 export const CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
@@ -55,9 +56,10 @@ import { createInboxEvents } from '../notify/inbox-events.js';
 import { asksModelStats } from '../notify/asks-model.js';
 import { createPings, pingsPath } from '../notify/pings.js';
 import { createStale, staleRows, endOnHost } from '../notify/stale.js';
-import { createNtfy, ntfySettings, setNtfySettings } from '../notify/ntfy.js';
-import { createTelegram, telegramSettings, setTelegramSettings, telegramPair, telegramUnpair } from '../notify/telegram.js';
-import { createWebPush } from '../notify/webpush.js';
+import { ntfySettings, setNtfySettings } from '../notify/ntfy.js';
+import { telegramSettings, setTelegramSettings, telegramPair, telegramUnpair } from '../notify/telegram.js';
+import { createChannels } from './channels.js';
+import { createFarInbox } from './far-inbox.js';
 import { envVar, APP_NAME, CMD } from '../core/brand.js';
 import { addSecret, timing, logError, logWarn, diagStatus, reportFromPage, exportText, logsDir } from './diag.js';
 import { createSession, verifySession, listSessions, revokeSession, consumePairCode, rotateServeToken, sessionCookieHeader, activeSessionIds, tokenFingerprint } from './serve-auth.js';
@@ -68,6 +70,9 @@ import { watchDrafts } from '../sessions/assistant-watch.js';
 import { messageLogRemove, messageReport } from '../sessions/message-track.js';
 import { whatsNew } from '../core/whats-new.js';
 import { startStamp } from './codestamp.js';
+import { computersApi, startRenewals } from './computers.js';
+import { handlePeerSession } from './serve-peer.js';
+import { createFileRoutes } from './serve-files.js';
 
 /** config.json's serveToken and when it was last rotated (a broken file must not take auth down). */
 function safeServeToken() {
@@ -242,9 +247,9 @@ export const PWA_HEAD = [
 ].join('');
 
 /** The page's module folders: URL prefix → [folder under the renderer, the only extension served from it]. */
-const PAGE_DIRS = { app: '.js', styles: '.css' };
+const PAGE_DIRS = { app: '.js', styles: '.css', vendor: '.js' };
 
-/** /app/*.js and /styles/*.css as they are on disk now: plain files only (no symlinks, no sub-folders). */
+/** /app/*.js, /styles/*.css and /vendor/*.js (231: CodeMirror, scripts/editor/) as they are on disk now: plain files only (no symlinks, no sub-folders). */
 function pageDirFiles(RENDERER) {
   const out = {};
   for (const [dir, ext] of Object.entries(PAGE_DIRS)) {
@@ -264,7 +269,7 @@ function pageDirFiles(RENDERER) {
  * the folder's own extension, a plain file (lstat: never a symlink) that really sits in that folder.
  */
 export function pageDirFile(RENDERER, urlPath) {
-  const m = /^\/(app|styles)\/([A-Za-z0-9_][A-Za-z0-9_.-]{0,120})$/.exec(urlPath);
+  const m = /^\/(app|styles|vendor)\/([A-Za-z0-9_][A-Za-z0-9_.-]{0,120})$/.exec(urlPath);
   if (!m || !m[2].endsWith(PAGE_DIRS[m[1]]) || m[2].includes('..')) return null;
   const dir = path.join(RENDERER, m[1]);
   const file = path.join(dir, m[2]);
@@ -381,7 +386,7 @@ Lost it? Run <code>${CMD} serve --show-token</code> on the server.</p>
  * The token is checked for every request; noToken (--no-token) is accepted only for a loopback host.
  * Resolves to { server, port, url, close() }; close() also ends terminal sessions and stops the Hub.
  */
-export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, token, tokenFromConfig = false, noToken = false, allowInsecureLan = false, appDir, onRestart = null, localSocket = true, termOpts = {}, rendererDir = RENDERER, codeUpdate = null, accessCheckMs = ACCESS_CHECK_MS, liveWatchMs = 1000, liveTerms = null, outsideOpts = {} }) {
+export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, token, tokenFromConfig = false, noToken = false, allowInsecureLan = false, appDir, onRestart = null, localSocket = true, termOpts = {}, rendererDir = RENDERER, codeUpdate = null, accessCheckMs = ACCESS_CHECK_MS, liveWatchMs = 1000, liveTerms = null, outsideOpts = {}, farInboxOpts = {} }) {
   if (noToken && !isLoopback(host)) return Promise.reject(new Error('--no-token is only allowed with a loopback --host (127.0.0.1, ::1, localhost)'));
   if (!noToken && !token) return Promise.reject(new Error('a token is required'));
   // rendererDir: the page's files (tests serve a copy); 068: shellVersion follows edits to them while serve runs
@@ -438,19 +443,15 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
     onChange: () => hub.onChange?.(),
   };
   pings = createPings({ host: 'serve', getItem: channelOpts.getItem, deps: channelOpts.deps, onChange: () => pushChange?.('assistant') });
-  const ntfy = createNtfy(channelOpts);
-  inboxEvents.subscribe((ev) => ntfy.onEvent(ev));
-  // Telegram (src/telegram.js) – long polling of getUpdates from here (no webhook); idle while no bot token
-  const telegram = createTelegram(channelOpts);
-  telegram.start();
-  inboxEvents.subscribe((ev) => telegram.onEvent(ev));
-  // Web Push to installed PWAs (src/webpush.js) – subscribes to the shared poll above
-  const webpush = createWebPush({ file: path.join(homeDir(), 'webpush.json'), allowHttp: envVar('WEBPUSH_INSECURE') === '1', onError: (e) => logWarn('webpush', e.message) });
-  inboxEvents.subscribe((ev) => (webpush.count() ? webpush.send(ev, { badge: inboxBadge }) : null));
+  const badgeNow = () => (inboxBadge == null ? null : inboxBadge + farInbox.count());
+  const { ntfy, telegram, webpush } = createChannels({ inboxEvents, opts: channelOpts, badge: badgeNow });
+  // 260 e4: what waits on the other computers of the list
+  const farInbox = createFarInbox({ ...farInboxOpts, inboxEvents, onChange: () => pushChange?.('inbox'), markActive: (id) => webpush.markActive(id), own: async () => ((b, s) => ({ items: b.items, drafts: b.assistantDrafts, stale: s.items }))(inboxNow(), await stale.list({ scan: false })) });
   const known = (dir) => data.isKnown(hub, dir);
   const notKnown = { ok: false, error: 'unknown project' };
   /** who a request / a WebSocket is, for later checks – a device session, or the master token (its fingerprint). */
   const accessOwner = (auth) => (auth?.kind === 'session' && auth.sessionId ? { session: auth.sessionId } : auth?.kind === 'bearer' || auth?.kind === 'master-cookie' ? { token: tokenFingerprint(currentToken()) } : null);
+  const ownerOk = (o, ids = activeSessionIds(), fp = tokenFingerprint(currentToken())) => !o || !((o.session && !ids.has(o.session)) || (o.token && o.token !== fp));
   /**
    * 127 (P1-1, P2-13, P2-2): access taken away anywhere (`serve revoke` / `rotate-token` in the CLI, Settings) ends what
    * is still open here – WebSockets of a revoked session or of an old master token are terminated (their terminals are
@@ -465,11 +466,8 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
       return; // the sessions file unreadable for a moment – next round
     }
     const fp = tokenFingerprint(currentToken());
-    for (const ws of wss.clients) {
-      const o = ws.owner;
-      if (!o) continue;
-      if ((o.session && !ids.has(o.session)) || (o.token && o.token !== fp)) ws.terminate();
-    }
+    for (const ws of wss.clients) if (!ownerOk(ws.owner, ids, fp)) ws.terminate();
+    forward.enforce((o) => ownerOk(o, ids, fp)); // 260: what goes on to other computers – also those taken off the list
     try {
       webpush.pruneOwners({ sessions: ids, token: fp });
     } catch (e) {
@@ -502,9 +500,12 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
   // state, trust boundaries (approvals), software updates or auth credentials – local machine only.
   // stopOldProcesses (P2-5) and the notification channels' settings (P2-2: a bot token / ntfy server / Telegram
   // pairing outlive a revoked device) are local too; restartApp from a phone: only the 120 restart (handleApi, P2-6)
-  const LOCAL_ONLY = new Set(['revealFile', 'revealOutput', 'diagOpenFolder', 'enableTailscaleServe', 'approveProject', 'runUpdate', 'setUpdateMode', 'stopOldProcesses', 'serveDevices', 'serveRevoke', 'serveRotateToken', 'setNtfySettings', 'setTelegramSettings', 'telegramPair', 'telegramUnpair']);
+  const LOCAL_ONLY = new Set(['revealFile', 'revealOutput', 'diagOpenFolder', 'enableTailscaleServe', 'approveProject', 'runUpdate', 'setUpdateMode', 'stopOldProcesses', 'serveDevices', 'serveRevoke', 'serveRotateToken', 'setNtfySettings', 'setTelegramSettings', 'telegramPair', 'telegramUnpair', 'computerAdd', 'computerRename', 'computerRemove']);
   const GLOBAL_LOCAL_ONLY = new Set(['contextApply', 'contextUndo']); // with dir === null only
+  const fileRoutes = createFileRoutes({ hub, ptys, known, onProject, sendJson: (...a) => sendJson(...a), headers: (...a) => headers(...a), originOk, authed: (req) => checkAuth(req, authOpts()) });
   const api = {
+    ...computersApi(), // 260: Settings → Computers
+    computerRemove: (id) => ((r) => (enforceAccess(), r))(computersApi().computerRemove(id)), // off the list at once, then signed out there
     updateStatus: () => upd.updateStatus(),
     whatsNew: () => whatsNew({ dir: appDir || undefined, runs: startStamp().version }), // 176: CHANGELOG.md of this copy
     dismissUpdate: (version) => upd.dismissUpdate(version),
@@ -631,7 +632,8 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
     },
     usage: (opts) => data.usageFor(opts), // 184: tokens and cost (the left column's line and its sheet)
     stats: (opts) => data.statsFor(opts), // 246: Stats – usage and work hygiene, all projects or one
-    inbox: () => inboxNow(),
+    inbox: () => inboxNow(), // of this computer only (260: what it knows of others is otherInboxes – never passed on)
+    otherInboxes: (o) => farInbox.view(o),
     // Settings → Notifications → More channels → ntfy (the access token is never sent back – only hasToken)
     ntfySettings: () => ({ ...ntfySettings(), ...ntfy.status() }),
     setNtfySettings: (patch) => ({ ...setNtfySettings(patch), ...ntfy.status() }),
@@ -650,15 +652,9 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
     // unsubscribe, a test push to the asking device only
     webpushStatus: (id) => webpush.status(typeof id === 'string' ? id : null),
     // 127 (P2-2): owner (set by handleApi, never by the page) – a remote device's subscription ends with its access
-    webpushSubscribe: (sub, base, ua, owner = null) => {
-      const r = webpush.subscribe(sub, { base, ua, owner });
-      return r;
-    },
-    webpushUnsubscribe: (id) => {
-      const r = webpush.unsubscribe(String(id || ''));
-      return r;
-    },
-    webpushTest: (id) => webpush.test(String(id || ''), { badge: inboxBadge }),
+    webpushSubscribe: (sub, base, ua, owner = null) => webpush.subscribe(sub, { base, ua, owner }),
+    webpushUnsubscribe: (id) => webpush.unsubscribe(String(id || '')),
+    webpushTest: (id) => webpush.test(String(id || ''), { badge: badgeNow() }),
     // “What's going on?” – every active session at a glance (catchup: at once, from data) and 2–3 sentences of a
     // small model per session on request (catchupAi: starts them, returns at once; the page polls catchup / gets 'changed')
     catchup: async (opts) => (await import('../sessions/catchup.js')).catchupView(catchupDeps(opts)),
@@ -706,16 +702,7 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
     markOutputSeen: async (runId, name) => (await import('../mcp/io-api.js')).markOutputSeen(hub, runId, name),
     dismissMissing: async (runId, name) => (await import('../mcp/io-api.js')).dismissMissing(hub, runId, name),
     paidApiDecide: onTask(async (dir, allow) => (await import('../core/billing.js')).decidePaidApi(dir, allow === true)), // 093 · 174: + the Inbox's automations
-    // Files / Changes panel (src/files.js): read-only, inside the project (realpath); images/PDF/downloads: GET /files/raw
-    listDir: onProject(async (dir, rel) => (await import('../files/files.js')).listDir(dir, rel)),
-    readFile: onProject(async (dir, rel) => (await import('../files/files.js')).readFile(dir, rel)),
-    gitStatus: onProject(async (dir) => (await import('../files/files.js')).gitStatus(dir)),
-    gitDiff: onProject(async (dir, rel, opts) => (await import('../files/files.js')).gitDiff(dir, rel, { staged: !!opts?.staged, context: opts?.context })),
-    // Reveal / Open in Finder – only for a browser on this machine (LOCAL_ONLY below → 403), realpath inside the project
-    revealFile: onProject(async (dir, rel) => {
-      const r = (await import('../files/files.js')).resolveIn(dir, rel);
-      return r.ok ? revealPath(r.real) : r;
-    }),
+    ...fileRoutes.api, // Files / Changes panel, Reveal, linked files (serve-files.js)
     revealOutput: async (runId, name) => {
       const f = (await import('../mcp/io-api.js')).outputDownload(hub, runId, name);
       return f.ok ? revealPath(f.path) : f;
@@ -734,15 +721,6 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
       const ov = await import('../core/overview.js');
       return ov.overviewView(hub, { ...ov.overviewOptions(opts), openChats: ov.openChatList(opts?.openChats), liveTerms: ptys ? ptys.terms.list() : [] });
     },
-    // a file an agent linked in Messages (src/linked-files.js) – its preview; bytes: GET /files/linked
-    linkedFile: async (src, p, opts) => {
-      const s = await linkedSession(src, p);
-      return s.ok ? (await import('../files/linked-files.js')).linkedInfo(s.links, p, { dir: s.dir, head: opts?.head === true }) : s;
-    },
-    listAllFiles: onProject(async (dir) => (await import('../files/files.js')).listAllFiles(dir)),
-    gitStage: onProject(async (dir, rel) => (await import('../files/files.js')).gitStage(dir, rel)),
-    gitUnstage: onProject(async (dir, rel) => (await import('../files/files.js')).gitUnstage(dir, rel)),
-    gitRevert: onProject(async (dir, rel) => (await import('../files/files.js')).gitRevert(dir, rel)),
     // the `tailscale serve` HTTPS address first; http://IP:port only when this server listens there (src/tailscale.js)
     // the links carry a single-use ?pair= code, never the token; the token itself only for this machine (handleApi)
     // 127 (P2-1): a pairing code only for this machine (ctx.local, from handleApi) – a phone gets the addresses only
@@ -864,7 +842,7 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
     let size = 0;
     for await (const chunk of req) {
       size += chunk.length;
-      if (size > MAX_BODY) return sendJson(res, 413, { error: 'request too large' });
+      if (size > apiMax(name)) return sendJson(res, 413, { error: 'request too large' });
       chunks.push(chunk);
     }
     const body = Buffer.concat(chunks).toString('utf8'); // whole buffer: a multi-byte character may span chunks
@@ -1008,12 +986,14 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
       res.writeHead(400);
       return res.end();
     }
+    const at = atPath(url.pathname);
+    if (at) return void forward.request(req, res, at, url); // 260: a call for another computer (all its checks are there)
     if (url.pathname === '/auth/login') return void handleLogin(req, res).catch((e) => res.headersSent || sendJson(res, 500, { error: e.message }));
+    if (url.pathname === '/auth/session') return handlePeerSession(req, res, { sendJson, originOk, onSignOut: enforceAccess }); // 260
     if (url.pathname.startsWith('/ntfy/act/')) return void handleNtfyAct(req, res, url).catch((e) => res.headersSent || sendJson(res, 500, { error: e.message }));
     if (url.pathname.startsWith('/api/')) return void handleApi(req, res, url.pathname.slice(5)).catch((e) => sendJson(res, 500, { error: e.message }));
     if (url.pathname === '/upload/answer') return void handleUpload(req, res, url).catch((e) => sendJson(res, 500, { error: e.message }));
-    if (url.pathname === '/files/upload') return void handleChatUpload(req, res, url).catch((e) => res.headersSent || sendJson(res, 500, { error: e.message }));
-    if (url.pathname === '/files/task') return void handleChatUpload(req, res, url, 'task').catch((e) => res.headersSent || sendJson(res, 500, { error: e.message }));
+    if (fileRoutes.upload(req, res, url)) return;
     if (url.pathname === '/dictation/transcribe') return void handleDictation(req, res, url).catch((e) => res.headersSent || sendJson(res, 500, { error: e.message }));
     if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: 'method not allowed' });
     // PWA manifest and icons: no token (fetched without cookies), no data in them
@@ -1046,8 +1026,7 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
       return res.end(tokenPage(false));
     }
     if (url.pathname.startsWith('/output/')) return void handleOutput(req, res, url).catch((e) => sendJson(res, 500, { error: e.message }));
-    if (url.pathname === '/files/raw') return void sendProjectFile(req, res, url).catch(() => res.headersSent || sendJson(res, 500, { error: 'cannot send the file' }));
-    if (url.pathname === '/files/linked') return void sendLinkedFile(req, res, url).catch(() => res.headersSent || sendJson(res, 500, { error: 'cannot send the file' }));
+    if (fileRoutes.send(req, res, url)) return;
     const file = Object.hasOwn(files, url.pathname) ? files[url.pathname] : pageDirFile(rendererDir, url.pathname);
     if (url.pathname === '/favicon.ico') {
       res.writeHead(204);
@@ -1061,21 +1040,6 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
     sendFile(req, res, url.pathname, file);
   }
 
-  /**
-   * POST /files/upload?dir=<project>&chat=<chatId>&name=<file name> – one chat attachment, the raw file
-   * as the body (no multipart, no new dependency; the name in the query: headers cannot carry UTF-8). The same checks
-   * as the JSON API: POST, Origin, token; a registered project and an existing chat. At most 25 MB (Content-Length and
-   * the bytes read). → 200 { result: { ok, files: [{ name, path, size, kind, type }] } } · 4xx { error }.
-   * Saved to <data>/uploads/<chatId>/<clean name> (<data>: the project's data folder, src/migrate.js) (src/uploads.js); then chatSend(…, { text, attachments }).
-   *
-   * POST /files/task?dir=<project>&task=<taskId>&name=<file name> (kind "task", 022 e2) – a file pinned to an
-   * automation: the same checks and limits, an existing task of the project; saved to .domek/files/<taskId>/
-   * (src/taskfiles.js). → 200 { result: { ok, files: [file] } }.
-   *
-   * POST /files/upload?dir=<project>&term=<PTY id>&name=<file name> (036, 134) – any file for a live terminal of the
-   * project (Messages field or dropped/pasted into the terminal), saved to <data>/uploads/<PTY id>/ (src/uploads.js
-   * saveTermFile); the file has `abs` – the absolute path referenced for the agent.
-   */
   /**
    * POST /dictation/transcribe (057) – a recording from the page's microphone: 16 kHz mono 16-bit WAV as the raw body
    * (at most 25 MB). The same checks as the JSON API (POST, Origin, token); transcribed here with the local Whisper
@@ -1104,125 +1068,6 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
     sendJson(res, 200, { result: await d.transcribe(Buffer.concat(chunks), { partial: url.searchParams.get('partial') === '1', language: url.searchParams.get('lang') || undefined }) });
   }
 
-  async function handleChatUpload(req, res, url, kind = 'chat') {
-    const refuse = (code, error) => {
-      sendJson(res, code, { error });
-      req.resume(); // drain the body – the answer is already out
-    };
-    if (req.method !== 'POST') return refuse(405, 'POST only');
-    if (!originOk(req)) return refuse(403, 'bad origin');
-    if (!checkAuth(req, authOpts())) return refuse(401, 'token needed');
-    const dir = url.searchParams.get('dir');
-    if (!known(dir)) return refuse(404, 'unknown project');
-    const up = await import('../files/uploads.js');
-    if (kind === 'chat' && url.searchParams.has('term')) kind = 'term';
-    const tf = kind === 'task' ? await import('../files/taskfiles.js') : null;
-    const ref = url.searchParams.get(tf ? 'task' : kind) || '';
-    // an image for a live terminal of this project (its PTY id); an ended one is no longer in the list
-    const liveTerm = () => !!ptys && up.validTermId(ref) && ptys.terms.meta(ref)?.dir === dir;
-    if (tf ? !tf.findTask(dir, ref) : kind === 'term' ? !liveTerm() : !up.chatExists(dir, ref)) return refuse(404, tf ? 'no such task' : kind === 'term' ? 'no such terminal session (it has ended?)' : 'no such chat');
-    const len = Number(req.headers['content-length']);
-    if (Number.isFinite(len) && len > up.UPLOAD_MAX) return refuse(413, `file too large (max ${up.UPLOAD_MAX / 1024 / 1024} MB)`);
-    const name = url.searchParams.get('name') || '';
-    const r = tf ? await tf.saveTaskFile(dir, ref, name, { stream: req }) : kind === 'term' ? await up.saveTermFile(dir, ref, name, { stream: req }) : await up.saveUpload(dir, ref, name, { stream: req });
-    if (!r.ok) return refuse(r.tooLarge ? 413 : r.notImage ? 415 : 400, r.error);
-    hub.onChange?.();
-    sendJson(res, 200, { result: { ok: true, files: [r.file] } });
-  }
-
-  /**
-   * GET /files/raw?dir=<project>&path=<rel>[&download=1] – a project file (already behind the token: cookie or
-   * Bearer). Only for a registered project, realpath inside it (src/files.js). Inline only for raster images and
-   * PDF; SVG, HTML and the rest go as application/octet-stream attachments (never rendered on this origin).
-   */
-  async function sendProjectFile(req, res, url) {
-    const dir = url.searchParams.get('dir');
-    if (!known(dir)) return sendJson(res, 404, { error: 'unknown project' });
-    const { rawFile, disposition } = await import('../files/files.js');
-    const f = rawFile(dir, url.searchParams.get('path') || '', { download: url.searchParams.get('download') === '1' });
-    if (!f.ok) return sendJson(res, /too large/.test(f.error) ? 413 : 404, { error: f.error });
-    return streamRaw(req, res, f, disposition);
-  }
-
-  /**
-   * GET /files/linked?src=<session JSON>&path=<abs or ~/ path>[&download=1] – a file an agent linked in its
-   * Messages (src/linked-files.js): served only when the path was linked in an agent message of that session (or
-   * lies in the session's project). Inline: raster images, PDF, SVG (image/svg+xml + a sandbox CSP); the rest – HTML
-   * too – as an application/octet-stream attachment.
-   */
-  async function sendLinkedFile(req, res, url) {
-    let src = null;
-    try {
-      src = JSON.parse(url.searchParams.get('src') || 'null');
-    } catch {}
-    const L = await import('../files/linked-files.js');
-    const s = await linkedSession(src, url.searchParams.get('path'));
-    if (!s.ok) return sendJson(res, 404, { error: s.error });
-    const f = L.linkedRaw(s.links, url.searchParams.get('path') || '', { dir: s.dir, download: url.searchParams.get('download') === '1' });
-    if (!f.ok) return sendJson(res, /too large/.test(f.error) ? 413 : /not allowed/.test(f.error) ? 403 : 404, { error: f.error });
-    return streamRaw(req, res, f, (await import('../files/files.js')).disposition);
-  }
-  /** the session a linked file belongs to → { ok, links, dir } (only registered projects / live terminals). */
-  async function linkedSession(src, want = null) {
-    const L = await import('../files/linked-files.js');
-    const ref = L.sessionRef(src);
-    if (!ref) return { ok: false, error: 'unknown session' };
-    const key = L.sessionKey(ref);
-    if (ref.kind === 'chat' || ref.kind === 'ext') {
-      if (!known(ref.dir)) return { ok: false, error: 'unknown project' };
-      const load = ref.kind === 'chat' ? () => data.chatEventsFor(ref.dir, ref.id, 0) : () => data.externalSessionFor(ref.dir, ref.agent, ref.id, 0);
-      return { ok: true, links: await L.sessionLinks(key, load, { want }), dir: ref.dir };
-    }
-    // a live terminal of this server (any viewer holding the token may attach to it anyway)
-    const info = ptys?.terms.info(ref.id);
-    if (!info && !(ref.dir && known(ref.dir))) return { ok: false, error: 'the terminal session has ended' };
-    if (!info) return { ok: true, links: await L.sessionLinks(key, () => null, { want, output: () => null }), dir: ref.dir }; // 215: ended, still on screen
-    const m = ptys.terms.meta(ref.id) || {};
-    const dir = [m.dir, ref.dir, m.cwd].find((d) => typeof d === 'string' && known(d)) || null;
-    return { ok: true, links: await L.sessionLinks(key, () => data.sessionMessages(info, 0), { want, output: () => L.terminalOutput(ptys.terms, ref.id) }), dir };
-  }
-
-  function streamRaw(req, res, f, disposition) {
-    // Open once with O_NOFOLLOW + O_NONBLOCK and fstat the fd (prevents TOCTOU symlink swap and FIFO hangs)
-    let fd;
-    let st;
-    try {
-      const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0);
-      fd = fs.openSync(f.path, flags);
-      st = fs.fstatSync(fd);
-      if (!st.isFile()) {
-        fs.closeSync(fd);
-        return sendJson(res, 404, { error: 'not a regular file' });
-      }
-    } catch {
-      if (fd !== undefined) {
-        try {
-          fs.closeSync(fd);
-        } catch {}
-      }
-      return sendJson(res, 404, { error: 'cannot read the file' });
-    }
-    const size = st.size;
-    headers(res, {
-      'Content-Type': f.type,
-      'Content-Length': String(size),
-      'Content-Disposition': disposition(f.name, f.inline),
-      'Cross-Origin-Resource-Policy': 'same-origin',
-    });
-    // a PDF opened inline (its own tab – the page never frames it, X-Frame-Options stays DENY): Chrome's PDF viewer
-    // does not render under the page's CSP – as GET /output/ (028 e2). Only application/pdf; nothing else changes.
-    if (f.inline && f.type === 'application/pdf') res.removeHeader('Content-Security-Policy');
-    else if (f.csp) res.setHeader('Content-Security-Policy', f.csp); // SVG – sandboxed, no scripts, no fetches
-    res.writeHead(200);
-    if (req.method === 'HEAD' || !size) {
-      fs.closeSync(fd);
-      return res.end();
-    }
-    const stream = fs.createReadStream(null, { fd, autoClose: true, end: Math.max(0, size - 1) });
-    stream.once('error', () => res.destroy());
-    stream.pipe(res);
-  }
-
   function sendFile(req, res, urlPath, file) {
     fs.readFile(file, (err, buf) => {
       if (err) {
@@ -1237,6 +1082,8 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
 
   const server = http.createServer(handle);
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_BODY });
+  const whoIs = (req) => ((a) => ({ ok: a.ok, owner: accessOwner(a) }))(authResult(req, authOpts()));
+  const forward = createForward({ sendJson, headers, originOk, auth: whoIs, alive: (o) => ownerOk(o), hello: () => ({ shell: shellVersion }) });
 
   server.on('upgrade', (req, socket, head) => {
     const deny = (code, text) => {
@@ -1247,6 +1094,8 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
     try {
       pathname = new URL(req.url, 'http://x').pathname;
     } catch {}
+    const at = atPath(pathname);
+    if (at) return forward.upgrade(req, socket, head, at);
     if (pathname !== '/ws') return deny(404, 'Not Found');
     if (!originOk(req)) return deny(403, 'Forbidden');
     const auth = authResult(req, authOpts());
@@ -1363,6 +1212,8 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
           Promise.resolve(!ws.local ? { ok: false, error: 'pty:catchup is only accepted on the local socket' } : import('../sessions/catchup.js').then(async (c) => ({ ok: true, details: ptys ? await c.termDetails(ptys, ids) : [] })))
             .catch((e) => ({ ok: false, error: e?.message || 'failed' }))
             .then((result) => sendWs(ws, { t: 'reply', req: m.req, result }));
+        } else if (m.t === 'far:inbox') {
+          sendWs(ws, { t: 'reply', req: m.req, result: ws.local ? { ok: true, list: farInbox.records() } : { ok: false } }); // 260 e4: for the desktop app here
         } else if (m.t === 'pty:list') {
           sendWs(ws, { t: 'reply', req: m.req, result: { ok: !!ptys, sessions: ptys ? ptys.list() : [], server: { pid: process.pid, port: actualPort } } });
         } else if (m.t === 'pty:conv') {
@@ -1415,7 +1266,7 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
         } else if (m.t === 'pty:watch') ptys.watch(ws, m.id); // this page shows the terminal now
         else if (m.t === 'pty:write') {
           // 146 e2: the same piece again (Retry after a reply that never came) is confirmed, not typed a second time
-          Promise.resolve(ptys.writeMsg(ws, m.id, m.d, { key: m.key, msg: m.msg }))
+          Promise.resolve(m.now === true && m.req == null ? ptys.write(ws, m.id, m.d, true) : ptys.writeMsg(ws, m.id, m.d, { key: m.key, msg: m.msg }))
             .catch((e) => ({ ok: false, error: e?.message || 'not sent' }))
             .then((result) => m.req != null && sendWs(ws, { t: 'reply', req: m.req, result }));
         }
@@ -1480,16 +1331,18 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
   // Only desktop/renderer: a change in src/ still needs a restart of serve.
   const shellWatch = watchShell(shellDirs(rendererDir), () => {
     // 213: files added to (or gone from) app/ and styles/ count in the map and so in the shell version
-    for (const k of Object.keys(files)) if (/^\/(app|styles)\//.test(k)) delete files[k];
+    for (const k of Object.keys(files)) if (/^\/(app|styles|vendor)\//.test(k)) delete files[k];
     Object.assign(files, pageDirFiles(rendererDir));
     const v = shellHash(files, pub);
     if (v === shellVersion) return;
     shellVersion = v;
     for (const c of wss.clients) sendWs(c, { t: 'shell', args: [v], caps: ['ack', 'sync'] }); // 146: caps as in the hello
+    forward.announce();
   });
 
   let actualPort = port;
   let closed = false;
+  const stopRenewals = startRenewals();
   async function close() {
     if (closed) return;
     closed = true;
@@ -1497,6 +1350,7 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
     clearTimeout(pending);
     clearInterval(pinger);
     clearInterval(accessTimer);
+    stopRenewals();
     liveWatch.stop();
     outside.stop();
     draftWatch.close();
@@ -1504,8 +1358,10 @@ export function startServer({ hub, host = '127.0.0.1', port = DEFAULT_PORT, toke
     stale.stop();
     inboxEvents.stop();
     telegram.stop();
+    farInbox.close();
     hub.onChange = prevOnChange || (() => {});
     for (const c of wss.clients) c.terminate();
+    forward.close();
     ptys?.killAll();
     await local?.close?.().catch(() => {});
     wss.close();

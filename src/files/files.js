@@ -1,4 +1,4 @@
-// Files / Changes panel: a read-only look into a project folder – directory listing, file preview,
+// Files / Changes panel: a look into a project folder (the editor's save: write.js) – directory listing, file preview,
 // git status and diff. Used by `domek serve` (JSON API + GET /files/raw) and the desktop app (IPC).
 //
 // Safety rules (the phone reaches this over the token):
@@ -11,6 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { PROJECT_DIR, PROJECT_DIRS } from '../core/brand.js';
 import { outsideRootFor, projectAbsPath, canonicalRel } from '../core/migrate.js';
 
@@ -99,7 +100,9 @@ export function resolveIn(dir, rel) {
  * Entries of a folder inside the project: directories first, then files, by name. Hidden entries are shown,
  * .git is skipped. Symlinks are listed as such (target type only when it stays inside the project).
  * git: A/M/D/R/U/? per file (from `git status`), a directory gets "changed" when something under it changed.
- * → { ok, rel, entries: [{ name, path, type, size?, mtime, git?, heavy?, target?, outside? }], truncated, git }
+ * manage: this copy can create, move and delete (ops.js, 261 e2) – an older one says nothing and the page hides it.
+ * search: the same for the search by name (find.js, 261 e3).
+ * → { ok, rel, entries: [{ name, path, type, size?, mtime, git?, heavy?, target?, outside? }], truncated, git, manage, search }
  */
 export async function listDir(dir, rel = '') {
   const r = resolveIn(dir, rel);
@@ -157,7 +160,7 @@ export async function listDir(dir, rel = '') {
   }
   const rank = (e) => (e.type === 'dir' || e.target === 'dir' ? 0 : 1);
   entries.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }));
-  return { ok: true, rel: r.rel, entries: entries.slice(0, MAX_ENTRIES), truncated, total: dirents.length, git: !!status.git };
+  return { ok: true, rel: r.rel, entries: entries.slice(0, MAX_ENTRIES), truncated, total: dirents.length, git: !!status.git, manage: true, search: true };
 }
 
 /** git status files → lookup: exact path → mark; under(dirPath) → the mark of a change below (or of an untracked parent). */
@@ -233,8 +236,10 @@ export function readHeadFd(fd, n) {
  * Preview of a file: { ok, path, name, size, mtime, kind, ext, content?, truncated }.
  * kind: text | markdown (content = UTF-8, at most MAX_PREVIEW bytes) · image | pdf (no content – fetch it from
  * GET /files/raw or ccs:fileData) · binary (NUL in the first 8 KB, no content).
+ * Text also gets { editable, version?, max?, eol?, noEdit? } (231; the writing: write.js). opts.unless = a version the caller
+ * has → { …, same: true } without the content while the file is still that version.
  */
-export function readFile(dir, rel) {
+export function readFile(dir, rel, opts = null) {
   const r = resolveIn(dir, rel);
   if (!r.ok) return r;
   if (!r.rel) return fail('is a folder');
@@ -242,7 +247,7 @@ export function readFile(dir, rel) {
   if (!o.ok) return o;
   try {
     const name = path.basename(r.rel);
-    const out = { ok: true, path: r.rel, name, size: o.st.size, mtime: o.st.mtimeMs, ext: path.extname(name).slice(1).toLowerCase(), kind: kindOf(name), openable: opensSafely(r.real), truncated: false };
+    const out = { ok: true, path: r.rel, name, size: o.st.size, mtime: o.st.mtimeMs, ext: path.extname(name).slice(1).toLowerCase(), kind: kindOf(name), openable: opensSafely(r.real), truncated: false, manage: true };
     if (out.kind === 'image' || out.kind === 'pdf') return out;
     let buf;
     try {
@@ -251,14 +256,41 @@ export function readFile(dir, rel) {
       return fail(`cannot read the file: ${e.code || e.message}`);
     }
     if (buf.subarray(0, SNIFF).includes(0)) return { ...out, kind: 'binary' };
-    out.content = new TextDecoder('utf-8').decode(buf);
     out.truncated = o.st.size > buf.length;
+    Object.assign(out, editMeta(buf, out.truncated, r));
+    if (typeof opts?.unless === 'string' && out.version === opts.unless) return { ...out, same: true };
+    out.content = new TextDecoder('utf-8').decode(buf);
     return out;
   } finally {
     try {
       fs.closeSync(o.fd);
     } catch {}
   }
+}
+
+// ---------- editing (231, the writing itself: write.js) ----------
+
+/** Files larger than this are only previewed. */
+export const MAX_EDIT = 512 * 1024;
+/** A file's version for the editor: a hash of its bytes (a save is refused when the disk has another one). */
+export const versionOf = (buf) => createHash('sha256').update(buf).digest('hex').slice(0, 24);
+/** Not edited from the app: its own data folder (.domek/…: uploads, history, outbox). */
+export function isDataPath(root, real) {
+  const first = path.relative(root, real).split(path.sep)[0];
+  return PROJECT_DIRS.includes(first);
+}
+
+function editMeta(buf, truncated, r) {
+  const no = (noEdit) => ({ editable: false, noEdit });
+  if (truncated || buf.length > MAX_EDIT) return no(`Too large to edit here (over ${MAX_EDIT / 1024} KB) – only a preview.`);
+  if (!inside(r.real, r.root) || isDataPath(r.root, r.real)) return no('The app’s own data folder – only a preview.');
+  if (buf.includes(0)) return no('Binary content – only a preview.');
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(buf);
+  } catch {
+    return no('Not UTF-8 text – editing here could damage it, so only a preview.');
+  }
+  return { editable: true, version: versionOf(buf), max: MAX_EDIT, eol: buf.includes('\r\n') ? 'crlf' : 'lf' };
 }
 
 /**

@@ -173,7 +173,7 @@ test('wiring: off by default, its own window and bridge, a click opens the sessi
   assert.match(win, /setVisibleOnAllWorkspaces\(true, \{ visibleOnFullScreen: true/);
   assert.match(win, /notch-preload\.cjs/);
   assert.match(main, /notchController\(/);
-  assert.match(main, /focusTag: `active:\$\{key\}`/);
+  assert.match(main, /focusTag: key\.startsWith\('#at\/'\) \? key : `active:\$\{key\}`/); // 260: #at/… = a session of another computer
   assert.match(app, /act\.focusTag\.startsWith\('active:'\)/);
   assert.match(app, /openActive\(a\)/);
   assert.match(app, /'Notch'/);

@@ -1,22 +1,27 @@
 // Right panel (Files, Changes, Automations), context menu, resizable side columns, and file/diff preview tabs.
 import { ctx } from './ctx.js';
-import { $, afterAnims, fill, h, I, IS_MAC, lsGet, lsSet, mark, skel, tilde, toast } from './helpers.js';
+import { $, afterAnims, errShort, fill, h, I, inBrowser, IS_MAC, lsGet, lsSet, mark, offline, skel, tilde, toast } from './helpers.js';
 import { panelMoves } from './motion.js';
 import { isTypeKey, itemLabel, typeaheadIndex, typeBuffer } from './a11y-keys.js';
+import { canEdit, editorNode, editorText, editSeq, fileDirty, hasEditor, headBits, keepsText, mdPreview, readOnlyWhy, setFviewRenderer, setWrap, wrapPref } from './file-editor.js';
+import { leaveSearch, paintSearch, searching, searchBody, wireSearch } from './file-search.js';
+import { addBtn, dragProps, emptyFolder, isLocked, manageItems, rowKey, wireDrop, wireFiles } from './file-manage.js';
+import { autoState, autoWhen } from './panel-model.js';
+import { fileSign, iconBtn, inFolder, nameNode, tighten, tightenOn } from './panel-rows.js';
 
 // ---------- the right panel: Files · Changes · Automations (021 e2b) ----------
 // Always the project of the active tab (state.dir). A wide screen: a column right of the window, toggled with ▥, its
 // width dragged on its left edge (remembered). A phone (≤ 600 px): a full-screen view opened from the top bar – a
-// layer under the windows, so Back from a file's preview lands on the tree again. Read-only (src/files.js).
+// layer under the windows, so Back from a file's preview lands on the tree again. A file is changed in its tab (file-editor.js); new, rename, move, delete, upload: file-manage.js.
 // Everything from the server goes into text nodes (h(), textContent), never innerHTML.
 const RP_TABS = [
-  ['files', 'Files'],
-  ['changes', 'Changes'],
-  ['automations', 'Automations'],
+  ['files', 'Files', 'file'],
+  ['changes', 'Changes', 'branch'],
+  ['automations', 'Automations', 'clock'],
 ];
 const RP_MIN = 220;
 const RP_MAX = 720;
-export const rp = { open: false, phone: false, tab: 'files', dir: null, tree: new Map(), expanded: new Set(), status: null, statusSig: null, timer: 0, sig: null, ver: 0 };
+export const rp = { open: false, phone: false, tab: 'files', dir: null, tree: new Map(), expanded: new Set(), status: null, statusSig: null, timer: 0, sig: null, ver: 0, manage: false, search: false, mark: null, cur: null, head: null, back: null, was: '', treeTop: 0 };
 export const rpVisible = () => !$('rpanel').classList.contains('hidden');
 // 210 e2: the Assistant's panel on the right takes its share of the window too
 // (with it open, the left column counts as well: both right columns + the left one must leave the window some room)
@@ -52,7 +57,7 @@ export function applyRp() {
 }
 export function toggleRp(force) {
   const phoneWas = rp.phone;
-  if (ctx.isPhone()) rp.phone = force ?? !rp.phone;
+  if (ctx.isPhone()) (rp.phone = force ?? !rp.phone), (rp.back = null);
   else {
     const was = rp.open;
     rp.open = force ?? !rp.open;
@@ -65,6 +70,12 @@ export function toggleRp(force) {
   }
   applyRp();
   if (ctx.isPhone() && rp.phone !== phoneWas) panelMoves($('rpanel'), rp.phone); // 252
+}
+/** ‹ Back of the Files view on a phone: to the session whose link opened it (showFolder), else to what is under it. */
+export function closeFiles() {
+  const { back } = rp;
+  toggleRp(false);
+  if (back && ctx.tabOf(back)) ctx.mobGo(back);
 }
 export function setRpTab(tab) {
   rp.tab = tab;
@@ -80,6 +91,7 @@ export function rpEnsure() {
     if (rp.dir) rpExpandedByDir.set(rp.dir, new Set(rp.expanded));
     rp.dir = dir;
     rp.tree = new Map();
+    rp.mark = null;
     rp.expanded = rpExpandedByDir.get(dir) ? new Set(rpExpandedByDir.get(dir)) : new Set();
     rp.status = null;
     rp.statusSig = null;
@@ -114,6 +126,8 @@ async function rpLoad(rel) {
     r = { ok: false, error: e.message };
   }
   if (dir !== rp.dir) return;
+  if (r?.ok && rp.manage !== (r.manage === true)) (rp.manage = r.manage === true), rp.ver++; // 261 e2: this server can create, move, delete
+  if (r?.ok && rp.search !== (r.search === true)) (rp.search = r.search === true), rp.ver++; // 261 e3: … and search by name
   const next = r?.ok ? { entries: r.entries.map(({ mtime, ...e }) => e), truncated: r.truncated, total: r.total } : { error: r?.error || 'cannot list the folder' };
   if (JSON.stringify(next) === JSON.stringify(rp.tree.get(rel))) return; // nothing changed: no rebuild
   rp.tree.set(rel, next);
@@ -153,14 +167,42 @@ function rpToggleDir(rel) {
   renderRpanel();
 }
 /** Changes → a folder: show it in Files, its parents expanded. */
-function rpRevealDir(rel) {
-  const parts = rel.replace(/\/$/, '').split('/');
-  for (let i = 1; i <= parts.length; i++) {
-    const p = parts.slice(0, i).join('/');
-    rp.expanded.add(p);
-    if (!rp.tree.has(p)) rpLoad(p);
-  }
-  setRpTab('files');
+const rpRevealDir = (rel) => showFolder(rp.dir, rel.replace(/\/$/, ''));
+/** A folder can be shown in the panel: its project is on the page's list and not waiting for approval. */
+export const canShowFolder = (dir) => !!ctx.state.snap?.projects.some((p) => p.dir === dir && !p.pending);
+let showing = 0;
+/**
+ * 261 e3: a folder of a project in the Files panel – unfolded, in view, marked and with the focus ('' = the project's own
+ * folder: the top of the tree). The panel shows the selected project, so another project becomes the selected one, with
+ * its last window. On a phone the panel is under the windows: the Overview comes first, ‹ Back leads to the session again.
+ */
+export async function showFolder(dir, rel) {
+  if (!canShowFolder(dir)) return toast('✗ this folder is not in a project added here', 'err');
+  const me = ++showing;
+  const cur = ctx.curTab();
+  const from = !ctx.isPhone() ? null : cur.type === 'overview' ? rp.back : cur.key;
+  if (dir !== ctx.state.dir) ctx.selectProject(dir, { jump: true });
+  else if (ctx.isPhone() && cur.type !== 'overview') ctx.activateTab('overview');
+  leaveSearch();
+  rp.tab = 'files';
+  lsSet('zb.rpanelTab', 'files');
+  toggleRp(true);
+  rp.back = from;
+  const parts = rel ? rel.split('/') : [];
+  const folders = parts.map((_, i) => parts.slice(0, i + 1).join('/'));
+  for (const f of folders) rp.expanded.add(f);
+  rp.mark = rel || null;
+  rp.cur = currentFile();
+  rp.ver++;
+  await Promise.all(['', ...folders].map(rpLoad));
+  if (me !== showing || rp.dir !== dir || !rpVisible()) return;
+  renderRpanel();
+  const body = $('rpBody');
+  if (!rel) return void (body.scrollTop = 0);
+  const row = body.querySelector(`.ft-row[data-path="${CSS.escape(rel)}"]`);
+  if (row) return row.scrollIntoView({ block: 'center' }), row.focus({ preventScroll: true });
+  const cut = folders.findIndex((_, i) => rp.tree.get(folders[i - 1] || '')?.truncated);
+  toast(cut >= 0 ? `“${rel}” is not in the tree: a folder on the way holds too many files to show them all` : `✗ “${rel}” is not there any more`, cut >= 0 ? 'info' : 'err');
 }
 /** A click in the panel always shows the file / diff as it is now (an open tab is loaded again). */
 export function openFresh(t) {
@@ -244,13 +286,17 @@ export function linkedMenuItems(ls, p) {
   items.push(['Copy path', () => copyPath(p)]);
   return items;
 }
-export function fileMenuItems(dir, rel, isDir) {
+/** manage (261 e2): also rename, move, delete – where the server can (rp.manage / the preview's d.manage). */
+export function fileMenuItems(dir, rel, isDir, manage = false) {
+  const [first, last] = manage ? manageItems(dir, rel, isDir) : [[], []];
   const items = [];
   if (!isDir) items.push(['Open preview', () => openFileTab(dir, rel)]);
+  items.push(...first);
   if (canReveal()) items.push([revealLabel(isDir), () => fileAction(window.ccs.revealFile, dir, rel)]);
   if (!isDir && window.ccs.downloadFile) items.push(['Download', () => fileAction(window.ccs.downloadFile, dir, rel)]);
   items.push(['Copy path', () => copyPath(absPath(dir, rel))]);
   items.push(['Copy relative path', () => copyPath(rel)]);
+  items.push(...last);
   return items;
 }
 /** opts.below: under the button, its right edge on the button's (053: a window head's "⋯"); opts.back: called when
@@ -303,14 +349,29 @@ document.addEventListener('pointerdown', (e) => !e.target.closest?.('.ctx-menu')
 window.addEventListener('blur', () => closeCtxMenu());
 
 // ----- Files: the tree -----
+/** The file of the window on screen (its preview, editor or diff) when it is in this project; on a phone, where the panel lies
+ * under the windows, the file of the window looked at last. */
+function currentFile() {
+  const t = ctx.isPhone() ? ctx.tabs.mru.map(ctx.tabOf).find((x) => x && x.type !== 'overview') : ctx.curTab();
+  return t && t.dir === rp.dir && (t.type === 'diff' || (t.type === 'file' && !t.linked && !t.out)) ? t.path : null;
+}
+/** One row of the tree stands out: the folder a link led to, until another window comes – else the open file. No rebuild. */
+function paintPicked() {
+  const cur = currentFile();
+  if (cur !== rp.cur) (rp.cur = cur), (rp.mark = null);
+  const body = $('rpBody');
+  const cls = rp.mark ? 'ft-sel' : 'ft-cur';
+  const path = rp.mark || cur;
+  const row = path && rp.tab === 'files' && !searching() ? body.querySelector(`.ft-row[data-path="${CSS.escape(path)}"]`) : null;
+  for (const el of body.querySelectorAll('.ft-row:is(.ft-sel, .ft-cur)')) if (el !== row) el.classList.remove('ft-sel', 'ft-cur'), el.removeAttribute('aria-selected');
+  if (!row) return;
+  row.classList.remove('ft-sel', 'ft-cur');
+  row.classList.add(cls);
+  row.setAttribute('aria-selected', 'true');
+}
 const GIT_TXT = { M: 'modified', A: 'added', D: 'deleted', R: 'renamed', U: 'conflict', '?': 'untracked' };
 const gitCls = (m) => (m === '?' ? 'n' : m === 'U' ? 'x' : String(m || '').toLowerCase()); // n = untracked, x = conflict
 export const IMG_EXT = /\.(png|jpe?g|gif|webp|bmp|ico|avif|svg)$/i;
-export function fileIc(e, isDir, open) {
-  if (isDir) return h('span', { class: `fic fic-dir${open ? ' open' : ''}`, 'aria-hidden': 'true' });
-  const kind = e.type === 'symlink' ? 'link' : IMG_EXT.test(e.name) ? 'img' : /\.(md|mdx|markdown|txt)$/i.test(e.name) ? 'doc' : /\.pdf$/i.test(e.name) ? 'pdf' : window.zbView.langOf(e.name) ? 'code' : 'plain';
-  return h('span', { class: `fic fic-file fic-${kind}`, 'aria-hidden': 'true' });
-}
 function treeNote(depth, text, cls = '') {
   const el = h('div', { class: `ft-row ft-note ${cls}` }, text);
   el.style.setProperty('--d', depth);
@@ -320,24 +381,34 @@ function treeRows(rel, depth, out) {
   const node = rp.tree.get(rel);
   if (!node || node.loading) return out.push(treeNote(depth, 'loading…', 'dim')), out;
   if (node.error) return out.push(treeNote(depth, mark('error', node.error), 'err-text')), out;
-  if (!node.entries.length) out.push(treeNote(depth, 'empty', 'dim'));
+  if (!node.entries.length) {
+    const el = rp.manage && !isLocked(rel) ? emptyFolder(rp.dir, rel) : treeNote(depth, 'empty', 'dim');
+    el.style.setProperty('--d', depth);
+    out.push(el);
+  }
   for (const e of node.entries) {
     const isDir = e.type === 'dir' || e.target === 'dir';
     const dead = e.type === 'symlink' && (e.outside || e.broken);
     const open = isDir && rp.expanded.has(e.path);
     const cls = ['ft-row', isDir ? 'ft-dir' : 'ft-file', e.name.startsWith('.') ? 'ft-hidden' : '', dead || e.type === 'other' ? 'ft-dead' : '', e.git ? `g-${gitCls(e.git)}` : ''].filter(Boolean).join(' ');
-    const act = () => (dead || e.type === 'other' ? toast(e.outside ? 'the link points outside the project – not followed' : 'nothing to show', 'info') : isDir ? rpToggleDir(e.path) : openFileTab(rp.dir, e.path));
+    const act = () => ((rp.mark = null), paintPicked(), dead || e.type === 'other' ? toast(e.outside ? 'the link points outside the project – not followed' : 'nothing to show', 'info') : isDir ? rpToggleDir(e.path) : openFileTab(rp.dir, e.path));
+    // a link that leads nowhere has only what is done to the link itself
+    const menu = (ev) => ctxMenu(ev, dead ? manageItems(rp.dir, e.path, false).flat() : fileMenuItems(rp.dir, e.path, isDir, rp.manage));
+    const noMenu = dead && (!rp.manage || isLocked(e.path));
     const row = h(
       'div',
       {
         class: cls,
+        ...(rp.manage ? dragProps(rp.dir, e.path) : {}),
         role: 'treeitem',
         tabindex: '0',
         'aria-expanded': isDir ? String(open) : null,
+        'aria-label': `${e.name}${e.git ? `, ${isDir ? 'changed inside' : GIT_TXT[e.git] || e.git}` : ''}`,
         'data-path': e.path,
         title: `${e.path}${e.git ? ` – ${GIT_TXT[e.git] || e.git}${isDir ? ' inside' : ''}` : ''}${e.heavy ? ' – large folder, opens only on a click' : ''}`,
         onclick: act,
         onkeydown: (ev) => {
+          if (rp.manage && rowKey(ev, rp.dir, e.path)) return;
           if (ev.key === 'Enter' || ev.key === ' ') return ev.preventDefault(), act();
           if (ev.key === 'ArrowRight' && isDir && !open) return ev.preventDefault(), rpToggleDir(e.path);
           if (ev.key === 'ArrowLeft' && isDir && open) return ev.preventDefault(), rpToggleDir(e.path);
@@ -349,16 +420,14 @@ function treeRows(rel, depth, out) {
             next?.focus();
           }
         },
-        oncontextmenu: (ev) => !dead && ctxMenu(ev, fileMenuItems(rp.dir, e.path, isDir)),
+        oncontextmenu: (ev) => !noMenu && menu(ev),
       },
-      h('span', { class: `ft-chev${isDir ? (open ? ' open' : '') : ' none'}`, 'aria-hidden': 'true' }),
-      fileIc(e, isDir, open),
-      h('span', { class: 'ft-name' }, e.name),
+      isDir ? h('span', { class: `ft-chev${open ? ' open' : ''}`, 'aria-hidden': 'true' }) : fileSign(e.name),
+      nameNode(e.name, 'ft-name'),
       e.heavy ? h('span', { class: 'ft-tag' }, 'large') : null,
       e.type === 'symlink' ? h('span', { class: 'ft-tag' }, e.outside ? 'outside' : e.broken ? 'broken link' : 'link') : null,
-      h('span', { class: 'spacer' }),
       e.git ? (isDir ? h('span', { class: 'ft-gdot', title: 'changed inside' }) : h('span', { class: 'ft-git', title: GIT_TXT[e.git] || e.git }, e.git)) : null,
-      dead ? null : h('button', { class: 'ft-more', title: 'More', 'aria-label': `More for ${e.name}`, 'aria-haspopup': 'menu', onclick: (ev) => ctxMenu(ev, fileMenuItems(rp.dir, e.path, isDir)), onkeydown: (ev) => ev.stopPropagation() }, I('more')),
+      noMenu ? null : h('button', { class: 'ft-more', title: 'More', 'aria-label': `More for ${e.name}`, 'aria-haspopup': 'menu', onclick: menu, onkeydown: (ev) => ev.stopPropagation() }, I('more')),
     );
     row.style.setProperty('--d', depth);
     out.push(row);
@@ -388,25 +457,13 @@ function changeRow(f, group) {
   const m = group === 'staged' ? (f.x === 'M' || f.x === 'T' ? 'M' : f.x === 'C' ? 'A' : f.x) : group === 'untracked' ? '?' : f.conflict ? 'U' : f.y === 'D' ? 'D' : 'M';
   const act = () => (f.dir ? rpRevealDir(f.path) : openDiffTab(rp.dir, f.path, group === 'staged'));
   const rel = f.path.replace(/\/$/, '');
-  const stageBtn =
-    group === 'staged'
-      ? window.ccs.gitUnstage &&
-        h('button', { type: 'button', class: 'btn ghost tiny ch-act', title: 'Unstage file', 'aria-label': `Unstage ${name}`, onclick: (e) => (e.stopPropagation(), gitWriteAction(window.ccs.gitUnstage, rp.dir, rel, `Unstaged ${name}`)) }, '−')
-      : window.ccs.gitStage &&
-        h('button', { type: 'button', class: 'btn ghost tiny ch-act', title: 'Stage file', 'aria-label': `Stage ${name}`, onclick: (e) => (e.stopPropagation(), gitWriteAction(window.ccs.gitStage, rp.dir, rel, `Staged ${name}`)) }, '+');
+  const staged = group === 'staged';
+  const fn = staged ? window.ccs.gitUnstage : window.ccs.gitStage;
+  const verb = staged ? 'Unstage' : 'Stage';
+  const stageBtn = fn && iconBtn(staged ? 'minus' : 'plus', `${verb} ${name}`, { title: verb, onclick: (e) => (e.stopPropagation(), gitWriteAction(fn, rp.dir, rel, `${verb}d ${name}`)) }, 15);
   const revBtn =
     group === 'changes' && !f.dir && window.ccs.gitRevert
-      ? h(
-          'button',
-          {
-            type: 'button',
-            class: 'btn ghost tiny ch-act danger',
-            title: 'Discard unstaged changes',
-            'aria-label': `Revert ${name}`,
-            onclick: (e) => (e.stopPropagation(), ctx.confirmDlg(`Discard all unstaged changes in ${f.path}?`, 'Discard changes', () => gitWriteAction(window.ccs.gitRevert, rp.dir, rel, `Reverted ${name}`))),
-          },
-          '↺',
-        )
+      ? iconBtn('undo', `Discard the changes in ${name}`, { class: 'danger', title: 'Discard changes', onclick: (e) => (e.stopPropagation(), ctx.confirmDlg(`Discard all unstaged changes in ${f.path}?`, 'Discard changes', () => gitWriteAction(window.ccs.gitRevert, rp.dir, rel, `Reverted ${name}`))) }, 15)
       : null;
   return h(
     'div',
@@ -414,15 +471,28 @@ function changeRow(f, group) {
       class: `ch-row g-${gitCls(m)}`,
       role: 'button',
       tabindex: '0',
+      'data-row-key': `${group}:${f.path}`,
       title: `${f.path}${f.orig ? ` (from ${f.orig})` : ''} – ${GIT_TXT[m] || m}${f.dir ? ' folder – show in Files' : ' – open the diff'}`,
       onclick: act,
       onkeydown: (ev) => (ev.key === 'Enter' || ev.key === ' ') && (ev.preventDefault(), act()),
       oncontextmenu: (ev) => f.y !== 'D' && f.x !== 'D' && ctxMenu(ev, fileMenuItems(rp.dir, rel, !!f.dir)),
     },
     h('span', { class: 'ft-git' }, m),
-    h('span', { class: 'ch-name' }, name),
-    h('span', { class: 'ch-dir' }, f.orig ? `${f.orig} → ` : '', parent),
-    h('span', { class: 'ch-acts' }, revBtn, stageBtn),
+    nameNode(name, 'ch-name'),
+    inFolder(`${f.orig ? `${f.orig} → ` : ''}${parent}`),
+    h('span', { class: 'ch-acts', onkeydown: (ev) => ev.stopPropagation() }, revBtn, stageBtn),
+  );
+}
+/** The panel's second row in Changes: the branch, its commits to push and to pull. */
+function branchRow(s) {
+  const name = s.detached ? `detached ${String(s.oid || '').slice(0, 7)}` : s.branch || '(no branch)';
+  return h(
+    'div',
+    { class: 'ch-branch', title: `${name} · ${s.upstream || 'no upstream'}` },
+    I('branch', 15),
+    nameNode(name, 'ch-br-name'),
+    s.ahead ? h('span', { class: 'ch-ab', title: `${s.ahead} commit(s) not pushed` }, `↑${s.ahead}`) : null,
+    s.behind ? h('span', { class: 'ch-ab', title: `${s.behind} commit(s) to pull` }, `↓${s.behind}`) : null,
   );
 }
 function changesBody() {
@@ -436,16 +506,6 @@ function changesBody() {
     ['untracked', 'Untracked', files.filter((f) => f.untracked)],
   ];
   return [
-    h(
-      'div',
-      { class: 'ch-branch' },
-      h('span', { class: 'ch-br-ic', 'aria-hidden': 'true' }, I('branch', 14)),
-      h('b', { class: 'ch-br-name' }, s.detached ? `detached ${String(s.oid || '').slice(0, 7)}` : s.branch || '(no branch)'),
-      s.upstream ? h('span', { class: 'dim ch-up', title: 'upstream' }, s.upstream) : h('span', { class: 'dim ch-up' }, 'no upstream'),
-      h('span', { class: 'spacer' }),
-      s.ahead ? h('span', { class: 'ch-ab', title: `${s.ahead} commit(s) not pushed` }, `↑${s.ahead}`) : null,
-      s.behind ? h('span', { class: 'ch-ab', title: `${s.behind} commit(s) to pull` }, `↓${s.behind}`) : null,
-    ),
     s.error ? h('div', { class: 'hint warn' }, `${s.error}`) : null,
     s.truncated ? h('div', { class: 'hint warn' }, 'too many changes – the list is cut') : null,
     files.length
@@ -458,17 +518,17 @@ function changesBody() {
                   'div',
                   { class: 'ch-gtitle' },
                   title,
-                  h('span', { class: 'dim' }, ` ${list.length}`),
+                  h('span', { class: 'ch-n' }, String(list.length)),
                   h('span', { class: 'spacer' }),
-                  k === 'staged' && window.ccs.gitUnstage ? h('button', { type: 'button', class: 'btn ghost tiny', onclick: () => gitWriteAction(window.ccs.gitUnstage, rp.dir, '.', 'Unstaged all') }, 'Unstage all') : null,
-                  k !== 'staged' && window.ccs.gitStage ? h('button', { type: 'button', class: 'btn ghost tiny', onclick: () => gitWriteAction(window.ccs.gitStage, rp.dir, '.', 'Staged all') }, 'Stage all') : null,
+                  k === 'staged' && window.ccs.gitUnstage ? h('button', { type: 'button', class: 'rp-link', onclick: () => gitWriteAction(window.ccs.gitUnstage, rp.dir, '.', 'Unstaged all') }, 'Unstage all') : null,
+                  k !== 'staged' && window.ccs.gitStage ? h('button', { type: 'button', class: 'rp-link', onclick: () => gitWriteAction(window.ccs.gitStage, rp.dir, '.', 'Staged all') }, 'Stage all') : null,
                 ),
                 list.map((f) => changeRow(f, k)),
               )
             : null,
         )
       : h('div', { class: 'rp-none dim' }, mark('check', 'No changes – the working tree is clean.')),
-    h('div', { class: 'dim small rp-foot' }, 'Stage, unstage or revert individual files above; commit and push in a terminal or session.'),
+    files.length ? h('div', { class: 'rp-foot' }, 'Commit and push in a terminal or a session.') : null,
   ];
 }
 
@@ -478,7 +538,7 @@ const autosSig = () => {
   const p = autosOf();
   return p
     ? JSON.stringify([
-        p.schedules.map((s) => [s.id, s.name, s.enabled, s.nextLabel, s.scheduleLabel, s.error, s.runCount, s.state?.status, s.state?.line, (s.state?.history || []).map((e) => e.state)]),
+        p.schedules.map((s) => [s.id, s.name, s.enabled, s.nextLabel, s.scheduleLabel, s.error, s.runCount, s.state?.status, s.state?.line, s.state?.last?.error, s.state?.last?.note, (s.state?.history || []).map((e) => e.state)]),
         p.runs.filter((r) => r.kind === 'run').map((r) => [r.id, r.status, r.outcome]),
       ])
     : '';
@@ -491,59 +551,99 @@ function autosBody() {
   return p.schedules.map((s) => {
     const runs = p.runs.filter((r) => r.kind === 'run' && r.scheduleId === s.id);
     const live = runs.some((r) => r.status === 'running');
+    const st = autoState(s, errShort);
+    const sign = { ok: I('check', 11), err: I('close', 11), wait: '?', note: '!' }[st.tone];
     return h(
       'div',
       { class: `rp-auto${s.enabled ? '' : ' off'}${live ? ' glow-working' : ''}`, 'data-task': s.id },
+      h('span', { class: `rp-auto-st is-${st.tone}`, role: 'img', 'aria-label': st.label, title: st.label }, sign),
       h(
         'div',
-        { class: 'rp-auto-head' },
-        h('span', { class: `rp-auto-dot${s.enabled ? ' on' : ''}`, title: s.enabled ? 'enabled' : 'disabled' }),
+        { class: 'rp-auto-main' },
         h('button', { class: 'rp-auto-name', title: 'Open the automation – its runs', onclick: () => ctx.openTaskView(s.id) }, s.name),
-        h('span', { class: 'spacer' }),
-        h('button', { class: 'btn tiny run-now', disabled: !!s.error, title: 'Run now', 'data-act': ctx.runKey(p.dir, s.id), onclick: () => ctx.runNow(s) }, I('play', 12), 'Run now'),
+        st.head ? h('div', { class: `rp-auto-say is-${st.tone}`, title: [st.head, st.why].filter(Boolean).join(' – ') }, h('b', {}, st.head), st.why ? ` ${st.why}` : null) : null,
+        h('div', { class: 'rp-auto-meta' }, autoWhen(s).map((t) => [h('span', {}, t), ' '])),
+        ctx.miniHistory(runs, s),
       ),
-      h('div', { class: 'dim small rp-auto-meta' }, s.error ? mark('error', 'invalid') : `${s.scheduleLabel} · next ${s.nextLabel}`),
-      ctx.miniHistory(runs, s),
+      iconBtn('play', `Run now: ${s.name}`, { class: 'run-now', title: 'Run now', disabled: !!s.error, 'data-act': ctx.runKey(p.dir, s.id), onclick: () => ctx.runNow(s) }, 13),
     );
   });
+}
+/** The panel's second row in Automations: how many there are and how many of them failed the last time. */
+function autosCount(p) {
+  const failed = p.schedules.filter((s) => autoState(s).failed).length;
+  const n = p.schedules.length;
+  return h('div', { class: 'rp-sum' }, `${n} automation${n === 1 ? '' : 's'}`, failed ? h('b', {}, `${failed} failed`) : null);
+}
+
+/** One low row: the tab that is open has its name, the others are icons – so there is room for one more, also at 220 px. */
+function paintHead() {
+  const n = rp.status?.git ? (rp.status.files || []).length : 0;
+  const add = !!rp.dir && rp.tab === 'files' && rp.manage;
+  const sig = JSON.stringify([rp.tab, n, add && rp.dir, ctx.isPhone()]);
+  if (sig === rp.head) return; // the tree is read again every few seconds: the focus and an open menu stay
+  rp.head = sig;
+  const head = $('rpHead');
+  const had = head.contains(document.activeElement) ? document.activeElement.dataset.k : null;
+  fill(
+    head,
+    ctx.backBtn('rpanel', ''),
+    h(
+      'div',
+      { class: 'rp-tabs', role: 'tablist', 'aria-label': 'Side panel', 'data-n': String(RP_TABS.length) },
+      RP_TABS.map(([k, label, icon]) => {
+        const count = k === 'changes' && n ? String(n) : null;
+        return h(
+          'button',
+          { type: 'button', class: rp.tab === k ? 'on' : '', role: 'tab', 'aria-selected': rp.tab === k ? 'true' : 'false', tabindex: rp.tab === k ? '0' : '-1', 'data-rptab': k, 'data-k': k, title: label, 'aria-label': count ? `${label}, ${count} changed` : label, onclick: () => setRpTab(k) },
+          I(icon, 16),
+          h('span', { class: 'rp-tab-name' }, label),
+          count ? h('span', { class: 'rp-count' }, count) : null,
+        );
+      }),
+    ),
+    h('span', { class: 'spacer' }),
+    add ? addBtn(rp.dir) : null,
+    iconBtn('refresh', 'Refresh', { class: 'rp-refresh', 'data-k': 'refresh', onclick: rpRefresh }, 15),
+    iconBtn('close', 'Hide the panel', { class: 'rp-x', 'data-k': 'close', onclick: () => toggleRp(false) }),
+  );
+  if (had) head.querySelector(`[data-k="${had}"]`)?.focus({ preventScroll: true });
+}
+/** The second row: the search in Files, the branch in Changes, the count in Automations – else the project's name. */
+function paintSub() {
+  const proj = ctx.state.snap?.projects.find((p) => p.dir === rp.dir);
+  const find = rp.tab === 'files' && !!rp.dir && rp.search;
+  const autos = rp.tab === 'automations' ? autosOf() : null;
+  const row = rp.tab === 'changes' && rp.status?.git ? branchRow(rp.status) : autos?.schedules.length ? autosCount(autos) : h('div', { class: 'rp-path', title: proj?.dir }, proj ? proj.name : 'No project');
+  $('rpSub').classList.toggle('hidden', find);
+  fill($('rpSub'), find ? null : row);
+  paintSearch(find, rp.dir, proj?.name || 'this project');
 }
 
 export function renderRpanel() {
   if (!rpVisible()) return;
   if (rp.dir !== ctx.state.dir) return rpEnsure();
   const sig = JSON.stringify([rp.dir, rp.tab, rp.ver, rp.tab === 'automations' ? autosSig() : '', ctx.isPhone(), ctx.selName()]);
-  if (sig === rp.sig) return;
+  if (sig === rp.sig) return paintPicked();
   rp.sig = sig;
-  const proj = ctx.state.snap?.projects.find((p) => p.dir === rp.dir);
-  const nChanges = rp.status?.git ? (rp.status.files || []).length : 0;
-  fill(
-    $('rpHead'),
-    ctx.backBtn('rpanel', ''),
-    h(
-      'div',
-      { class: 'seg rp-tabs', role: 'tablist' },
-      RP_TABS.map(([k, label]) =>
-        h(
-          'button',
-          { class: rp.tab === k ? 'on' : '', role: 'tab', 'aria-selected': rp.tab === k ? 'true' : 'false', tabindex: rp.tab === k ? '0' : '-1', 'data-rptab': k, onclick: () => setRpTab(k) },
-          label,
-          k === 'changes' && nChanges ? h('span', { class: 'rp-count' }, String(nChanges)) : null,
-        ),
-      ),
-    ),
-    h('span', { class: 'spacer' }),
-    h('button', { class: 'btn ghost tiny rp-refresh', title: 'Refresh', 'aria-label': 'Refresh', onclick: rpRefresh }, I('refresh')),
-    h('button', { class: 'x rp-x', title: 'Hide the panel', onclick: () => toggleRp(false) }, I('close')),
-  );
-  fill($('rpSub'), h('span', { class: 'rp-proj' }, proj ? proj.name : 'No project'), proj ? h('span', { class: 'dim rp-path', title: proj.dir }, tilde(proj.dir)) : null);
-  const keepScroll = $('rpBody').scrollTop;
-  const focused = document.activeElement?.closest?.('#rpBody [data-path]')?.dataset.path;
+  paintHead();
+  paintSub();
+  // the tree comes back where it was when the search is left; another search starts at its top
+  const now = rp.tab === 'files' && rp.dir ? searching() : '';
+  if (now && !rp.was) rp.treeTop = $('rpBody').scrollTop;
+  const keepScroll = now === rp.was ? $('rpBody').scrollTop : now ? 0 : rp.treeTop;
+  rp.was = now;
+  const had = document.activeElement?.closest?.('#rpBody :is([data-path], [data-row-key])');
+  const focused = had && (had.dataset.path ? `[data-path="${CSS.escape(had.dataset.path)}"]` : `[data-row-key="${CSS.escape(had.dataset.rowKey)}"]`);
   if (!rp.dir) fill($('rpBody'), h('div', { class: 'rp-none dim' }, 'Select a project.'));
+  else if (now) fill($('rpBody'), searchBody());
   else if (rp.tab === 'files') fill($('rpBody'), h('div', { class: 'ftree', role: 'tree', 'aria-label': 'Files' }, treeRows('', 0, [])));
   else if (rp.tab === 'changes') fill($('rpBody'), changesBody());
   else fill($('rpBody'), autosBody());
+  paintPicked();
   $('rpBody').scrollTop = keepScroll;
-  if (focused) $('rpBody').querySelector(`[data-path="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+  tighten($('rpanel'));
+  if (focused) $('rpBody').querySelector(focused)?.focus({ preventScroll: true });
   if (rp.tab === 'automations') ctx.syncGlow($('rpBody'));
 }
 
@@ -656,6 +756,8 @@ export async function showFview(t, { reload = false } = {}) {
   if (!reload && cached && !stale) return renderFview(t);
   if (!cached) fv.data.set(t.key, null);
   renderFview(t, { loading: true });
+  const seq = editSeq(t.key);
+  const asked = t.path;
   let r;
   try {
     if (t.linked) {
@@ -695,7 +797,9 @@ export async function showFview(t, { reload = false } = {}) {
   } catch (e) {
     r = { ok: false, error: e.message };
   }
-  fv.data.set(t.key, { ...(r || { ok: false, error: 'no answer' }), at: Date.now() });
+  r ||= { ok: false, error: 'no answer' };
+  if (t.path !== asked) return; // renamed or moved meanwhile: read again under the new name (file-manage.js followTabs)
+  if (!keepsText(t.key, r, seq, reload)) fv.data.set(t.key, { ...r, at: Date.now() });
   if (ctx.tabs.shown === t.key) renderFview(t);
 }
 /** 215: "Open in default app" – the desktop app only, and only for types that run nothing (the server's word: d.openable). */
@@ -720,7 +824,7 @@ function fvActions(t, d) {
     return h(
       'div',
       { class: 'fv-acts' },
-      d?.kind === 'pdf' ? h('button', { class: 'btn primary small', onclick: act('open') }, ctx.state.web ? 'Open PDF in a new tab' : 'Open PDF') : null,
+      d?.kind === 'pdf' ? h('button', { class: 'btn primary small', onclick: act('open') }, inBrowser() ? 'Open PDF in a new tab' : 'Open PDF') : null,
       h('button', { class: 'btn ghost small', onclick: act('save') }, I('download'), 'Download'),
       canReveal() ? h('button', { class: 'btn ghost small', onclick: act('reveal') }, revealLabel(false)) : null,
     );
@@ -729,7 +833,7 @@ function fvActions(t, d) {
   return h(
     'div',
     { class: 'fv-acts' },
-    t.type === 'file' && d?.kind === 'pdf' ? h('button', { class: 'btn primary small', onclick: () => fileAction(window.ccs.openFile, t.dir, t.path) }, ctx.state.web ? 'Open PDF in a new tab' : 'Open PDF') : null,
+    t.type === 'file' && d?.kind === 'pdf' ? h('button', { class: 'btn primary small', onclick: () => fileAction(window.ccs.openFile, t.dir, t.path) }, inBrowser() ? 'Open PDF in a new tab' : 'Open PDF') : null,
     dl && t.type === 'file' ? h('button', { class: 'btn ghost small', onclick: () => fileAction(dl, t.dir, t.path) }, I('download'), 'Download') : null,
     canReveal() ? h('button', { class: 'btn ghost small', onclick: () => fileAction(window.ccs.revealFile, t.dir, t.path) }, revealLabel(false)) : null,
   );
@@ -744,8 +848,16 @@ function codeView(text, lang) {
 function fileBody(t, d) {
   const name = t.path.split('/').pop();
   const cut = d.truncated ? h('div', { class: 'hint warn fv-cut' }, `Only the first ${ctx.fmtSize(new TextEncoder().encode(d.content || '').length)} of ${ctx.fmtSize(d.size)} shown.`, fvActions(t, { kind: 'cut' })) : null;
-  if (d.kind === 'text') return [cut, codeView(d.content || '', window.zbView.langOf(name))];
-  if (d.kind === 'markdown') return [cut, fv.source.has(t.key) ? codeView(d.content || '', 'md') : h('div', { class: 'fv-md' }, ctx.md(d.content || '', t.dir))];
+  // 231: a project's text file opens in the editor (file-editor.js); Markdown also has its rendered Preview
+  if (canEdit(t, d)) {
+    if (d.kind === 'markdown' && mdPreview.has(t.key)) return h('div', { class: 'fv-md' }, ctx.md(editorText(t.key) ?? d.content ?? '', t.dir));
+    const ed = editorNode(t, d, () => ctx.tabs.shown === t.key && renderFview(t));
+    if (ed) return ed;
+  }
+  const why = readOnlyWhy(t, d);
+  const note = why ? h('div', { class: 'fe-why dim small' }, why) : null;
+  if (d.kind === 'text') return [cut, note, codeView(d.content || '', window.zbView.langOf(name))];
+  if (d.kind === 'markdown') return [cut, note, fv.source.has(t.key) || (canEdit(t, d) && !offline()) /* the editor is loading */ ? codeView(d.content || '', 'md') : h('div', { class: 'fv-md' }, ctx.md(d.content || '', t.dir))];
   // HTML an agent linked – a static render in a sandboxed frame (no scripts, an opaque origin), or its source
   if (d.kind === 'html')
     return [cut, fv.source.has(t.key) ? codeView(d.content || '', 'html') : h('iframe', { class: 'fv-html', sandbox: '', referrerpolicy: 'no-referrer', title: name, srcdoc: d.content || '' })];
@@ -757,7 +869,7 @@ function fileBody(t, d) {
   if (d.kind === 'pdf') {
     const src = t.linked ? window.ccs.linkedUrl?.(t.linked, t.path) || null : !t.out && window.ccs.fileUrl ? window.ccs.fileUrl(t.dir, t.path) : null;
     if (src) return h('div', { class: 'fv-pdf' }, h('div', { class: 'fv-pdf-bar' }, fvActions(t, d)), h('iframe', { src, title: name, class: 'fv-pdf-frame' }));
-    return h('div', { class: 'fv-card' }, h('div', { class: 'fv-card-t' }, 'PDF document'), h('div', { class: 'dim small' }, ctx.state.web ? 'It opens in a new browser tab (the browser’s own PDF viewer).' : 'It opens in your default PDF app.'), fvActions(t, d));
+    return h('div', { class: 'fv-card' }, h('div', { class: 'fv-card-t' }, 'PDF document'), h('div', { class: 'dim small' }, inBrowser() ? 'It opens in a new browser tab (the browser’s own PDF viewer).' : 'It opens in your default PDF app.'), fvActions(t, d));
   }
   return h('div', { class: 'fv-card' }, h('div', { class: 'fv-card-t' }, 'Binary file – no preview'), h('div', { class: 'dim small' }, `${ctx.fmtSize(d.size)}`), fvActions(t, d));
 }
@@ -898,32 +1010,45 @@ export function renderFview(t, { loading = false } = {}) {
   const isMd = t.type === 'file' && d?.ok && (d.kind === 'markdown' || d.kind === 'html'); // Preview / Source
   const isText = t.type === 'file' && d?.ok && (d.kind === 'text' || d.kind === 'markdown');
   const hasGitChange = t.type === 'file' && !t.out && !t.linked && (rp.status?.files || []).some((f) => f.path === t.path);
+  const edit = canEdit(t, d) && (!offline() || hasEditor(t.key)); // 231: the editor (file-editor.js)
+  const edMd = edit && d.kind === 'markdown';
+  const wrapOn = edit ? wrapPref() : !!ctx.ux.getPref?.('codeWrap');
+  // the body first: it creates the file's editor, whose Save the header shows
+  const body = !d ? skel(6, 'fv-skel') : !d.ok ? h('div', { class: 'fv-card err-card' }, mark('error', d.error || 'cannot open')) : t.type === 'diff' ? diffBody(t, d) : fileBody(t, d);
   const head = h(
     'div',
     { class: 'd-head fv-head' },
     ctx.backBtn('fview', ''), // only ‹ on a phone – the file name needs the room (Preview / Source and icons beside it)
     h(
       'div',
-      { class: 'd-title fv-title' },
+      { class: `d-title fv-title${fileDirty(t.key) ? ' fe-dirty' : ''}`, title: fileDirty(t.key) ? 'Unsaved changes' : null },
       h('span', { class: 'fv-name' }, t.path.split('/').pop()),
       t.type === 'diff' ? h('span', { class: 'pill small muted' }, t.staged ? 'staged' : 'diff') : null,
       t.out
         ? h('div', { class: 'fv-path dim small' }, `output "${t.out.name}" of a run`)
         : h('div', { class: 'fv-path dim small mono', title: t.linked ? t.path : absPath(t.dir, t.path) }, t.linked ? t.path.replace(/^(.{12}).{8,}(.{40})$/, '$1…$2') : t.path),
     ),
-    isMd
+    edMd
       ? h(
           'div',
           { class: 'seg fv-mode' },
-          h('button', { class: fv.source.has(t.key) ? '' : 'on', onclick: () => (fv.source.delete(t.key), renderFview(t)) }, 'Preview'),
-          h('button', { class: fv.source.has(t.key) ? 'on' : '', onclick: () => (fv.source.add(t.key), renderFview(t)) }, 'Source'),
+          h('button', { class: mdPreview.has(t.key) ? '' : 'on', onclick: () => (mdPreview.delete(t.key), renderFview(t)) }, 'Edit'),
+          h('button', { class: mdPreview.has(t.key) ? 'on' : '', onclick: () => (mdPreview.add(t.key), renderFview(t)) }, 'Preview'),
         )
-      : null,
-    isText ? h('button', { type: 'button', class: `btn ghost tiny${ctx.ux.getPref?.('codeWrap') ? ' on' : ''}`, title: 'Toggle line wrap', onclick: () => (ctx.ux.setPref?.('codeWrap', !ctx.ux.getPref?.('codeWrap')), renderFview(t)) }, 'Wrap') : null,
-    isText ? h('button', { type: 'button', class: 'btn ghost tiny', title: 'Copy file contents', onclick: (e) => ctx.copyStr(d.content || '', e.currentTarget) }, I('copy', 13), 'Copy') : null,
+      : isMd
+        ? h(
+            'div',
+            { class: 'seg fv-mode' },
+            h('button', { class: fv.source.has(t.key) ? '' : 'on', onclick: () => (fv.source.delete(t.key), renderFview(t)) }, 'Preview'),
+            h('button', { class: fv.source.has(t.key) ? 'on' : '', onclick: () => (fv.source.add(t.key), renderFview(t)) }, 'Source'),
+          )
+        : null,
+    isText ? h('button', { type: 'button', class: `btn ghost tiny${wrapOn ? ' on' : ''}`, title: 'Toggle line wrap', onclick: () => (edit ? setWrap(!wrapOn) : ctx.ux.setPref?.('codeWrap', !wrapOn), renderFview(t)) }, 'Wrap') : null,
+    isText ? h('button', { type: 'button', class: 'btn ghost tiny', title: 'Copy file contents', onclick: (e) => ctx.copyStr(editorText(t.key) ?? d.content ?? '', e.currentTarget) }, I('copy', 13), 'Copy') : null,
     d?.kind !== 'pdf' && openOutside(t, d) ? h('button', { type: 'button', class: 'btn ghost tiny', title: 'Open this file in your default app', onclick: openOutside(t, d) }, 'Open in default app') : null,
     hasGitChange ? h('button', { type: 'button', class: 'btn ghost tiny', title: 'View git diff', onclick: () => openDiffTab(t.dir, t.path, false) }, 'Diff') : null,
     t.type === 'file' ? null : h('button', { class: 'btn ghost tiny', title: 'Open the file', onclick: () => openFileTab(t.dir, t.path) }, 'File'),
+    edit ? headBits(t) : null,
     h('button', { class: `btn ghost tiny fv-reload${loading ? ' busy' : ''}`, title: 'Refresh (r)', 'aria-label': 'Refresh', onclick: () => showFview(t, { reload: true }) }, I('refresh')),
     t.linked
       ? h('button', { class: 'btn ghost tiny', title: 'More', 'aria-label': 'More', 'aria-haspopup': 'menu', onclick: (e) => ctxMenu(e, linkedMenuItems(t.linked, t.path)) }, I('more'))
@@ -931,15 +1056,27 @@ export function renderFview(t, { loading = false } = {}) {
         ? d?.ok && d.kind !== 'pdf' && d.kind !== 'binary'
           ? fvActions(t, d)
           : null
-        : h('button', { class: 'btn ghost tiny', title: 'More', 'aria-label': 'More', 'aria-haspopup': 'menu', onclick: (e) => ctxMenu(e, fileMenuItems(t.dir, t.path, false).filter(([l]) => l !== 'Open preview')) }, I('more')),
+        : h('button', { class: 'btn ghost tiny', title: 'More', 'aria-label': 'More', 'aria-haspopup': 'menu', onclick: (e) => ctxMenu(e, fileMenuItems(t.dir, t.path, false, t.type === 'file' && d?.manage === true).filter(([l]) => l !== 'Open preview')) }, I('more')),
   );
   const meta =
     d?.ok && t.type === 'file'
       ? h('div', { class: 'fv-meta dim small' }, [ctx.fmtSize(d.size), d.mtime ? `modified ${new Date(d.mtime).toLocaleString()}` : '', d.kind === 'text' ? window.zbView.langOf(t.path) || 'text' : d.kind].filter(Boolean).join(' · '))
       : null;
-  const body = !d ? skel(6, 'fv-skel') : !d.ok ? h('div', { class: 'fv-card err-card' }, mark('error', d.error || 'cannot open')) : t.type === 'diff' ? diffBody(t, d) : fileBody(t, d);
   const keepScroll = d && fv.shownKey === t.key ? $('fview').scrollTop : 0;
-  fill($('fview'), head, meta, h('div', { class: 'fv-body' }, body));
+  // 231: the editor already on screen stays where it is (moving it would take its focus) – only the header changes
+  const oldBody = body?.classList?.contains('fe') && body.parentElement?.classList.contains('fv-body') && body.parentElement.parentElement === $('fview') ? body.parentElement : null;
+  if (oldBody) {
+    for (const n of [...$('fview').childNodes]) if (n !== oldBody) n.remove();
+    oldBody.before(...[head, meta].filter(Boolean));
+  } else fill($('fview'), head, meta, h('div', { class: 'fv-body' }, body));
   fv.shownKey = t.key;
   $('fview').scrollTop = keepScroll;
 }
+setFviewRenderer(renderFview);
+wireFiles({ rp, load: rpLoad, status: rpStatus, render: renderRpanel, openFile: openFileTab, leaveSearch });
+wireSearch({ rp, render: renderRpanel, openFile: openFileTab, showFolder });
+tightenOn($('rpanel'), $('rpBody'));
+// a row keeps the focus when the panel is built anew or a menu closes: its ring is for the keyboard only, and a focus given
+// by code shows one after a click too – so the panel remembers what was used last
+for (const [type, on] of [['pointerdown', true], ['keydown', false]]) document.addEventListener(type, () => $('rpanel').classList.toggle('by-pointer', on), true);
+wireDrop($('rpBody'));

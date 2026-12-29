@@ -1,0 +1,7 @@
+[
+  {
+    "path": "desktop/renderer/vendor/codemirror.LICENSES.txt",
+    "rule": "email",
+    "reason": "231: the MIT licence texts of CodeMirror / Lezer, copied unchanged – the copyright lines carry the authors' public addresses"
+  }
+]

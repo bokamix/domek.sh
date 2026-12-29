@@ -2,6 +2,7 @@
 import { ctx } from './ctx.js';
 import { $, I, fill, h, mark, offline, toast } from './helpers.js';
 import { syncRoving } from './a11y-keys.js';
+import { startBar, startDirect, startEdited, startFocus, startModeChanged, startSend, startShut } from './start-input.js';
 
 // ---------- the terminal on touch screens + Terminal | Messages (014 e2) ----------
 const kit = window.ccsTermKit;
@@ -12,7 +13,7 @@ export function focusTerm() {
   if (touchUI()) return;
   // in Messages the xterm underneath must not take the keys – the text field does
   if (ctx.term.mode === 'messages') $('termInput').focus();
-  else ctx.term.t?.focus();
+  else if (!startFocus(ctx.term)) ctx.term.t?.focus(); // 263: the field of a program that still starts
 }
 /** The mode to open in: the one picked last (when this session has it), else phone → Messages, desktop → Terminal. */
 export function pickTermMode() {
@@ -57,6 +58,7 @@ export function setTermMode(mode, byUser = false) {
   }
   syncRoving($('termModes')); // 235: only the selected mode is in the Tab order, ←/→ switch
   $('termMsgs').classList.toggle('hidden', mode !== 'messages');
+  startModeChanged(); // 263: what is typed during a start goes along
   ctx.paintTermState(); // 211: the ctx % shows in Messages only
   $('termStopBtn').classList.add('hidden'); // 063 G: Stop belongs to Messages – renderTermMsgs shows it for this session
   termInputHint(); // "Message Claude…" / "Type for the terminal…" / 061: "Answer: <question>"
@@ -89,15 +91,17 @@ export function updateTermBar() {
   $('termBar').classList.toggle('hidden', !show);
   if (show) growTermInput(); // the field of the terminal shown now (036: each terminal keeps its own text)
   const off = !ctx.term.id || ctx.term.ended;
-  $('termSendBtn').disabled = off;
+  $('termSendBtn').disabled = off && !ctx.term.start; // 263: Send during a start waits for it
   $('termAttach').disabled = off;
-  for (const b of $('termBar').querySelectorAll('[data-key]')) b.disabled = off;
+  for (const b of $('termBar').querySelectorAll('[data-key]')) b.disabled = off || startShut(ctx.term);
+  startBar();
   // the head's mic where the bar (with its own mic) is not shown – desktop Terminal mode
   $('termMic').classList.toggle('hidden', show || !ctx.termDict);
   $('termMic').disabled = off;
 }
-function termSendNow() {
+export function termSendNow() {
   const el = $('termInput');
+  if (startSend()) return; // 263: the program still starts – "Sends when ready"
   if (!ctx.term.id || ctx.term.ended) return;
   const text = el.value;
   const id = ctx.term.id;
@@ -990,7 +994,7 @@ $('termBar').addEventListener('click', (e) => {
   if (!b || !ctx.term.id || ctx.term.ended) return;
   if (b.dataset.key === 'ctrl-mod') return setTermCtrlSticky(!termCtrlSticky);
   const seq = kit.keySeq(b.dataset.key, !!ctx.term.t?.modes?.applicationCursorKeysMode);
-  if (seq) window.ccs.ptyWrite(ctx.term.id, seq);
+  if (seq) window.ccs.ptyWrite(ctx.term.id, seq, startDirect(ctx.term));
   if (ctx.term.mode === 'terminal') ctx.term.t?.scrollToBottom();
 });
 $('termInput').addEventListener('input', () => {
@@ -1006,6 +1010,7 @@ $('termInput').addEventListener('input', () => {
   }
   growTermInput();
   if (ctx.term.id) ctx.draftStore.set(`term:${ctx.term.id}`, $('termInput').value);
+  startEdited();
   ctx.mentionCheck($('termInput'), () => ctx.term.dir || ctx.state.dir);
 });
 $('termInput').addEventListener('keydown', (e) => {

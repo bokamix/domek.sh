@@ -1,0 +1,55 @@
+/* 260 e2: the switcher of computers (app/machines.js) */
+.mach-dot { flex: none; box-sizing: border-box; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--dim); }
+.mach-dot[data-state='online'] { background: var(--ok); border-color: var(--ok); }
+.mach-dot[data-state='revoked'] { background: var(--err); border-color: var(--err); }
+.mach-btn { display: flex; align-items: center; gap: 9px; min-width: 0; border: 1px solid var(--border); border-radius: 9px; background: var(--s2); color: var(--text); font: 600 13px var(--font); cursor: pointer; }
+.mach-btn .mach-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mach-btn .ico { flex: none; color: var(--dim); }
+@media (hover: hover) { .mach-btn:hover { background: linear-gradient(var(--hover) 0 0) var(--s2); } }
+.side-machine { flex: none; padding: 0 4px 8px; }
+.mach-side { width: 100%; min-height: 32px; padding: 4px 10px; }
+.mach-side .mach-name { flex: 1; text-align: left; }
+/* another computer than the one you usually work on: never missed */
+body.far .mach-btn { border-color: var(--pick); background: var(--pick-bg); }
+#machineChip { display: none; }
+
+.mach-item { flex-direction: row !important; align-items: center; gap: 10px !important; }
+.mach-item .mach-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.mach-item.off .mi-title { color: var(--dim); }
+.mach-item .mach-n { flex: none; }
+.mach-manage { color: var(--dim); }
+
+/* a line of the layout (machines.js placeBar): it moves what is under it, it covers nothing */
+.mach-bar { flex: none; display: flex; align-items: center; gap: 14px; padding: 6px 10px 6px 16px; border-bottom: 1px solid color-mix(in srgb, var(--warn) 40%, var(--border)); background: color-mix(in srgb, var(--warn) 9%, var(--bg)); font-size: 13px; -webkit-app-region: no-drag; }
+.mach-bar-text { flex: 1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 10px; min-width: 0; overflow-wrap: anywhere; }
+.mach-bar-text span { color: var(--dim); font-size: 12px; }
+.mach-bar-acts { display: flex; flex: none; gap: 6px; }
+.mach-bar.empty { position: fixed; z-index: 90; top: 40%; left: 50%; transform: translateX(-50%); flex-direction: column; align-items: stretch; gap: 16px; width: min(380px, calc(100vw - 32px)); padding: 20px; border: 1px solid color-mix(in srgb, var(--warn) 50%, var(--border)); border-radius: 12px; background: var(--panel2); box-shadow: 0 8px 28px rgb(0 0 0 / calc(0.35 * var(--sh, 1))); text-align: center; }
+.mach-bar.empty .mach-bar-text { flex-flow: column; align-items: stretch; gap: 6px; }
+.mach-bar.empty strong { font-size: 16px; }
+.mach-bar.empty .mach-bar-acts { justify-content: center; flex-wrap: wrap; }
+
+/* e4: whose computer – by the project's name in the list of what waits */
+.bf-mach { margin: 0 2px 0 6px; padding: 1px 7px; border: 1px solid var(--border); border-radius: 999px; background: var(--pick-bg); font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.ib-far p { margin: 0 0 6px; color: var(--dim); font-size: 13px; }
+
+@media (max-width: 600px) {
+  body.mach-low .mach-bar { position: fixed; z-index: 41; left: 0; right: 0; bottom: 0; padding-bottom: calc(8px + env(safe-area-inset-bottom)); border: 0; border-top: 1px solid color-mix(in srgb, var(--warn) 40%, var(--border)); background: color-mix(in srgb, var(--warn) 9%, var(--bg)); }
+  body.mach-low .ap-fab, body.mach-low .ap-bubble { display: none; } /* it would lie over the line's buttons */
+  body.mach-low #detail { padding-bottom: calc(150px + env(safe-area-inset-bottom)); }
+  .side-machine { order: -4; padding: 0 2px 10px; }
+  .mach-side { min-height: 44px; font-size: 15px; }
+  #machineChip:not(.hidden) { display: flex; min-width: 0; }
+  body.far #topbar .top-brand { display: none; } /* the name of the computer takes its place */
+  .mach-chip { max-width: 44vw; min-height: 34px; padding: 3px 9px; font-size: 13px; }
+  .ctx-menu .mach-item { min-height: 36px; }
+  /* windows that cover the whole screen: a line with the computer's name over their head */
+  body.far :is(#term, #chat)::before, body.far .d-head::before {
+    content: var(--machine); flex: none; display: block; padding: 2px 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    background: var(--pick-bg); color: var(--text); font: 600 11.5px/18px var(--font); text-align: center;
+  }
+  body.far .d-head { padding-top: calc(26px + env(safe-area-inset-top)) !important; }
+  body.far .d-head::before { position: absolute; top: env(safe-area-inset-top); left: 0; right: 0; }
+  .mach-bar:not(.empty) { flex-direction: column; align-items: stretch; gap: 6px; padding: 8px 12px; }
+  .mach-bar .btn { min-height: 40px; flex: 1; }
+}

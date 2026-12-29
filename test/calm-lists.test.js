@@ -47,6 +47,26 @@ test('frozen: a row that vanished keeps its slot with its last data (gone), unti
   assert.equal(ids(freezeOrder(r2.base, [{ id: 'b' }], key, false)), 'b');
 });
 
+test('258: dropGone – an ended row leaves a frozen list, the rest keeps its order, a new row still waits', () => {
+  const base = freezeOrder(null, [{ id: 'a' }, { id: 'b' }, { id: 'c' }], key, false).base;
+  const r = freezeOrder(base, [{ id: 'n' }, { id: 'c' }, { id: 'a' }], key, true, { dropGone: true });
+  assert.equal(ids(r), 'a,c');
+  assert.equal(r.pending, 1);
+  assert.equal(r.moved, true);
+  // missing from one answer only (a restart of serve): back in its slot, not behind the "N new" pill
+  const r2 = freezeOrder(r.base, [{ id: 'a' }, { id: 'b' }, { id: 'c' }], key, true, { dropGone: true });
+  assert.equal(ids(r2), 'a,b,c');
+  assert.equal(r2.pending, 0);
+});
+
+test('258: the sessions under a project drop ended rows; one held by a finger goes when it is lifted; dimmed in the left column too', () => {
+  const app = readRendererApp();
+  assert.match(app, /calmRows\(`side:tree:[^\n]*\{ dropGone: true \}\)/);
+  assert.match(app, /dropGone: dropGone && !fingerOn\(\)/);
+  assert.match(app, /f\.held \|\| f\.scroller\.scrollTop <= 4/);
+  assert.match(readRendererCss(), /#sidebar \.row-gone \{ opacity: 0\.45; \}/);
+});
+
 test('frozen with nothing changed: not moved (a release has nothing to do)', () => {
   const base = freezeOrder(null, [{ id: 'a' }, { id: 'b' }], key, false).base;
   const r = freezeOrder(base, [{ id: 'a' }, { id: 'b' }], key, true);

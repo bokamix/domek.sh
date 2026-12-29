@@ -1,6 +1,7 @@
 // Chat attachments, linked files & image lightbox, chat input/send/queue, viewport keyboard layout, and dictation wiring.
 import { ctx } from './ctx.js';
 import { $, I, fill, h, mark, offline, toast } from './helpers.js';
+import { startInsert } from './start-input.js';
 import { extViaTerminal } from './conversation.js';
 
 const kit = window.ccsTermKit;
@@ -26,7 +27,8 @@ export function attNodes(dir, list) {
 // 'chat' | 'ext' | 'pty', dir, id, agent? }), see src/linked-files.js. A link opens the preview tab; images and SVG
 // also get thumbnails under the message, a tap = full screen with zoom (lightbox).
 // 215: the same calls serve the paths in a terminal (app/term-links.js). A file of the project opens as a plain project
-// file; a folder is shown in Finder (only where there is one).
+// file. 261 e3: a folder of an added project opens in the Files panel (`at`: where it is, told by the server); any other
+// one is shown in Finder, only where there is one.
 const LINK_IMG = /\.(png|jpe?g|gif|webp|bmp|ico|avif|svg)$/i;
 const lsKey = (ls) => [ls.kind, ls.dir || '', ls.agent || '', ls.id].join('|');
 const linkSt = new Map(); // `<session>|<path>` → { ok, kind, size } / { ok: false, error } (or its Promise)
@@ -45,9 +47,11 @@ export function linkedStat(ls, p) {
       // "monkey.js": the list of sensitive names is for files outside the project – inside it the Files panel's rules hold
       const rel = !r?.ok && /sensitive/.test(r?.error || '') ? relIn(ls, p) : null;
       const f = rel ? await window.ccs.readFile(ls.dir, rel).catch(() => null) : null;
-      const v = f?.ok ? { ok: true, kind: f.kind, size: f.size, project: true } : r?.ok ? { ok: true, kind: r.kind, size: r.size } : { ok: false, error: r?.error || 'not available' };
+      const d = rel && f?.error === 'is a folder' ? await window.ccs.listDir(ls.dir, rel).catch(() => null) : null;
+      const v = f?.ok ? { ok: true, kind: f.kind, size: f.size, project: true } : d?.ok ? { ok: true, kind: 'folder', at: { dir: ls.dir, rel: d.rel } } : r?.ok ? { ok: true, kind: r.kind, size: r.size, at: r.at } : { ok: false, error: r?.error || 'not available' };
       linkSt.set(k, v);
-      if (!v.ok) setTimeout(() => linkSt.get(k) === v && linkSt.delete(k), 15000); // the agent may still write it
+      // the agent may still write it; a folder's project may be added or removed
+      if (!v.ok || v.kind === 'folder') setTimeout(() => linkSt.get(k) === v && linkSt.delete(k), 15000);
       return v;
     });
   linkSt.set(k, pr);
@@ -67,11 +71,19 @@ function linkedImgSrc(ls, p) {
   return pr;
 }
 const openLinkedTab = (ls, p) => ctx.openFresh({ type: 'file', dir: ls.dir || ctx.state.dir || '', path: p, linked: ls, title: p.split('/').pop() });
-/** A folder is a link only where it can be shown: the desktop app, or a browser on the server's computer (project folders). */
-export const linkedUsable = (ls, p, st) => !!st?.ok && (st.kind !== 'folder' || (!ctx.state.web && !!window.ccs.linkedReveal) || (relIn(ls, p) != null && ctx.canReveal()));
-/** 215: opens what a path points to: a project file as such (HTML / SVG keep the richer linked preview), a folder in Finder. */
+/** A folder is a link only where it can be shown: the Files panel (one of an added project), else Finder – the desktop app,
+ * or a browser on the server's computer with an older answer. at === null: in a project, but not shown there (.git, a link out). */
+export function linkedUsable(ls, p, st) {
+  if (!st?.ok || st.kind !== 'folder') return !!st?.ok;
+  if (st.at) return ctx.canShowFolder(st.at.dir);
+  return st.at !== null && ((!ctx.state.web && !!window.ccs.linkedReveal) || (relIn(ls, p) != null && ctx.canReveal()));
+}
+const NO_FOLDER = 'this folder is not in a project added here';
+/** 215: opens what a path points to: a project file as such (HTML / SVG keep the richer linked preview), a folder in the Files panel or Finder. */
 export function openLinkedPath(ls, p, st) {
   const rel = relIn(ls, p);
+  if (st?.kind === 'folder' && !linkedUsable(ls, p, st)) return toast(`✗ ${NO_FOLDER}`, 'err');
+  if (st?.kind === 'folder' && st.at) return ctx.showFolder(st.at.dir, st.at.rel);
   if (st?.kind === 'folder') return rel != null && ctx.canReveal() ? ctx.fileAction(window.ccs.revealFile, ls.dir, rel) : ctx.fileAction(window.ccs.linkedReveal, ls, p);
   if (rel != null && (st?.project || (st?.ok && st.kind !== 'html' && st.kind !== 'svg'))) return ctx.openFileTab(ls.dir, rel);
   return openLinkedTab(ls, p);
@@ -81,20 +93,21 @@ export function linkedLink(ls, x) {
   const label = x.t === 'code' ? h('code', {}, x.text) : x.text;
   // a path in a code span or bare in the text (e.g. "/api/users.json" in prose) is a link only once the file is there
   const bare = x.t === 'code' || x.bare || x.text === x.path || /^file:/i.test(x.text);
+  if (!ls && x.raw) return h('span', {}, x.raw);
   if (!ls && (x.bare || x.text === x.path)) return h('span', {}, x.text);
   if (!ls) return x.t === 'code' ? label : h('span', { class: 'md-flink off', title: x.path }, x.text);
   const btn = h('button', { type: 'button', class: `md-flink${x.t === 'code' ? ' code' : ''}`, title: x.path, 'data-path': x.path, onclick: () => whenSt(linkedStat(ls, x.path), (st) => openLinkedPath(ls, x.path, st)) }, label);
-  if (bare && !/^file:/i.test(x.text)) {
-    const plain = x.t === 'code' ? h('code', {}, x.text) : h('span', {}, x.text);
+  if (x.soft || (bare && !/^file:/i.test(x.text))) {
+    const plain = x.t === 'code' ? h('code', {}, x.text) : h('span', {}, x.raw || x.text);
     const st = linkedStat(ls, x.path);
     if (!(st instanceof Promise)) return linkedUsable(ls, x.path, st) ? btn : plain;
     st.then((v) => linkedUsable(ls, x.path, v) && plain.isConnected && plain.replaceWith(btn));
     return plain;
   }
   whenSt(linkedStat(ls, x.path), (st) => {
-    if (st && !st.ok) {
+    if (st && !linkedUsable(ls, x.path, st)) {
       btn.classList.add('missing');
-      btn.title = `${x.path} – ${/no such file/.test(st.error) ? 'file not found' : st.error}`;
+      btn.title = `${x.path} – ${st.ok ? NO_FOLDER : /no such file/.test(st.error) ? 'file not found' : st.error}`;
     }
   });
   return btn;
@@ -664,6 +677,7 @@ function deliverDictation(inst, text) {
     el.dispatchEvent(new Event('input', { bubbles: true }));
     return el.focus();
   }
+  if (startInsert(inst, text)) return; // 263: its program still starts
   const w = kit.pasteText(text, !!inst.t?.modes?.bracketedPasteMode);
   if (!w) return;
   window.ccs.ptyWrite(inst.id, w);

@@ -1,6 +1,6 @@
 // Phone & remote access pairing (QR, Tailscale), PWA Home Screen guide, ntfy, and Telegram notification channels.
 import { ctx } from './ctx.js';
-import { busyBtn, fill, h, humanError, I, skel, toast } from './helpers.js';
+import { busyBtn, fill, h, humanError, I, inBrowser, skel, toast } from './helpers.js';
 /**
  * Settings → Notifications → More channels → ntfy – Inbox requests as pushes on the phone (ntfy app), approvals with Approve /
  * Deny buttons that reach domek serve at the address set here (Tailscale). Saved in ~/.domek/config.json.
@@ -297,7 +297,7 @@ export function phonePairBody() {
     return body;
   }
   // 127 (P2-1): pairing codes are made on the computer only – a QR from here would open just the token prompt
-  if (ctx.state.web && !ctx.state.web.localRequest) {
+  if (ctx.state.web && !ctx.state.web.mainLocal) {
     fill(body, h('div', { class: 'hint' }, 'This device is already connected. To connect another phone, open Connect phone on the computer that runs domek.sh (the app or a browser there) and scan its QR code.'));
     return body;
   }
@@ -512,7 +512,7 @@ export function maybeInstallGuide() {
   try {
     history.replaceState(history.state, '', location.pathname + window.zbQr.dropInstall(location.search) + location.hash);
   } catch {}
-  if (!ctx.state.web || ctx.state.screenshot) return;
+  if (!inBrowser() || ctx.state.screenshot) return;
   const dev = thisDevice();
   if (dev.standalone) return;
   installGuideDlg(dev);

@@ -1,6 +1,6 @@
 // Keyboard shortcuts, Command Palette (⌘K), Quick Open (⌘P), @file mention autocomplete, and In-view Find (⌘F).
 import { ctx } from './ctx.js';
-import { $, fill, h, I, IS_MAC, skel, tilde, toast } from './helpers.js';
+import { $, fill, h, I, inBrowser, IS_MAC, skel, tilde, toast } from './helpers.js';
 
 // ---------- keyboard (like the TUI; off while typing in a field or in the terminal) ----------
 export const curTask = () => ctx.state.proj?.schedules.find((s) => s.id === ctx.state.task) || null;
@@ -97,7 +97,7 @@ window.addEventListener(
       return;
     }
     const tabMod = IS_MAC ? e.key === 'Meta' && !e.ctrlKey : e.key === 'Control' && !e.metaKey;
-    const kind = e.key === 'Alt' && !e.metaKey && !e.ctrlKey && !e.shiftKey ? 'proj' : tabMod && !e.altKey && !e.shiftKey && !ctx.state.web ? 'tab' : '';
+    const kind = e.key === 'Alt' && !e.metaKey && !e.ctrlKey && !e.shiftKey ? 'proj' : tabMod && !e.altKey && !e.shiftKey && !inBrowser() ? 'tab' : '';
     if (kind) return hintKind === kind ? undefined : showKbHints(kind);
     if (hintKind && !hintHeld(e)) hideKbHints();
   },
@@ -113,7 +113,7 @@ document.addEventListener('visibilitychange', hideKbHints);
  */
 export function shortcutsDlg() {
   const mod = IS_MAC ? '⌘' : 'Ctrl+';
-  const web = !!ctx.state.web;
+  const web = inBrowser();
   const keys = (...ks) => h('span', { class: 'sc-keys' }, ks.map((k, i) => [i ? h('span', { class: 'sc-or' }, '/') : null, h('kbd', {}, k)]));
   const row = (ks, what, note = null) =>
     h('div', { class: 'sc-row' }, keys(...[ks].flat()), h('span', { class: 'sc-what' }, what, note ? h('span', { class: 'dim small' }, ` – ${note}`) : null));
@@ -211,6 +211,7 @@ export function commandPaletteDlg() {
   if (ctx.closedStack.size())
     items.push({ cat: 'Action', icon: 'refresh', title: 'Reopen closed tab', sub: ctx.closedStack.peek()?.title || '', key: IS_MAC ? '⌘⇧T' : 'Ctrl+Shift+T', run: () => ctx.reopenClosedTab() });
   items.push({ cat: 'Action', icon: 'settings', title: 'Settings', sub: 'Theme, notifications, agents, voice', key: IS_MAC ? '⌘,' : 'Ctrl+,', run: () => ctx.settingsDlg() });
+  items.push(...ctx.machineItems()); // 260: Switch to <computer>
   items.push({ cat: 'Action', icon: 'learn', title: 'Learn domek.sh', sub: 'Short lessons with your progress', run: () => ctx.learnDlg() });
   items.push({ cat: 'Action', icon: 'phone', title: 'Connect phone (QR code)', sub: 'Open domek.sh on iPhone / Android', run: () => ctx.connectPhoneDlg() });
   items.push({
@@ -532,7 +533,7 @@ export function stepTab(delta) {
 }
 
 // Electron menu / Tray / OS notification actions
-window.ccs.onAction?.((act) => {
+export function runAction(act) {
   if (act === 'settings') ctx.settingsDlg();
   else if (act === 'palette') commandPaletteDlg();
   else if (act === 'report-bug') window.zbDiag?.bugReportDlg(); // Help → Report a Bug…
@@ -546,6 +547,7 @@ window.ccs.onAction?.((act) => {
   else if (act && typeof act === 'object' && act.focusTag) {
     if (act.focusTag === 'inbox') ctx.openTab({ type: 'inbox', title: 'Inbox' });
     else if (act.focusTag.startsWith('#open/')) ctx.openHashTarget(act.focusTag); // that session / run
+    else if (act.focusTag.startsWith('#at/')) ctx.openLink(act.focusTag); // 260: on another computer
     else if (act.focusTag.startsWith('active:')) {
       // 192: a session clicked in the notch – opened the way its row in the left column opens it
       const key = act.focusTag.slice(7);
@@ -558,7 +560,8 @@ window.ccs.onAction?.((act) => {
       if (ctx.tabOf(key)) ctx.activateTab(key);
     }
   }
-});
+}
+window.ccs.onAction?.(runAction);
 
 // the desktop app: Cmd/Ctrl+W comes from the main process (before-input-event – the window must not close)
 window.ccs.onCloseTab?.(() => !ctx.modalOpen() && !ctx.isPinned(ctx.curTab()) && ctx.hideTab(ctx.curTab().key));

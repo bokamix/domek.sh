@@ -573,7 +573,7 @@ export function renderSidebar() {
             h(
               'div',
               { class: 'proj-tree-kids', style: `--pc:${swatch(p.name)}`, 'data-patch': `tree:${p.dir}` },
-              calmRows(`side:tree:${p.dir}`, $('sidebar'), '', g.items, (a) => `${a.type}:${a.runId || a.pty || a.title}`).map((x) => calmGone(treeSessionRow(x.item), x.gone)),
+              calmRows(`side:tree:${p.dir}`, $('sidebar'), '', g.items, (a) => `${a.type}:${a.runId || a.pty || a.title}`, null, { dropGone: true }).map((x) => calmGone(treeSessionRow(x.item), x.gone)),
             ),
           ];
         })

@@ -1,7 +1,8 @@
 // Data refresh, polling, notch sync, manual unread marks, session branching, Inbox notifications, and project/task actions.
 import { ctx } from './ctx.js';
 import { setUnseen } from './briefing.js';
-import { $, OFFLINE_TEXT, act, calmPill, offline, toast } from './helpers.js';
+import { farEvents, farItems } from './far-inbox.js';
+import { $, OFFLINE_TEXT, act, calmPill, inBrowser, offline, toast } from './helpers.js';
 
 // ---------- data ----------
 /**
@@ -205,7 +206,7 @@ function trackBackgroundAttention() {
 export const notchV = { on: false, sig: null };
 export function syncNotch() {
   if (!notchV.on || !window.ccs.notchData || !window.zbNotch) return;
-  const d = window.zbNotch.summarize(ctx.state.act?.active || [], { unreadOf });
+  const d = window.zbNotch.summarize(ctx.state.act?.active || [], { unreadOf, far: farItems() });
   const sig = JSON.stringify(d);
   if (sig === notchV.sig) return;
   notchV.sig = sig;
@@ -351,10 +352,11 @@ function activeOpts() {
   return o;
 }
 /** The window (tab) an event's target is shown in – it or the Inbox on screen means the user sees it already. */
-function showingTarget(tg) {
+function showingTarget(tg, computer) {
   const t = ctx.curTab();
   if (!t || !tg) return false;
   if (t.type === 'inbox') return true;
+  if ((computer?.id || null) !== (window.zbMachine?.id || null)) return false; // 260: the same path is there on both
   if (tg.type === 'term') return t.type === 'term' && t.pty === tg.pty;
   if (tg.type === 'chat') return t.type === 'chat' && t.id === tg.chatId;
   if (tg.type === 'run') return t.type === 'run' && t.runId === tg.runId;
@@ -371,23 +373,31 @@ function takeInboxEvents(r) {
   if (!r || typeof r !== 'object') return;
   inboxEv.since = r.seq ?? inboxEv.since;
   inboxEv.boot = r.boot ?? inboxEv.boot;
-  for (const ev of Array.isArray(r.events) ? r.events : []) {
-    if (!ctx.ux.notifyOn?.(!!ctx.state.web)) continue;
+  const M = window.zbMachine;
+  // 260: on another computer the notifications of all come from the main one (the app: main-watch.js, else far-inbox.js);
+  // a main one too old for that – this computer's own, with its name
+  if (M?.id && (M.app || farEvents())) return;
+  showInboxEvents((Array.isArray(r.events) ? r.events : []).map((ev) => (M?.id ? { ...ev, title: `${M.name}: ${ev.title}`, computer: { id: M.id }, href: `#at/${M.id}/${String(ev.href || '#inbox').slice(1)}`, pingHref: ev.pingHref ? `#at/${M.id}/${ev.pingHref.slice(1)}` : null } : ev)));
+}
+/** Events of the Inbox – this computer's or another one's (ev.computer) – as notifications of this page. */
+export function showInboxEvents(events) {
+  for (const ev of Array.isArray(events) ? events : []) {
+    if (!ctx.ux.notifyOn?.(inBrowser())) continue;
     // one tag per item (a shared tag would replace an unread one silently); link: the desktop app's OS notification
     // sends it back on click (onAction → openHashTarget)
-    ctx.ux.notify?.({ id: `inbox:${ev.id}`, title: ev.title, body: ev.body, tag: `inbox:${ev.id}`, link: ev.pingHref || ev.href || 'inbox', soundKind: 'inbox', showing: () => showingTarget(ev.target), onClick: () => (ev.pingHref ? openHashTarget(ev.pingHref) : openInboxTarget(ev.target)) }); // 210 e3: pingHref → the Assistant's panel
+    ctx.ux.notify?.({ id: `inbox:${ev.id}`, title: ev.title, body: ev.body, tag: `inbox:${ev.id}`, link: ev.pingHref || ev.href || 'inbox', soundKind: 'inbox', showing: () => showingTarget(ev.target, ev.computer), onClick: () => ctx.openLink(ev.pingHref || ev.href || '#inbox') }); // 210 e3: pingHref → the Assistant's panel
   }
 }
 /** A hidden page does not refresh (battery): with notifications on it still asks for Inbox events, less often. */
 export async function pollInboxHidden() {
   // 192: the notch overlay needs the states while the window is hidden too (a terminal's working → idle is not pushed)
-  if (!document.hidden || ctx.state.busy || !(ctx.ux.notifyOn?.(!!ctx.state.web) || notchV.on) || !window.ccs.active) return;
+  if (!document.hidden || ctx.state.busy || !(ctx.ux.notifyOn?.(inBrowser()) || notchV.on) || !window.ccs.active) return;
   try {
     const a = await window.ccs.active(activeOpts());
     if (a) {
       ctx.state.act = a;
       setUnseen(a.unseen);
-      if (ctx.ux.notifyOn?.(!!ctx.state.web)) takeInboxEvents(a.inboxEvents);
+      if (ctx.ux.notifyOn?.(inBrowser())) takeInboxEvents(a.inboxEvents);
       if (notchV.on) (trackBackgroundAttention(), syncNotch());
     }
   } catch {}

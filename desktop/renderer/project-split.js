@@ -562,8 +562,10 @@
    * their slots and their height – each with its fresh data (a state changes in place), one that vanished from its last
    * data (gone: true) – and a new row waits (pending: the "N new ↑" pill) instead of pushing the list down.
    * moved: what is shown differs from the natural order (a release has something to do).
+   * dropGone (258): a vanished row is not shown even while frozen – the others keep their order; its slot stays in the
+   * base, so a row missing from one answer only (a restart of serve) comes back where it was, not behind the pill.
    */
-  function freezeOrder(prev, items, keyOf, frozen) {
+  function freezeOrder(prev, items, keyOf, frozen, { dropGone = false } = {}) {
     const list = Array.isArray(items) ? items : [];
     const keys = list.map(keyOf);
     const now = new Map(keys.map((k, i) => [k, list[i]]));
@@ -573,7 +575,7 @@
     const data = new Map(prev.keys.map((k) => [k, now.has(k) ? now.get(k) : prev.data.get(k)]));
     const rows = prev.keys.map((k) => ({ key: k, item: data.get(k), gone: !now.has(k) }));
     const moved = pending > 0 || rows.some((r) => r.gone) || prev.keys.join('\n') !== keys.join('\n');
-    return { rows, base: { keys: prev.keys, data }, pending, moved };
+    return { rows: dropGone ? rows.filter((r) => !r.gone) : rows, base: { keys: prev.keys, data }, pending, moved };
   }
   const STATES = {
     working: 'working',

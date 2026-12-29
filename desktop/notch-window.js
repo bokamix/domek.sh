@@ -35,7 +35,7 @@ export function cleanData(d) {
   const c = d.counts || {};
   const counts = { working: num(c.working), waiting: num(c.waiting), unread: num(c.unread) };
   const rows = (Array.isArray(d.rows) ? d.rows : []).slice(0, 12).map((r) => ({
-    key: str(r?.key, 2000),
+    key: str(r?.key, 8000), // a link with a path in it (260)
     group: ['waiting', 'working', 'unread', 'done'].includes(r?.group) ? r.group : 'done',
     state: str(r?.state, 20),
     unread: !!r?.unread,

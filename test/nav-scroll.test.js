@@ -58,7 +58,7 @@ test('Recent and the Inbox row are patched (241: no Needs you); their clocks are
 test('the tab bar is patched; a tab whose label held the rename field is never kept', () => {
   const s = fnBody('renderTabbar');
   assert.match(s, /patchKids\(\s*\$\('tabs'\)/);
-  assert.match(s, /return withSig\(el, t\)/);
+  assert.match(s, /return withSig\(el, t[,)]/);
   assert.match(fnBody('editTabTitle'), /tabEl\.zbSig = null/);
 });
 

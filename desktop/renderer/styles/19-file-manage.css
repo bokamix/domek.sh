@@ -1,0 +1,20 @@
+/* 261 e2: tidying files in the Files panel (app/file-manage.js). */
+/* the dialogs */
+.fm-field { display: flex; flex-direction: column; gap: 6px; }
+.fm-field > span { overflow-wrap: anywhere; }
+.fm-field input { width: 100%; box-sizing: border-box; }
+.fm-err { min-height: 18px; margin-top: 8px; overflow-wrap: anywhere; }
+.fm-more { margin-top: 8px; }
+.fm-warn { color: var(--err); }
+.fm-where { overflow-wrap: anywhere; }
+.fm-list { height: 260px; max-height: 45vh; margin-top: 8px; padding: 4px; overflow: auto; border: 1px solid var(--border); border-radius: 10px; }
+.fm-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 4px 8px; border: 0; border-radius: 7px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.fm-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (hover: hover) { .fm-row:hover { background: var(--hover); } }
+.fm-row-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fm-none { padding: 8px; }
+@media (max-width: 600px) {
+  /* a dialog is a sheet at the bottom: a toast (its Undo too) must not lie on the question and its buttons */
+  body:has(.fm-dlg, .confirm-text) #toast#toast#toast { top: calc(12px + env(safe-area-inset-top)); bottom: auto; }
+  .fm-row { min-height: 46px; }
+}

@@ -4,6 +4,7 @@ import { $, I, cost, fill, h, mark, paintCtx, reduceMotion, tilde, toast } from 
 import { newAutomation } from './new-automation.js';
 import { viewChanges } from './motion.js';
 import { inboxTotalOf } from './briefing.js';
+import { farKnown } from './far-inbox.js';
 import { extViaTerminal } from './conversation.js';
 
 // ---------- new task: the chat panel (234 – ideas, a sentence, Undo; no terminal) ----------
@@ -90,10 +91,12 @@ export function updateTitle() {
   if (document.title !== t) document.title = t;
   ctx.ux.setFaviconBadge?.(n, working);
   syncMobNav();
-  if (updateTitle.n === n && updateTitle.w === working) return;
+  if (updateTitle.n === n && updateTitle.w === working && updateTitle.f === farKnown()) return;
+  updateTitle.f = farKnown();
   updateTitle.n = n;
   updateTitle.w = working;
   window.ccs.setBadge?.(n, working)?.catch?.(() => {});
+  if (window.zbMachine?.id && !farKnown()) return; // 260: the icon's number is of all computers – not of the chosen one alone
   try {
     if (n && navigator.setAppBadge) navigator.setAppBadge(n).catch(() => {});
     else if (!n && navigator.clearAppBadge) navigator.clearAppBadge().catch(() => {});

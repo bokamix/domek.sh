@@ -5,6 +5,42 @@ and the project uses [Semantic Versioning](https://semver.org/) (while in 0.x: m
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-30
+
+### Added
+- **Edit files in the app.** Open a text file of a project and change it right there – on the desktop, in a browser and on
+  your phone, also on another computer you switched to. Save with ⌘S / Ctrl+S or the button. If an agent changed the file
+  meanwhile, you choose: Overwrite, Reload from disk or Show diff. Unsaved changes are marked, stay when the connection
+  drops, and closing asks first.
+- **Create and tidy files in the Files panel.** New file, new folder, rename, move, delete and upload – on a computer and
+  on a phone, also on your other computers. A new file opens in the editor, an open tab follows its file with the unsaved
+  text, and nothing is ever replaced silently. Delete asks first and uses the system Trash; without one, it says the
+  delete is permanent.
+- **Folder paths are links.** Click a folder's path in the Terminal or in Messages: when it is in a project you added, it
+  opens in the Files panel, unfolded and marked – also in the browser, on the phone and on your other computers.
+- **Find by name in the Files panel.** Type a part of a file's or folder's name or path, then Enter or a tap opens it.
+- **Type while a session starts.** The window of a new, continued or waking session takes your text from the first moment
+  and puts it into the agent once it is ready. Press Enter to have it sent by itself ("Sends when ready", with Undo). A
+  failed start, a reload or a lost connection keeps what you typed, and it is held back while the agent asks whether to
+  trust the folder.
+- **Several computers.** Settings → Computers pairs this computer with your other ones running domek.sh: paste the link
+  from `domek serve pair`, see which are online and which need an update, rename or remove them.
+- **Work on another computer from here.** In the app, in the browser and on the phone, a switcher at the top of the left
+  column opens the projects, sessions, terminals and files of any paired computer. The phone needs to be paired only with
+  the main one.
+- **One Inbox for all your computers.** What waits for you on any of them shows in the Inbox with the computer's name, and
+  one tap opens it there. Counters and notifications cover every computer; ntfy and Telegram stay with their own.
+
+### Changed
+- **The side panel is easier to read.** One low row of tabs, compact file rows with indent lines and coloured file types,
+  long names shortened in the middle so the ending stays visible, and the file you have open marked in the tree. Search
+  highlights what matched, Changes shows each file's folder, and Automations says which run failed and why.
+
+### Fixed
+- **Connect phone works in the desktop app when no server runs yet.** It failed with an error before.
+- **Ended sessions leave the left column right away**, also when the column is scrolled.
+- **Sessions you end are no longer marked as failed** in the history.
+
 ## [0.6.0] - 2026-12-23
 
 ### Added
@@ -318,7 +354,8 @@ and the project uses [Semantic Versioning](https://semver.org/) (while in 0.x: m
 - **Report a bug** builds a report locally (secrets and paths masked), lets you review it and opens a GitHub issue –
   nothing is sent by the app. Local diagnostic logs in `~/.domek/logs` (no message content).
 
-[Unreleased]: https://github.com/bokamix/domek.sh/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/bokamix/domek.sh/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/bokamix/domek.sh/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/bokamix/domek.sh/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/bokamix/domek.sh/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/bokamix/domek.sh/compare/v0.3.0...v0.4.0

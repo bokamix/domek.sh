@@ -1,6 +1,6 @@
 // Update badge, automatic updates choice, first-start onboarding, and Learn lessons panel.
 import { ctx } from './ctx.js';
-import { $, fill, h, I, mark, skel, tilde, toast, withSig } from './helpers.js';
+import { $, fill, h, I, inBrowser, mark, skel, tilde, toast, withSig } from './helpers.js';
 
 // ---------- update badge (src/update-actions.js behind window.ccs) ----------
 // Quiet on purpose: one chip in the top bar, a small popover on click – no modal, no system notification.
@@ -51,7 +51,8 @@ async function dismissUpd() {
   if (v) await window.ccs.dismissUpdate(v);
   await loadUpdate();
 }
-async function restartUpd() {
+const restartUpd = () => ctx.unsavedFirst('Restarting', 'Restart anyway', restartUpdNow); // 231
+async function restartUpdNow() {
   const r = await window.ccs.restartApp();
   if (r?.ok && r.kind === 'exit') {
     upd.stopped = true;
@@ -244,7 +245,7 @@ async function dismissAutoFail() {
 
 // ---------- automatic updates: the choice (asked once – the intro or a card), Settings → General → Updates ----------
 // Kept on the server (~/.domek/config.json "updateMode"); changed only on the computer that runs domek.sh.
-const canSetUpdMode = () => !!window.ccs.setUpdateMode && (!ctx.state.web || !!ctx.state.web.localRequest);
+const canSetUpdMode = () => !!window.ccs.setUpdateMode && (!ctx.state.web || !!ctx.state.web.mainLocal);
 const UPD_MODES = [
   ['auto', 'Automatically', 'New versions install by themselves when nothing runs. Recommended.'],
   ['manual', 'Manually', 'A quiet note when one is out – you click Update.'],
@@ -379,7 +380,7 @@ const codeUpd = { restarting: false, hidden: null };
 export function renderCodeUpdate() {
   const cu = ctx.state.snap?.codeUpdate || null;
   let bar = document.getElementById('codeBar');
-  if (codeUpd.restarting && ctx.state.web && !cu) return location.reload(); // the new serve answers – the new page too
+  if (codeUpd.restarting && inBrowser() && !cu && !ctx.asksToStay()) return location.reload(); // the new serve answers – the new page too
   if (!cu || upd.done || codeUpd.hidden === cu.version) return void bar?.remove();
   if (!bar) {
     bar = h('div', { id: 'codeBar', class: 'code-bar', role: 'status' });
@@ -442,7 +443,8 @@ export function renderOldServer(old) {
     h('button', { class: 'btn ghost tiny cb-x', title: 'hide', onclick: () => ((oldSrv.hidden = true), renderOldServer()) }, '×'),
   );
 }
-async function restartCode() {
+const restartCode = () => ctx.unsavedFirst('Restarting', 'Restart anyway', restartCodeNow); // 231
+async function restartCodeNow() {
   codeUpd.restarting = true;
   renderCodeUpdate();
   let r;
@@ -464,10 +466,10 @@ async function restartCode() {
 // web UI: once the server runs the new code again (domek serve started anew / the service restarted – it no longer
 // knows about the finished update), reload the page so it gets the new frontend too
 setInterval(async () => {
-  if (!ctx.state?.web || !(upd.stopped || upd.done?.restart?.kind === 'command')) return;
+  if (!inBrowser() || !(upd.stopped || upd.done?.restart?.kind === 'command')) return;
   try {
     const s = await window.ccs.updateStatus();
-    if (s && !s.result && !s.running) location.reload();
+    if (s && !s.result && !s.running && !ctx.asksToStay()) location.reload();
   } catch {} // still down
 }, 5000);
 // phone ↔ wide – the update chip changes its place, the warning its line

@@ -26,8 +26,10 @@ export const DECISION_TYPES = new Set(['approval', 'question', 'waiting', 'input
  * @param {(id: string) => boolean} [hidden]  acted on here, not yet gone on the server
  * @param {any[]} [unseen]  the Inbox items of type 'unseen' (src/appdata/inbox.js) – part of the row of the same session
  *   when it has one, else a row of its own
+ * @param {any[]} [far]  260: what waits on the other computers (farRows) – rows of their own, never matched with a session
+ *   of this one: no dir, no target, no ping, only the link that leads there
  */
-export function mergeItems(pings, stale, hidden = () => false, unseen = []) {
+export function mergeItems(pings, stale, hidden = () => false, unseen = [], far = []) {
   const open = (pings || []).filter((p) => p && p.state === 'open' && !hidden(p.id));
   const fin = (unseen || []).filter((u) => u && u.key && !hidden(u.key));
   const used = new Set();
@@ -48,7 +50,17 @@ export function mergeItems(pings, stale, hidden = () => false, unseen = []) {
   }
   for (const p of open) if (!used.has(p.id)) out.push({ key: `p:${p.id}`, stale: null, ping: p, unseen: finOf(p.target), project: p.project, dir: p.dir, since: msOf(p.since || p.createdAt), target: p.target });
   for (const u of fin) if (!used.has(u.key)) out.push({ key: `u:${u.key}`, stale: null, ping: null, unseen: u, project: u.project, dir: u.dir, since: msOf(u.since), target: u.target });
+  for (const f of far || []) out.push({ key: `f:${f.key}`, far: f, stale: null, ping: null, unseen: null, project: f.project, dir: null, since: f.since ? msOf(f.since) : 0, target: null });
   return out.sort((a, b) => b.since - a.since || (a.key < b.key ? -1 : 1));
+}
+
+/**
+ * 260: the answer of window.ccs.otherInboxes → what waits on the computers other than `here` (the page's; null = the main
+ * one), each with its computer's name. A computer that is away has no items.
+ */
+export function farRows(/** @type {any} */ r, /** @type {string|null} */ here) {
+  const from = (/** @type {any} */ c) => (c?.items || []).map((/** @type {any} */ i) => ({ ...i, computer: c.name }));
+  return [...(here ? from(r?.main) : []), ...(r?.computers || []).filter((/** @type {any} */ c) => c.id !== here).flatMap(from)];
 }
 
 /** 248: the Inbox's cards under the list – the newest first too; one without a time goes last. */
@@ -194,11 +206,12 @@ export function leftAloneCount(/** @type {any[]} */ items) {
 
 /**
  * The Inbox's count – the left column, the tab bar, the window title, the palette: the server's count of its items
- * (questions, approvals, finished sessions nobody has looked at, missing outputs…), the Assistant's drafts and the sessions left alone that are no item.
+ * (questions, approvals, finished sessions nobody has looked at, missing outputs…), the Assistant's drafts, the sessions left alone that are no item
+ * and (260) what waits on the other computers.
  * @param {{ inbox?: number, drafts?: number, items?: any[] }} o
  */
 export function inboxCount({ inbox = 0, drafts = 0, items = [] } = {}) {
-  return (inbox || 0) + (drafts || 0) + leftAloneCount(items);
+  return (inbox || 0) + (drafts || 0) + leftAloneCount(items) + (items || []).filter((it) => it.far).length;
 }
 
 /** "2 days", "5 hours" – '' under an hour. */
@@ -224,6 +237,7 @@ export function finishedText(/** @type {any} */ u) {
 }
 /** The item's sentence: the stale item's exact summary (what it asks / where it stopped), else the ping's. */
 export function rowText(/** @type {any} */ it) {
+  if (it.far) return { text: it.far.text, pending: false };
   const s = it.stale;
   const p = it.ping;
   if (s) {

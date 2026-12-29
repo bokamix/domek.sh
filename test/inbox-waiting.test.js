@@ -60,13 +60,13 @@ async function until(fn, ms = 30000, what = 'condition') {
     await sleep(25);
   }
 }
-/** A fake node-pty: records every write per PTY. */
+/** A fake node-pty: records every write per PTY. Like the real agents it shows its prompt and turns bracketed paste on (263: that is when kept input goes in). */
 function fakePty() {
   const procs = [];
   return {
     procs,
     spawn(file, args) {
-      const p = { pid: 900000 + procs.length, file, args, writes: [], exit: null, onData() {}, onExit(fn) { p.exit = fn; }, write(d) { p.writes.push(d); }, resize() {}, kill() { p.exit?.({ exitCode: 0, signal: 1 }); } };
+      const p = { pid: 900000 + procs.length, file, args, writes: [], exit: null, onData(fn) { setTimeout(() => fn('\x1b[?2004h> '), 20); }, onExit(fn) { p.exit = fn; }, write(d) { p.writes.push(d); }, resize() {}, kill() { p.exit?.({ exitCode: 0, signal: 1 }); } };
       procs.push(p);
       return p;
     },

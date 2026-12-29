@@ -34,7 +34,8 @@
   /**
    * The overlay's state from the Active list.
    * @param {object[]} active  state.act.active
-   * @param {{unreadOf?: (a) => boolean, now?: number, freshMs?: number, limit?: number}} o
+   * @param {{unreadOf?: (a) => boolean, now?: number, freshMs?: number, limit?: number, far?: object[]}} o  far: 260 – what
+   *   waits on the other computers (decisions-model.js farRows): a row per session, its key is the link that leads there
    * @returns {{counts: {working, waiting, unread}, quiet: boolean, rows: object[], more: number}}
    */
   function summarize(active, o = {}) {
@@ -67,6 +68,12 @@
         agentLabel: AGENT_SHORT[a.agent || 'claude'] || plain(a.agent) || 'Agent',
         at: timeOf(a),
       });
+    }
+    for (const f of Array.isArray(o.far) ? o.far : []) {
+      if (!/^#at\/\w+\/open\//.test(f?.href || '') || f.type === 'left' || seen.has(f.href)) continue;
+      seen.add(f.href);
+      counts.waiting++;
+      rows.push({ key: f.href, group: 'waiting', state: 'waiting', unread: false, label: 'waiting for you', project: `${plain(f.project) || '–'} · ${plain(f.computer)}`, title: plain(f.title) || 'Session', agent: f.agent || 'claude', agentLabel: AGENT_SHORT[f.agent || 'claude'] || plain(f.agent) || 'Agent', at: Date.parse(f.since || '') || 0 });
     }
     rows.sort((x, y) => ORDER[x.group] - ORDER[y.group] || y.at - x.at || (x.key < y.key ? -1 : 1));
     const shown = rows.slice(0, Math.max(0, limit)).map(({ at, ...r }) => r);

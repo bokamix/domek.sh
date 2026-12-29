@@ -23,6 +23,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { MAX_DOWNLOAD, MAX_PREVIEW, INLINE_TYPES, kindOf, resolveIn, openRegular, readHeadFd, opensSafely } from './files.js';
+import { folderPlace } from './find.js';
 import { envVar, HOME_DIR_NAME, LEGACY_HOME_DIR_NAMES } from '../core/brand.js';
 
 // viewer.js is a classic browser script (window.zbView) – loaded here the way the tests load it
@@ -232,13 +233,18 @@ export function resolveLinked(links, reqPath, { dir = null } = {}) {
  * Preview of a linked file (the shape of files.js readFile): { ok, path (as asked), name, size, mtime, kind, ext,
  * content?, truncated }. kind image | svg | pdf: no content (fetch it from GET /files/linked or the IPC data URL);
  * html | markdown | text: UTF-8 content (at most MAX_PREVIEW bytes); binary: none. opts.head: never any content.
+ * opts.projects (261 e3): the added projects – a folder in one of them also says where: at: { dir, rel } | null (find.js).
  */
 export function linkedInfo(links, reqPath, opts = {}) {
   const r = resolveLinked(links, reqPath, opts);
   if (!r.ok) return r;
   const o = openRegular({ real: r.real }, { keepFd: true });
-  // 215: the check of a link – a folder is shown in Finder by the desktop app (never listed or served)
-  if (!o.ok && opts.head && o.error === 'is a folder') return { ok: true, path: r.abs, name: path.basename(r.abs), kind: 'folder' };
+  // 215: the check of a link – a folder is shown in Finder by the desktop app (never listed or served); 261 e3: one of an
+  // added project opens in the Files panel, which has its own rules (`at`)
+  if (!o.ok && opts.head && o.error === 'is a folder') {
+    const at = opts.projects ? folderPlace(opts.projects, r.abs) : undefined;
+    return { ok: true, path: r.abs, name: path.basename(r.abs), kind: 'folder', ...(at === undefined ? {} : { at }) };
+  }
   if (!o.ok) return o;
   try {
     const name = path.basename(r.abs);

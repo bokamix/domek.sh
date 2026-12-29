@@ -1,0 +1,39 @@
+/* 263: the field over a terminal whose program starts (app/start-input.js) – the terminal's own colours and font are set
+   inline (xterm theme), so every theme and the light terminal are covered; its text starts where the terminal's does */
+.term-start { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; gap: 6px; overflow: auto; line-height: 1.35; transition: opacity var(--t-med) var(--ease); cursor: text; }
+.term-start.out { opacity: 0; pointer-events: none; }
+.term-start.hidden { display: none; }
+.ts-top, .ts-foot { flex: none; display: flex; align-items: center; gap: 10px; min-height: 22px; }
+.ts-top { opacity: 0.66; }
+.term-start .dots i { background: currentColor; }
+.term-start.still .dots { display: none; }
+.ts-line { flex: none; display: flex; gap: 1ch; }
+.ts-ps1 { flex: none; color: var(--ts-cur); }
+.ts-edit { flex: 1; min-width: 0; display: grid; }
+/* the text is drawn by the mirror (with a block cursor), the field over it only takes the keys: the same box, the same wrapping */
+.ts-mirror, .ts-in { grid-area: 1 / 1; margin: 0; padding: 0; border: 0; font: inherit; line-height: inherit; letter-spacing: inherit; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 8; min-width: 0; }
+.ts-mirror { pointer-events: none; }
+textarea.ts-in, textarea.ts-in:focus, textarea.ts-in:focus-visible { width: 100%; height: 100%; min-height: 0; resize: none; overflow: hidden; background: transparent; color: transparent; caret-color: transparent; outline: none; box-shadow: none; border-radius: 0; }
+.ts-in::selection { background: var(--ts-sel); color: transparent; }
+.ts-cur { background: var(--ts-cur); color: var(--ts-cur-txt); animation: ts-blink 1.1s steps(1) infinite; }
+.ts-cur.off { background: transparent; color: inherit; box-shadow: inset 0 0 0 1px var(--ts-cur); animation: none; }
+@keyframes ts-blink { 50% { background: transparent; color: inherit; } }
+.ts-foot { padding-left: 2ch; }
+.ts-hint { opacity: 0.6; }
+.term-start.armed .ts-hint { opacity: 1; }
+.ts-btn { appearance: none; border: 0; background: none; padding: 2px 6px; margin: 0; font: inherit; color: inherit; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); cursor: pointer; border-radius: 4px; }
+.ts-btn:focus-visible { outline: 2px solid var(--ts-cur, var(--accent)); outline-offset: 1px; }
+@media (hover: hover) { .ts-btn:hover { text-decoration-color: currentColor; } }
+/* under a screen worth reading (a question, a session that wakes): a strip at the bottom */
+.term-start.docked { inset: auto 0 0 0; max-height: 45%; padding: 6px 0 2px; border-top: 1px solid color-mix(in srgb, currentColor 22%, transparent); }
+.term-start.docked .ts-foot:has(.ts-hint:empty) { display: none; }
+.term-start.docked .ts-top { opacity: 0.85; }
+/* a text bar is there (touch, Messages): the layer only says what happens */
+.term-start.bar { cursor: default; }
+.term-start.bar .ts-line { display: none; }
+.term-start.bar .ts-foot { padding-left: 0; }
+.term-hold { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 14px 0; font-size: var(--fs-sm); color: var(--dim); }
+.term-hold .ts-btn { color: var(--text); min-height: 32px; padding: 4px 10px; }
+.term-fail-kept { color: var(--dim); }
+@media (pointer: coarse) { .ts-btn { min-height: 40px; } }
+@media (prefers-reduced-motion: reduce) { .ts-cur { animation: none; } }

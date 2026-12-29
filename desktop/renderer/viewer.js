@@ -220,6 +220,8 @@
   // 215: letters of any language (also decomposed, as macOS writes names), names without an extension (Makefile, a folder)
   const PC = '\\p{L}\\p{N}\\p{M}_@%+=,.~\\-'; // characters of a path's segments
   const PATH_SRC = `~?\\/(?:[${PC}]+\\/)*[${PC.replace('.', '')}](?:[${PC}]*[\\p{L}\\p{N}\\p{M}_])?`;
+  // 261 e3: also a name that starts with a dot (~/proj/.github) – see softPath
+  const DOT_SRC = `~?\\/(?:[${PC}]+\\/)+\\.[\\p{L}\\p{N}_](?:[${PC}]*[\\p{L}\\p{N}\\p{M}_])?`;
   const LINE_SRC = '(?::\\d+(?::\\d+)?)?'; // file.js:12 · file.js:12:5
   const HAS_EXT = /\.[A-Za-z0-9]{1,8}$/;
   const BARE_PATH = new RegExp(`^${PATH_SRC}$`, 'u');
@@ -247,8 +249,18 @@
     if (s.split('/').some((seg) => seg === '.' || seg === '..')) return null;
     return s;
   }
+  /**
+   * 261 e3: a path filePathOf leaves out – a folder's link that ends with "/", a last name that starts with a dot. The
+   * page asks about it and shows a link when it is there; for the server the message did not name it (`soft`: not in
+   * linkedPaths / blockPaths), so it opens only what needs no mention: a project's own files and folders.
+   */
+  const DOT_PATH = new RegExp(`^${DOT_SRC}$`, 'u');
+  function softPath(raw, opts) {
+    const s = String(raw ?? '').trim().replace(/(?<=[^/~])\/(>?)$/, '$1');
+    return filePathOf(s, opts) || (!opts?.url && DOT_PATH.test(s) ? filePathOf(s, { url: true }) : null);
+  }
   /** The path of a file:// address as terminals print it (with the computer's name: file://my-mac.local/Users/…), or null. */
-  const fileUrlPath = (u) => filePathOf(String(u ?? '').replace(/^file:\/\/[^/]*/i, 'file://'), { url: true });
+  const fileUrlPath = (u, read = filePathOf) => read(String(u ?? '').replace(/^file:\/\/[^/]*/i, 'file://'), { url: true });
 
   // ---------- 215: addresses and paths in plain text (the terminal, code) ----------
   const count = (t, c) => t.split(c).length - 1;
@@ -306,8 +318,9 @@
       const at = m.index;
       if (m[1]) {
         const raw = trimTail(m[1]);
-        const path = fileUrlPath(raw);
-        if (path) out.push({ start: at, end: at + raw.length, path, alts: [] });
+        const hard = fileUrlPath(raw);
+        const path = hard || fileUrlPath(raw, softPath);
+        if (path) out.push({ start: at, end: at + raw.length, path, alts: [], ...(hard ? {} : { soft: true }) });
         continue;
       }
       if (m[2]) {
@@ -342,7 +355,7 @@
   const blockPaths = (text) =>
     mdBlocks(text)
       .filter((b) => b.t === 'code')
-      .flatMap((b) => codeLinks(b.text).filter((l) => l.path).map((l) => l.path));
+      .flatMap((b) => codeLinks(b.text).filter((l) => l.path && !l.soft).map((l) => l.path));
   const MAX_BLOCK_LINKS = 60;
   /** The addresses and absolute paths of a code block: { start, end, url } | { start, end, path }, at most MAX_BLOCK_LINKS. */
   function codeLinks(text) {
@@ -351,7 +364,7 @@
     const out = [];
     let at = 0;
     for (const line of src.split('\n')) {
-      if (line.length < 4000) for (const l of textLinks(line)) if (l.url || /^~?\//.test(l.path || '')) out.push({ start: at + l.start, end: at + l.end, ...(l.url ? { url: l.url } : { path: l.path }) });
+      if (line.length < 4000) for (const l of textLinks(line)) if (l.url || /^~?\//.test(l.path || '')) out.push({ start: at + l.start, end: at + l.end, ...(l.url ? { url: l.url } : { path: l.path, ...(l.soft ? { soft: true } : {}) }) });
       if (out.length >= MAX_BLOCK_LINKS) return out.slice(0, MAX_BLOCK_LINKS);
       at += line.length + 1;
     }
@@ -360,12 +373,12 @@
 
   // the inline rules, in order; BARE_AT stands for a bare path with its line number (PATH_SRC)
   const INLINE_SRC = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(!?\[([^\]\n]+)\]\((<[^>\n]+>|[^\s)]+)\))|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])|((?<![\w*])\*[^*\s](?:[^*\n]*[^*\s])?\*(?![\w*]))|(~~[^~\s](?:[^~\n]*[^~\s])?~~)|(<[bB][rR]\s*\/?>)|((?<![\p{L}\p{N}\p{M}_/~.:%-])(?:file:\/\/[^\s<>()"'`\]]*[^\s<>()"'`\].,;:!?]|(?<!<)BARE_AT(?![\p{L}\p{N}\p{M}_/])))/gu;
-  const INLINE_RE = new RegExp(INLINE_SRC.source.replace('BARE_AT', () => `${PATH_SRC}\\/?${LINE_SRC}`), 'gu');
+  const INLINE_RE = new RegExp(INLINE_SRC.source.replace('BARE_AT', () => `(?:${DOT_SRC}(?![${PC}]*[\\p{L}\\p{N}\\p{M}_]|[${PC}]*\\/[${PC}])|${PATH_SRC})\\/?${LINE_SRC}`), 'gu');
   /**
    * Inline parts: strings and { t: 'code' | 'b' | 'i' | 's' | 'a', text, href?, parts? } and { t: 'br' } – href only
    * http(s). b / i / s carry `parts` (code and links inside bold, 078); `text` stays the plain inner text.
    * { t: 'file', text, path, img? } – a link to a local file (file:// / absolute / ~/ path, also bare in the
-   * text); a `code` part whose text is such a path carries `path` too.
+   * text); a `code` part whose text is such a path carries `path` too. `soft`: see softPath.
    * `<br>` is the only HTML understood (a line break); every other tag stays text.
    */
   function mdInline(s, depth = 0) {
@@ -380,12 +393,16 @@
       if (m.index > last) out.push(s.slice(last, m.index));
       if (m[1]) {
         const code = m[1].slice(1, -1);
-        const p = filePathOf(unescape_(code.trim()).replace(/:\d+(?::\d+)?$/, '').replace(/(?<=[^/~])\/$/, ''));
-        out.push(p ? { t: 'code', text: code, path: p } : { t: 'code', text: code });
+        const as = unescape_(code.trim()).replace(/:\d+(?::\d+)?$/, '').replace(/(?<=[^/~])\/$/, '');
+        const p = filePathOf(as);
+        const s = p ? null : softPath(as);
+        out.push(p ? { t: 'code', text: code, path: p } : s ? { t: 'code', text: code, path: s, soft: true } : { t: 'code', text: code });
       } else if (m[2]) out.push(wrap('b', m[2].slice(2, -2)));
       else if (m[3]) {
         const p = !SAFE_URL.test(m[5]) && filePathOf(m[5], { url: true });
+        const s = !p && !SAFE_URL.test(m[5]) && softPath(m[5], { url: true });
         if (p) out.push({ t: 'file', text: m[4], path: p, ...(m[3][0] === '!' ? { img: true } : {}) });
+        else if (s) out.push({ t: 'file', text: m[4], path: s, soft: true, raw: m[3] });
         else out.push(SAFE_URL.test(m[5]) ? { t: 'a', text: m[4], href: m[5] } : m[3]); // not http(s): the text as written
       } else if (m[6]) out.push(SAFE_URL.test(m[6]) ? { t: 'a', text: m[6], href: m[6] } : m[6]);
       else if (m[7]) out.push(wrap('i', m[7].slice(1, -1)));
@@ -393,12 +410,14 @@
       else if (m[9]) out.push({ t: 'br' });
       else {
         const url = /^file:/i.test(m[10]);
-        const p = filePathOf(url ? m[10] : m[10].replace(/:\d+(?::\d+)?$/, '').replace(/(?<=[^/~])\/$/, ''), { url });
+        const as = url ? m[10] : m[10].replace(/:\d+(?::\d+)?$/, '').replace(/(?<=[^/~])\/$/, '');
+        const hard = !url && DOT_PATH.test(as) ? null : filePathOf(as, { url });
+        const p = hard || softPath(as, { url });
         if (!p) {
           if (last < m.index) out.pop(); // not a path: stays a part of the text around it
           continue;
         }
-        out.push({ t: 'file', text: m[10], path: p, ...(p === m[10] || url ? {} : { bare: true }) });
+        out.push({ t: 'file', text: m[10], path: p, ...(hard ? {} : { soft: true, raw: m[10] }), ...(p === m[10] || url ? {} : { bare: true }) });
       }
       last = re.lastIndex;
     }
@@ -411,7 +430,7 @@
     const walk = (parts) => {
       for (const x of parts || []) {
         if (!x || typeof x !== 'object') continue;
-        if (x.path && (x.t === 'file' || x.t === 'code')) out.add(x.path);
+        if (x.path && !x.soft && (x.t === 'file' || x.t === 'code')) out.add(x.path);
         if (x.parts) walk(x.parts);
       }
     };
@@ -527,7 +546,7 @@
     return blocks;
   }
 
-  const v = { langOf, tokens, highlight, parseDiff, foldLines, wordDiff, mdInline, mdBlocks, filePathOf, fileUrlPath, linkedPaths, urlSpans, textLinks, codeLinks, blockPaths, MAX_HL, CLASSES };
+  const v = { langOf, tokens, highlight, parseDiff, foldLines, wordDiff, mdInline, mdBlocks, filePathOf, fileUrlPath, softPath, linkedPaths, urlSpans, textLinks, codeLinks, blockPaths, MAX_HL, CLASSES };
   if (typeof module === 'object' && module.exports) module.exports = v;
   root.zbView = v;
 })(typeof window !== 'undefined' ? window : globalThis);

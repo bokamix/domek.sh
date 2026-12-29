@@ -85,7 +85,7 @@ approving a project's config, changing a project's command, choosing a permissio
 on the computer may be edited) –, updating the app
 (and stopping an old server after it), stopping `domek serve`, installing or signing in an agent, turning on
 `tailscale serve`, making a pairing code (a phone's **Connect phone** shows the addresses without one), the
-paired-device list and revoking / rotating the token, the notification channels (ntfy server, Telegram bot and its
+paired-device list and revoking / rotating the token, adding, renaming and removing [other computers](#several-computers), the notification channels (ntfy server, Telegram bot and its
 pairing – a phone sees them read-only, because they would keep working after the phone is unpaired) and opening files
 in Finder. A phone may add a new project with the default command or a bare agent binary (`claude`, `hermes`, `agy`),
 subscribe itself to Web Push (the subscription ends when the device is revoked) and take the **domek.sh was updated –
@@ -172,6 +172,80 @@ has it. Keep the token private, serve it only on a private network (Tailscale) o
 read the token, so for a lost phone always `rotate-token`. A phone signed in before device sessions existed keeps the token itself in its cookie and is not
 listed – only `rotate-token` signs it out. A terminal also keeps running after the page is closed until it ends,
 you end it (with `terminalIdleMinutes` set it only sleeps after that long – any message wakes it).
+
+## Several computers
+
+One computer – the **main** one – can be paired with others that run domek.sh (a second Mac, a VPS). In the desktop app,
+in a browser and on a phone you then work on any of them from the main one: a phone paired only with the main computer
+reaches them all. The desktop app needs no `domek serve` on its own computer for this (more:
+[Other computers in the app](desktop-app.md#other-computers)).
+
+**Add one:**
+
+1. On the other computer install domek.sh and keep it running (the app or `domek serve`; on a server: `--server`, see the top of this page).
+2. Let it be reached over Tailscale: `tailscale serve --bg 7788`.
+3. Run `domek serve pair` there and paste the `https://…/?pair=…` link under **Settings → Computers** on the main one.
+   The link works once, for 10 minutes. The address must be `https://`; plain `http://` is accepted only for a
+   Tailscale IPv4 address (100.64.0.0/10) and for this machine itself.
+
+**Switch:** the computer's name at the top of the left column (on a phone: the Projects screen), or ⌘K → *Switch to …*. It is
+there only when at least one computer was added. The page then shows that computer's projects, sessions, terminals, files
+and agents.
+
+**One Inbox for all.** Whichever computer you are on, the Inbox, ⌘D and the phone's *Inbox* list what waits for you on every
+computer. An item of another one has that computer's name and one button, **Open on …**: it switches there and opens the
+session, the approval or the run; you answer it there. The numbers (Inbox, tab title, app icon) count all of them, and the
+switcher shows how many wait on each. A new item takes up to about 10 seconds to show.
+
+- **A computer that is offline** has no rows and is not counted. Under the list it says how many things waited there and when
+  that was last known. After it comes back its items return by themselves.
+- **Not passed on:** the main computer shows what waits on the computers of *its* list; those do not hand on what they
+  collected from others, so two computers may have each other on their lists.
+- **Notifications** come from the main computer for all of them: the title starts with the computer's name (none = the main
+  one) and a click leads there. More than one new item after a computer was away, or more than three at once, make one
+  notification with their number; adding a computer makes none. If you also turned on Web Push on the other computer
+  itself for the same phone, you get both – turn one off.
+- **ntfy and Telegram** send only what waits on the computer they are set up on: their buttons answer there. Set them up on
+  each computer that should send.
+
+- **Which one you are on** is always said: the name at the top is highlighted, and on a phone it is above an open session too.
+- **Each computer has its own** open tabs, unsent texts and offline copy on your device, also when both have a project in
+  the same folder. Looks (theme, column widths, dictation language) are shared. Removing a computer deletes what was kept of it.
+- **Always the main computer's:** the list of computers, app updates, Connect phone, Web Push, Learn, diagnostics and bug
+  reports. An `#open/…` link without a computer leads to the main one; `#at/<computer>/open/…` leads to that
+  computer, and to nothing when it is no longer on the list.
+- **Only on the computer itself:** what a phone cannot do there, you cannot do from the main one either (approving a
+  project, changing its command, Reveal in Finder, installing or signing in agents, notification channels).
+- **Editing a file:** it is saved on the computer it was opened from. Switching with unsaved changes asks first; a computer
+  with an older domek.sh shows its files read-only until you update it.
+- **Creating, renaming, moving, deleting, uploading files** (Files panel): on the computer whose files you see, into its
+  own Trash – the question names the computer. An older domek.sh there does not show these actions.
+- **Folders in Terminal and Messages, Find by name** (Files panel): on the computer whose session you see. With an older
+  domek.sh there a folder is plain text and the search field is not shown.
+- **It went offline:** the page says which computer it is, shows what was last loaded and offers the way back.
+- **An older domek.sh there:** what it cannot do says *Update “name”*. Update both to the same version.
+- **How it works.** The page always comes from the main computer, which passes calls, files and terminals on with its own
+  access. Pages and scripts of the other computer are never served, and its files open only as images, PDF or plain text;
+  everything else is a download. Revoking a phone or `rotate-token` on the main computer also cuts its way to the others.
+
+**⚠ Whoever has access to the main computer has access to every computer on its list.** That includes each phone paired
+with the main one: it is full access to those accounts, like SSH (see *A paired device has full access* above), also
+when that phone was never paired with them. Add only your own computers. A phone paired with the main computer is
+lost → `domek serve rotate-token` on the main one **and** on every computer of its list.
+
+- **What is stored.** The main computer keeps its access to the others in `~/.domek/computers.json` (mode 0600). It is
+  never sent to a page or a phone and is left out of logs and bug reports. On the other computer it is one more paired
+  device: `domek serve devices` lists it as `domek.sh-computer/…` with the main computer's name.
+- **It does not run out.** A phone's session ends after 30 days; this one is extended about once a day while domek.sh
+  runs on the main computer (30 days apart from each other still end it). `domek serve revoke <id>` or `rotate-token` on
+  the other computer ends it at once and it cannot come back by itself: the list says **Access ended**. A new link brings
+  the same entry back.
+- **States.** Online; Offline (asleep, no Tailscale, domek.sh not running there); Access ended; and a note when the two
+  run different versions. A domek.sh too old to extend the access works for 30 days – update it before that.
+- **Remove** deletes the access here and signs the main computer out over there. When the other computer does not answer,
+  its entry stays there until it expires – end it with `domek serve devices` and `domek serve revoke <id>` on it.
+- **Only on the main computer** (the app, or a browser there): adding, renaming and removing. A phone sees the list.
+  To the other computer the main one is a remote device, so what is allowed *only on the computer itself* stays so.
 
 ## Notifications
 
@@ -287,7 +361,24 @@ domek claude                # any claude arguments work: domek claude --model op
 
 **Files and Changes = the token reads your project files.** The Files / Changes panel lists the folders of a registered
 project, previews its files and shows `git status` / `git diff` – so anyone with the token (or a phone with the cookie)
-can read every file in your projects, including untracked ones like `.env`. It is read-only: paths are resolved with
+can read every file in your projects, including untracked ones like `.env` – and **change them**, behind the token and
+the origin check like every other action:
+
+- `POST /api/writeFile` – an existing text file: never a binary or a file over 512 KB, refused when the file changed on
+  disk since it was read;
+- `POST /api/newFile`, `newFolder`, `moveEntry` (rename and move) and `POST /files/project?dir=&folder=&name=` (upload,
+  25 MB per file; `&both=1` = under a free name) – never over something that is there, also when it appears at the same moment;
+- `POST /api/deleteEntry` – to the Trash of the computer with the files (macOS: the system's own call; Linux: `gio trash`
+  when installed). Without a Trash nothing is deleted unless the request says `permanent`, after its own question in the app.
+  `entryInfo` says beforehand what would go. `DOMEK_TRASH_CMD` = a program to call with the path instead (`none` = no Trash).
+
+`POST /api/searchFiles` finds files and folders of a registered project by name: names and paths only, never content, at most
+200 of them; links are not followed, `node_modules` and `.git` are left out. The check of a path in Messages or a terminal
+(`POST /api/linkedFile`) also says in which registered project a folder is and where; a folder outside of them is never
+listed or sent.
+
+All of it only inside a registered project, never `.git`, domek.sh's data folder, the project folder itself or another
+registered project inside it; a symlink is changed itself, not what it points to. Everything else here only reads. Paths are resolved with
 realpath and must stay inside the project folder (`..`, absolute paths and symlinks pointing outside are refused;
 `.git` is never listed or read), only regular files are opened, a preview is at most 1 MB and a download at most
 50 MB, and git runs without changing the repo (no index refresh, no external diff programs). Only raster images and

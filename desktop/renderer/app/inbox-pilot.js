@@ -5,6 +5,7 @@ import { $, HIST_FILTERS, I, OFFLINE_TEXT, act, calmGone, calmPill, calmRows, co
 import { bf, briefCoverage, briefItems, briefSupported, goToItem, inboxItemsNow, loadBrief, onBrief, setUnseen } from './briefing.js';
 import { briefList } from './brief-list.js';
 import { DECISION_TYPES, inboxCount, newestFirst } from './decisions-model.js';
+import { farNotes } from './far-inbox.js';
 
 // ---------- All projects (026): Next runs · Projects · Recent activity of every project ----------
 // One call (api overview, src/overview.js – cached ~2 s on the server) per refresh while the window is shown. The first
@@ -495,8 +496,8 @@ function inboxSlots() {
   let sl = inboxV.slots;
   if (!sl || sl.top.parentNode !== box) {
     // 241: brief – the numbered list of what waits for you (its own part: an answer typed in a row survives the re-render)
-    sl = inboxV.slots = { top: h('div', { class: 'ib-top' }), hello: h('div', { class: 'ib-hello-slot' }), brief: h('section', { class: 'ib-brief hidden', 'data-flip': 'ib-brief', 'aria-label': 'What waits for you' }), dyn: h('div', { class: 'ib-dyn', 'data-flip': 'ib-dyn' }), nd: h('div', { class: 'ib-nd', 'data-flip': 'ib-nd' }), auto: h('div', { class: 'ib-auto', id: 'ib-auto', 'data-flip': 'ib-auto' }), tl: h('div', { class: 'ib-tl', 'data-flip': 'ib-tl' }) };
-    box.replaceChildren(sl.top, sl.hello, sl.brief, sl.dyn, sl.nd, sl.auto, sl.tl);
+    sl = inboxV.slots = { top: h('div', { class: 'ib-top' }), hello: h('div', { class: 'ib-hello-slot' }), brief: h('section', { class: 'ib-brief hidden', 'data-flip': 'ib-brief', 'aria-label': 'What waits for you' }), far: h('div', { class: 'ib-far hidden' }), dyn: h('div', { class: 'ib-dyn', 'data-flip': 'ib-dyn' }), nd: h('div', { class: 'ib-nd', 'data-flip': 'ib-nd' }), auto: h('div', { class: 'ib-auto', id: 'ib-auto', 'data-flip': 'ib-auto' }), tl: h('div', { class: 'ib-tl', 'data-flip': 'ib-tl' }) };
+    box.replaceChildren(sl.top, sl.hello, sl.brief, sl.far, sl.dyn, sl.nd, sl.auto, sl.tl);
   }
   return sl;
 }
@@ -1079,6 +1080,9 @@ function renderInboxBrief() {
   const list = inboxBriefList();
   const items = list.render(inboxRows()); // the rows drawn (248: a new one may wait while the list is held)
   const n = items.length;
+  const notes = farNotes(); // 260: a computer that is away – what waited there, as of when
+  sl.far.classList.toggle('hidden', !notes.length);
+  if (sl.far.textContent !== notes.join('')) sl.far.replaceChildren(...notes.map((t) => h('p', {}, t)));
   sl.brief.classList.toggle('hidden', !n);
   if (!n) return;
   let p = inboxV.bfParts;
@@ -1087,7 +1091,7 @@ function renderInboxBrief() {
     sl.brief.replaceChildren(p.head, p.list, p.start);
   }
   p.head.textContent = n === 1 ? 'One thing waits for you.' : `${WORDS[n] || n} things wait for you. The newest is on top.`;
-  p.start.textContent = `Start with ${items[0].project || 'the newest'}`;
+  p.start.textContent = `Start with ${items[0].project || 'the newest'}${items[0].far ? ` on ${items[0].far.computer}` : ''}`;
   p.start.title = 'Open the session at the top of the list – the newest one waiting for you';
   p.start.onclick = () => goToItem(items[0]);
 }

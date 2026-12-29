@@ -126,6 +126,31 @@ test('254: what is open now – readable text on the violet, the bar visible, th
   }
 });
 
+test('262: the signs and names of the right panel – on the panel, under the pointer and on the violet of the open file', () => {
+  const light = { ...tokens(BASE, ':root'), ...tokens(BASE, ":root[data-theme='light']") };
+  const themes = { dark: tokens(BASE, ':root'), light, 'system light': { ...tokens(BASE, ':root'), ...tokens(BASE, ":root:not([data-theme='dark'])") }, ...Object.fromEntries(presets.map((p) => [p.id, paletteOf(p.id)])) };
+  const css = read('renderer/styles/20-right-panel.css');
+  const signs = [...new Set([...css.matchAll(/^\.fty-[^{]*\{ (?:color|fill): var\((--[\w-]+)\)/gm)].map((m) => m[1]))];
+  assert.ok(signs.length >= 6 && signs.some((k) => k.startsWith('--tk-')), signs.join());
+  assert.equal(css.match(/^\.fty-dir \.ico \{ fill: var\((--[\w-]+)\)/m)?.[1], '--folder-open');
+  assert.doesNotMatch(css.replace(/\/\*[\s\S]*?\*\//g, ''), /#[0-9a-f]{3,8}\b(?=\s*[;,)])|rgba?\(|hsla?\(/i, 'only the colours of the theme');
+  for (const [id, t] of Object.entries(themes)) {
+    const low = [];
+    const flat = rgba(t['--s1']);
+    const need = (k, on, bg, min) => {
+      const r = ratio(rgba(t[k]), bg);
+      if (r < min) low.push(`${k} on ${on} ${r.toFixed(2)}`);
+    };
+    // a sign is a picture (3:1; it is hidden from a screen reader, the name says the type); the names' colours are text
+    const rows = { 'the panel': flat, hover: over(rgba(t['--hover']), flat), violet: over(rgba(t['--pick-bg']), flat) };
+    for (const [on, bg] of Object.entries(rows)) {
+      for (const k of [...signs, '--folder-open']) need(k, on, bg, 3);
+      for (const k of on === 'violet' ? ['--text', '--warn'] : ['--text', '--dim', '--faint', '--warn', '--ok', '--err', '--info', '--accent-text']) need(k, on, bg, on === 'the panel' ? 4.5 : k === '--warn' && on === 'violet' ? 3 : 4.1); // under the pointer Light's --ok has 4.18, --err 4.41 (whole-app colours, older than the panel)
+    }
+    assert.deepEqual(low, [], id);
+  }
+});
+
 test('a preset keeps its base whatever the system says; the phone bar and the window get its background', () => {
   for (const system of ['dark', 'light']) {
     for (const p of presets) {

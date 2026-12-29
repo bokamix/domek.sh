@@ -8,6 +8,12 @@ const SHELL = new Set([
   '',
   'index.html',
   'app.js',
+  'app/machine-split.js',
+  'app/machine.js',
+  'app/machines.js',
+  'app/far-inbox.js',
+  'app/far-link.js',
+  'app/main-watch.js',
   'app/ctx.js',
   'app/helpers.js',
   'app/updates-onboarding.js',
@@ -16,6 +22,12 @@ const SHELL = new Set([
   'app/agents-modal.js',
   'app/palette.js',
   'app/right-panel.js',
+  'app/panel-model.js',
+  'app/panel-rows.js',
+  'app/file-editor.js',
+  'app/file-manage.js',
+  'app/file-search.js',
+  'vendor/codemirror.js',
   'app/phone-gestures.js',
   'app/motion.js',
   'app/sidebar.js',
@@ -39,9 +51,11 @@ const SHELL = new Set([
   'app/data.js',
   'app/chat.js',
   'app/conversation.js',
+  'app/computers.js',
   'app/conversation-files.js',
   'app/term-links.js',
   'app/terminal.js',
+  'app/start-input.js',
   'app/terminal-touch.js',
   'app/a11y-keys.js',
   'app/terminal-files.js',
@@ -79,11 +93,17 @@ const SHELL = new Set([
   'styles/09-assistant-panel.css',
   'styles/10-decisions.css',
   'styles/11-phone-ergonomics.css',
+  'styles/11-file-editor.css',
   'styles/12-new-automation.css',
   'styles/13-palettes.css',
   'styles/14-overview-flat.css',
   'styles/15-motion.css',
   'styles/16-side-tree.css',
+  'styles/17-computers.css',
+  'styles/18-machines.css',
+  'styles/19-file-manage.css',
+  'styles/20-right-panel.css',
+  'styles/21-start-input.css',
   'manifest.webmanifest',
   'icons/icon-192.png',
   'icons/icon-512.png',
@@ -139,7 +159,10 @@ self.addEventListener('fetch', (e) => {
         // 153: the token was refused (rotated – the phone unpaired): the state web-api.js kept here goes too
         if (res.status === 401 && (rel === '' || rel === 'index.html')) {
           try {
-            self.indexedDB?.deleteDatabase(`domek-offline:${scope.pathname}`);
+            const name = `domek-offline:${scope.pathname}`;
+            self.indexedDB?.deleteDatabase(name);
+            // 260: and what was kept of the computers behind it
+            self.indexedDB?.databases?.().then((l) => l.forEach((d) => d.name?.startsWith(`${name}@`) && self.indexedDB.deleteDatabase(d.name)), () => {});
           } catch {}
         }
         if (cacheable(res)) {
@@ -206,7 +229,7 @@ self.addEventListener('push', (e) => {
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
   const href = (e.notification.data && e.notification.data.href) || '';
-  const safe = /^#(open\/|inbox$)/.test(href) ? href : '';
+  const safe = /^#(at\/cmp_[a-f0-9]+\/)?(open\/|inbox$)/.test(href) ? href : ''; // at/<id>/: on another computer (260)
   e.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (list) => {
       const mine = list.filter((c) => c.url.startsWith(scope.href));

@@ -289,7 +289,7 @@ export const installLink = (id, cls = '') =>
   h('button', { class: `btn ghost tiny ag-install-link ${cls}`, type: 'button', onclick: (e) => (e.preventDefault(), e.stopPropagation(), ctx.closeModal(), agentsDlg()) }, I('download', 12), 'Install…');
 /** First start: no agent ready → the Agents step (once a day at most after "Not now"). */
 export async function agentsFirstRun() {
-  if (ctx.state.screenshot) return;
+  if (ctx.state.screenshot || window.zbMachine?.id) return; // 260: agents of another computer are installed there
   if (ctx.onb.el || !ctx.onboarded()) return; // the intro's first step is this check
   const later = Number(localStorage.getItem('zb.agentsSetupLater') || 0);
   if (Date.now() - later < 24 * 3600e3) return;

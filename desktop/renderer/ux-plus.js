@@ -158,10 +158,14 @@
     codeWrap: false,
     // (240 e2: `sessionsLayout` is gone – "By project" is the only layout; a stored value is ignored)
   };
+  // 260: the preferences are this device's, but the pinned projects belong to the computer they are on: while another one
+  // is chosen (app/machine.js) they are kept under a key of their own, which is per computer
+  const PINS_KEY = root.zbMachine?.id ? 'zb.pinnedProjects' : null;
   function loadPrefs() {
     try {
       const p = JSON.parse(root.localStorage?.getItem(PREFS_KEY) || '{}');
-      return { ...DEFAULT_PREFS, ...(p && typeof p === 'object' ? p : {}) };
+      const pins = PINS_KEY ? { pinnedProjects: JSON.parse(root.localStorage.getItem(PINS_KEY) || '[]') } : {};
+      return { ...DEFAULT_PREFS, ...(p && typeof p === 'object' ? p : {}), ...pins };
     } catch {
       return { ...DEFAULT_PREFS };
     }
@@ -173,7 +177,9 @@
   function setPref(k, v) {
     prefs = { ...prefs, [k]: v };
     try {
-      root.localStorage?.setItem(PREFS_KEY, JSON.stringify(prefs));
+      if (PINS_KEY && k === 'pinnedProjects') root.localStorage.setItem(PINS_KEY, JSON.stringify(v));
+      else if (PINS_KEY) root.localStorage.setItem(PREFS_KEY, JSON.stringify({ ...JSON.parse(root.localStorage.getItem(PREFS_KEY) || '{}'), [k]: v }));
+      else root.localStorage?.setItem(PREFS_KEY, JSON.stringify(prefs));
     } catch {}
     return prefs;
   }
@@ -355,8 +361,8 @@
       window.ccs.notify({ title: title || 'domek.sh', body: body || '', tag: link || tag || id || '' }).catch?.(() => {});
       return true;
     }
-    // Browser / PWA Web Notification
-    if (canWebNotify()) {
+    // Browser / PWA Web Notification – not the desktop app while it works on another computer (260: no ccs.notify then)
+    if (canWebNotify() && !root.zbMachine?.app) {
       try {
         const n = new Notification(title || 'domek.sh', { body: body || '', tag: tag || id || undefined, icon: 'icons/icon-192.png' });
         n.onclick = () => {

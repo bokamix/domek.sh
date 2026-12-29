@@ -25,6 +25,8 @@ if (a.includes('--json-schema')) {
   process.stdin.on('end', () => console.log(JSON.stringify({ type: 'result', subtype: 'success', structured_output: { summary: 'fake summary', steps: [], files: [], todo: [] } })));
 } else {
   process.stdin.setRawMode?.(true);
+  if (process.env.FAKE_HUP_CODE) process.on('SIGHUP', () => process.exit(Number(process.env.FAKE_HUP_CODE)));
+  if (process.env.FAKE_NO_RESUME && a.includes('--resume')) process.exit(1);
   const sid = a.includes('--session-id') ? a[a.indexOf('--session-id') + 1] : a[a.indexOf('--resume') + 1];
   const d = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', 'x');
   fs.mkdirSync(d, { recursive: true });
@@ -237,6 +239,55 @@ test('a message from Messages (pty:write) to a sleeping session it is attached t
   await until(() => entry(dir, r.runId)?.status === 'success', 15000, 'closed');
   p.ws.close();
   p2.ws.close();
+});
+
+// 259: the real claude leaves with 129 after End session's SIGHUP, and zsh still reading its rc files (claude not started
+// yet) with 1 – neither is an error of the session. A claude that ends by itself while waking still is.
+test('End session is a success whatever the exit code (claude 129, a shell still starting it 1); a failed --resume stays an error', { skip }, async (t) => {
+  const env = { SHELL: process.env.SHELL, ZDOTDIR: process.env.ZDOTDIR };
+  t.after(() => {
+    for (const k of ['FAKE_HUP_CODE', 'FAKE_NO_RESUME', 'SHELL', 'ZDOTDIR']) env[k] == null ? delete process.env[k] : (process.env[k] = env[k]);
+  });
+  process.env.FAKE_HUP_CODE = '129';
+  const { dir, srv } = await setup();
+  const p = await page(srv);
+  const open = async () => {
+    const r = await p.call('pty:open', [dir, 'session', 'claude', { cols: 80, rows: 24 }]);
+    assert.equal(r.ok, true, r.error);
+    await until(() => p.text(r.id).includes('ARGV'), 8000, 'fake started');
+    return r;
+  };
+  const closed = (r) => until(() => entry(dir, r.runId)?.status !== 'running' && entry(dir, r.runId), 15000, 'closed');
+  const wakes = async (r) => {
+    await until(() => entry(dir, r.runId)?.asleep, 10000, 'asleep');
+    assert.equal((await p.call('pty:attach', [r.id, { cols: 80, rows: 24 }])).ok, true);
+  };
+
+  const a = await open();
+  p.send({ t: 'pty:kill', id: a.id });
+  const ea = await closed(a);
+  assert.deepEqual([ea.status, ea.exitCode, ea.error], ['success', 129, undefined]);
+
+  const b = await open();
+  process.env.FAKE_NO_RESUME = '1';
+  await wakes(b);
+  const eb = await closed(b);
+  assert.deepEqual([eb.status, eb.exitCode, eb.error], ['error', 1, 'claude exited with code 1']);
+  delete process.env.FAKE_NO_RESUME;
+
+  if (!fs.existsSync('/bin/zsh')) return t.diagnostic('no /bin/zsh – the slow shell start is not checked');
+  const c = await open();
+  const z = path.join(tmp, 'zdot');
+  fs.mkdirSync(z);
+  fs.writeFileSync(path.join(z, '.zshrc'), 'print RC-START\nsleep 5\n');
+  Object.assign(process.env, { SHELL: '/bin/zsh', ZDOTDIR: z });
+  await wakes(c);
+  await until(() => p.text(c.id).includes('RC-START'), 8000, 'zsh reads its rc');
+  p.send({ t: 'pty:kill', id: c.id });
+  const ec = await closed(c);
+  assert.equal(argvOf(p.text(c.id)).length, 1, 'claude was not started again');
+  assert.deepEqual([ec.status, ec.exitCode, ec.error], ['success', 1, undefined]);
+  p.ws.close();
 });
 
 test('restart of serve: a live shell comes back asleep with the same id and its screen; opening wakes it (a new shell in the same folder)', { skip }, async () => {

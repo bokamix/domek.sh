@@ -8,6 +8,7 @@
 //          start(list, ms) – a timer of its own (092 Web Push / 096 ntfy·Telegram: no page has to be open).
 // Readers: since(cursor)   – a page's pull channel: { boot, seq, events } after its cursor (first call: none, just seq);
 //          subscribe(fn)   – a push channel: fn(event) for every new event (errors / rejections are swallowed).
+//          push(event)     – 260: a ready event of another computer (event.computer = { id, name }, src/server/far-inbox.js)
 // The first observe() is a baseline: items that already wait when the process starts are not "new".
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -68,7 +69,7 @@ export function itemEvent(it) {
 }
 
 /**
- * createInboxEvents({ max, forgetMs, now }) → { observe, since, subscribe, start, stop, events }.
+ * createInboxEvents({ max, forgetMs, now }) → { observe, push, since, subscribe, start, stop, events }.
  * forgetMs: how long a vanished item is remembered (a terminal missing from one poll and back must not notify twice).
  */
 export function createInboxEvents({ max = 100, forgetMs = 10 * 60_000, now = () => Date.now() } = {}) {
@@ -110,6 +111,7 @@ export function createInboxEvents({ max = 100, forgetMs = 10 * 60_000, now = () 
     for (const ev of fresh) emit(ev);
     return fresh;
   }
+  const push = (ev) => emit({ ...ev, seq: ++seq, at: new Date(now()).toISOString() });
   /** Events after a page's cursor. No cursor, another boot or a cursor from the future: none, only the cursor to keep. */
   function since(cursor, cursorBoot) {
     const c = Number(cursor);
@@ -138,5 +140,5 @@ export function createInboxEvents({ max = 100, forgetMs = 10 * 60_000, now = () 
     if (timer) clearInterval(timer);
     timer = null;
   }
-  return { boot, observe, since, subscribe, start, stop, events: () => ring.slice() };
+  return { boot, observe, push, since, subscribe, start, stop, events: () => ring.slice() };
 }

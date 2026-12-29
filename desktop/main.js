@@ -18,6 +18,9 @@ import { hybridAssistantHost } from '../src/appdata/assistant-live.js';
 import * as term from './terminal.js';
 import { envVar, APP_NAME, LEGACY_APP_NAMES } from '../src/core/brand.js';
 import { createRemoteTerms, annotateRemote } from '../src/sessions/remote-terms.js';
+import { createFar } from './far.js';
+import { createFarInbox } from '../src/server/far-inbox.js';
+import { computersApi, startRenewals } from '../src/server/computers.js';
 import * as diag from '../src/server/diag.js';
 import { createInboxEvents } from '../src/notify/inbox-events.js';
 import { createPings, pingsPath } from '../src/notify/pings.js';
@@ -35,11 +38,19 @@ const SMOKE = isSmokeMode();
 // local diagnostic logs (~/.domek/logs): crashes, IPC errors and timings, memory, the renderer's reports
 if (!SMOKE) diag.initDiag({ proc: 'desktop-main', memory: true });
 // IPC methods that are slow by nature (other programs, dialogs, the network) – "slow" only past 10 s
-const IPC_SLOW_BY_NATURE = /^ccs:(runUpdate|stopOldProcesses|updateStatus|hermesSubagents|setHermesSubagents|agents|reviewStart|prReviews|journalUpdate|journalTimeline|journalTimelineAll|journalBackfill|pickFolder|diagExport|bugReport|bugSaveDiagnostics|bugSend|outputOpen|startDaemon|rescan)$/;
+const IPC_SLOW_BY_NATURE = /^far:|^ccs:(runUpdate|stopOldProcesses|updateStatus|hermesSubagents|setHermesSubagents|agents|reviewStart|prReviews|journalUpdate|journalTimeline|journalTimelineAll|journalBackfill|pickFolder|diagExport|bugReport|bugSaveDiagnostics|bugSend|outputOpen|startDaemon|rescan|computerStatus|computerAdd|computerRemove)$/;
 
 // when `domek serve` hosts the shared sessions, the app's terminals live there (the same PTY as `domek claude` and
 // the phone); without it the app keeps its own PTYs as before
 const remote = createRemoteTerms();
+/** Where a downloaded file goes: asked in the system's dialog → a path, or null. */
+async function askSave(name) {
+  if (envVar('APP_SAVE')) return path.join(envVar('APP_SAVE'), name); // scripted tests: no dialog
+  const r = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('downloads'), name) });
+  return (!r.canceled && r.filePath) || null;
+}
+// 260 e3: the window works on another computer – its calls, files and terminals go through here
+const far = createFar({ saveDialog: askSave, openPath: (file) => (SMOKE || envVar('APP_SAVE') ? '' : shell.openPath(file)) });
 
 const { snapshot, projectView, runView, runNow, toggleEnabled } = data;
 
@@ -105,6 +116,7 @@ let win = null;
 let tray = null;
 let appQuitting = false;
 let trayState = { inbox: 0, working: 0 };
+let farInbox = null; // 260 e4: what waits on the other computers
 let notch = null; // 192: the notch overlay (desktop/notch-window.js), made in app.whenReady
 
 const winStateFile = () => path.join(app.getPath('userData'), 'window-state.json');
@@ -162,7 +174,7 @@ function updateTray() {
     Menu.buildFromTemplate([
       { label: parts.length ? `${APP_NAME} (${parts.join(', ')})` : `${APP_NAME} — All quiet`, enabled: false },
       { type: 'separator' },
-      { label: inbox > 0 ? `Open Inbox (${inbox})` : 'Open Inbox', click: () => showWindow('inbox') },
+      { label: inbox > 0 ? `Open Inbox (${inbox})` : 'Open Inbox', click: () => showWindow({ focusTag: 'inbox' }) }, // the main computer's (260)
       { label: 'Command Palette…', accelerator: 'CommandOrControl+K', click: () => showWindow('palette') },
       { label: 'New Session…', click: () => showWindow('new-session') },
       { label: 'Settings…', accelerator: 'CommandOrControl+,', click: () => showWindow('settings') },
@@ -314,6 +326,7 @@ function trusted(e) {
 function killSessionsOf(wcId) {
   if (hub) term.termHost(hub).detach(wcId);
   remote.detachAll(wcId);
+  far.detach(wcId);
 }
 
 function lockDown(wc) {
@@ -416,6 +429,12 @@ function createWindow() {
     if (!isOwnPage(details?.requestingUrl || wc?.getURL())) return false;
     if (permission === 'media') return !details?.mediaType || details.mediaType === 'audio';
     return permission === 'notifications' || permission === 'clipboard-sanitized-write';
+  });
+  // 231: a file with unsaved edits (the page's beforeunload) – ask, instead of a window that silently will not close
+  win.webContents.on('will-prevent-unload', (e) => {
+    const c = dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Discard changes', 'Cancel'], defaultId: 1, cancelId: 1, message: 'A file has unsaved changes', detail: 'Close anyway? The changes are lost.' });
+    if (c === 0) e.preventDefault(); // preventDefault here = unload anyway
+    else appQuitting = false; // the quit was called off: the red button hides the window again
   });
   // Cmd/Ctrl+W closes the window's current tab (021), not the app window (the default menu's Close Window)
   win.webContents.on('before-input-event', (e, input) => {
@@ -553,6 +572,7 @@ function wireIpc() {
     const wc = e.sender;
     return { key: wc.id, send: (ch, ...args) => !wc.isDestroyed() && wc.send(ch, ...args) };
   };
+  far.wire({ handle, on, viewerOf });
   // with a `domek serve` hosting shared sessions a new terminal opens there (unreachable → here, as before)
   handle('pty:open', async (e, dir, kind, ref, size) => {
     const v = viewerOf(e);
@@ -573,7 +593,7 @@ function wireIpc() {
     return host.attach(v.key, v.send, id, sz, f);
   });
   const mine = (e, id) => remote.owns(e.sender.id, id);
-  on('pty:write', (e, id, d) => (mine(e, id) ? remote.write(e.sender.id, id, d) : host.write(e.sender.id, id, d)));
+  on('pty:write', (e, id, d, now) => (mine(e, id) ? remote.write(e.sender.id, id, d, now) : host.write(e.sender.id, id, d, now)));
   // a message from a send field: confirmed, with its key (a Retry is not typed twice) and logged – here or by the serve
   handle('pty:writeAck', (e, id, d, key, msg) =>
     mine(e, id) || !host.terms.has(id) ? remote.writeAck(e.sender.id, id, d, key, msg) : host.writeMsg(e.sender.id, id, d, { key: key ? `${key}:0` : null, msg }),
@@ -662,6 +682,17 @@ function wireIpc() {
     const v = data.activeView(hub, [...host.terms.list(), ...(await remote.list())], new Date(), { ...o, onInbox });
     return { ...v, inboxEvents: inboxEvents.since(o.inboxSince, o.inboxBoot) };
   });
+  // 260 e4: from the serve on this computer when one runs (it looks at the other computers already), else asked from here
+  farInbox = createFarInbox({
+    inboxEvents,
+    onChange: () => hub?.onChange?.(),
+    adopt: async () => (await remote.call('far:inbox', []))?.list || null,
+    own: async () => {
+      const box = data.inboxView(hub, [...host.terms.list(), ...(await remote.list())]);
+      return { items: box.items, drafts: box.assistantDrafts, stale: (await stale.list({ scan: false })).items };
+    },
+  });
+  handle('ccs:otherInboxes', (_e, o) => farInbox.view(o));
   // 183: the same file as serve's · 248: read also ends "waiting" of a finished turn – here or in the serve that has it
   handle('ccs:setUnreadMark', async (_e, key, on) => {
     const r = data.setUnreadMarkFor(key, on);
@@ -747,7 +778,7 @@ function wireIpc() {
     process.stdout.write(`screenshot: ${SHOT} (${img.getSize().width}x${img.getSize().height})\n`);
     app.quit();
   });
-  // Files / Changes panel (src/files.js): read-only, inside the project (realpath), as in domek serve.
+  // Files / Changes panel (src/files.js), inside the project (realpath), as in domek serve.
   // Images/PDF: ccs:fileData (a data: URL, up to 20 MB). Other files are never opened by the app itself:
   // ccs:openFile opens only documents, pictures, media (files.js opensSafely – shell.openPath would run a .command/.app),
   // ccs:revealFile shows any file in Finder/Explorer.
@@ -755,7 +786,17 @@ function wireIpc() {
   const NOT_OPENED = 'this type of file is not opened from here – use "Show in folder"';
   handle('ccs:listDir', onProject(async (_e, dir, rel) => (await files()).listDir(dir, rel)));
   handle('ccs:listAllFiles', onProject(async (_e, dir) => (await files()).listAllFiles(dir)));
-  handle('ccs:readFile', onProject(async (_e, dir, rel) => (await files()).readFile(dir, rel)));
+  handle('ccs:searchFiles', onProject(async (_e, dir, q) => (await import('../src/files/find.js')).searchFiles(dir, q))); // 261 e3
+  handle('ccs:readFile', onProject(async (_e, dir, rel, opts) => (await files()).readFile(dir, rel, opts)));
+  handle('ccs:writeFile', onProject(async (_e, dir, rel, text, opts) => (await import('../src/files/write.js')).writeFile(dir, rel, text, opts))); // 231
+  // 261 e2: new file / folder, rename, move, delete – to the Trash; an upload into a folder
+  void import('../src/files/trash.js').then((t) => t.useTrash((p) => shell.trashItem(p)));
+  for (const m of ['newFile', 'newFolder', 'moveEntry', 'entryInfo', 'deleteEntry']) handle(`ccs:${m}`, onProject(async (_e, ...a) => (await import('../src/files/ops.js'))[m](...a)));
+  handle('ccs:projectFileData', onProject(async (_e, dir, folder, name, bytes, opts) => {
+    if (!(bytes instanceof Uint8Array)) return { ok: false, error: 'expected the file bytes' };
+    const { file, ...r } = await (await import('../src/files/ops.js')).saveProjectFile(dir, folder, name, { data: bytes }, opts);
+    return r.ok ? { ok: true, files: [file] } : r;
+  }));
   handle('ccs:gitStatus', onProject(async (_e, dir) => (await files()).gitStatus(dir)));
   handle('ccs:gitDiff', onProject(async (_e, dir, rel, opts) => (await files()).gitDiff(dir, rel, { staged: !!opts?.staged, context: opts?.context })));
   handle('ccs:gitStage', onProject(async (_e, dir, rel) => (await files()).gitStage(dir, rel)));
@@ -795,7 +836,7 @@ function wireIpc() {
   }
   handle('ccs:linkedFile', async (e, src, p, opts) => {
     const s = await linkedSession(e, src, p);
-    return s.ok ? (await linked()).linkedInfo(s.links, p, { dir: s.dir, head: opts?.head === true }) : s;
+    return s.ok ? (await linked()).linkedInfo(s.links, p, { dir: s.dir, head: opts?.head === true, projects: hub.dirs() }) : s;
   });
   handle('ccs:linkedData', async (e, src, p) => {
     const s = await linkedSession(e, src, p);
@@ -1019,7 +1060,7 @@ function wireIpc() {
       // held until clicked (the last 50) – a collected Notification loses its click handler (macOS); not dropped on
       // close: the banner moving to the Notification Center may close it while a later click still counts
       liveNotifs.add(n);
-      n.on('click', () => (liveNotifs.delete(n), showWindow(opts?.tag ? { focusTag: String(opts.tag) } : 'inbox')));
+      n.on('click', () => (liveNotifs.delete(n), showWindow({ focusTag: String(opts?.tag || 'inbox') })));
       if (liveNotifs.size > 50) liveNotifs.delete(liveNotifs.values().next().value);
       n.show();
       return { ok: true };
@@ -1029,7 +1070,7 @@ function wireIpc() {
   });
   // Phone pairing info (115: `tailscale serve` HTTPS first; http://IP:port only when the running serve listens there)
   const pairingServer = async () => {
-    const [{ DEFAULT_PORT }, { servePort }, { findServer }] = await Promise.all([import('../src/server/serve.js'), import('../src/server/daemon.js'), import('../src/sessions/session-host.js')]);
+    const [{ DEFAULT_PORT }, { servePort }, { findServer }] = await Promise.all([import('../src/server/serve.js'), import('../src/core/config.js'), import('../src/sessions/session-host.js')]);
     const cur = findServer();
     return { port: cur?.port ?? servePort() ?? DEFAULT_PORT, host: cur?.host ?? '127.0.0.1' };
   };
@@ -1047,6 +1088,13 @@ function wireIpc() {
   handle('ccs:enableTailscaleServe', async () => {
     const [ts, srv] = await Promise.all([import('../src/server/tailscale.js'), pairingServer()]);
     return ts.enableTailscaleServe(srv.port);
+  });
+  // 260: Settings → Computers – the same methods and file as in domek serve (src/server/computers.js)
+  // (far.enforce: what is on its way to a computer just removed ends at once)
+  for (const [name, fn] of Object.entries(computersApi())) handle(`ccs:${name}`, async (_e, ...args) => {
+    const r = await fn(...args);
+    far.enforce();
+    return r;
   });
 }
 
@@ -1072,6 +1120,7 @@ app.whenReady().then(() => {
   if (process.platform === 'darwin' && app.dock && fs.existsSync(ICON)) app.dock.setIcon(ICON);
   // which code this app runs (status) and whether the disk has newer – the page asks through the snapshot
   recordProcess('app');
+  startRenewals(); // 260: access to the other computers is extended also when no domek serve runs here
   watchCode({ onStale: () => hub?.onChange?.() });
   // a daemon started just now keeps a serve running itself (no race for the port); else (one from before, or none
   // – "autoDaemon": false) the app starts it
@@ -1106,7 +1155,7 @@ app.whenReady().then(() => {
       if (win && !win.isDestroyed()) win.webContents.send('ccs:notchChanged', st);
     },
     onOpen: (key) => {
-      showWindow({ focusTag: `active:${key}` });
+      showWindow({ focusTag: key.startsWith('#at/') ? key : `active:${key}` }); // #at/…: a session of another computer (260)
       app.focus?.({ steal: true }); // the overlay never takes the focus, so the app must ask for it
     },
   });
@@ -1132,9 +1181,14 @@ app.on('window-all-closed', () => {
 app.on('before-quit', () => {
   appQuitting = true;
   saveWinState();
+});
+// after the window agreed to close (231: unsaved edits may call a quit off – the terminals must still be there then)
+app.on('will-quit', () => {
   tray?.destroy();
   notch?.destroy();
   term.killAll();
   remote.close(); // the sessions of domek serve keep running (the phone, domek attach)
+  far.close();
+  farInbox?.close();
   hub?.stop();
 });

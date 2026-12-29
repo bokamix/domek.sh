@@ -175,11 +175,13 @@ export const keep = (el, key, ...data) => {
 // top or a finger is down, the rows on screen keep their order and slots (zbCalm.freezeOrder): a row's state changes
 // in place, a new one waits behind a "N new ↑" pill, one that ended stays (dimmed) until the list is released – by
 // the pill, by scrolling back to the top, or by an action of the user on the list (its listCtx changes).
+// 258: with { dropGone } (the sessions under a project) an ended row leaves the scrolled list too – a left column can
+// stay scrolled for hours and the row looked like a session that cannot be closed. Only a finger on the screen holds it.
 const touchHeld = { n: 0, at: 0 };
 export const fingerOn = () => touchHeld.n > 0 && performance.now() - touchHeld.at < 8000; // capped like gestureHeld
-export const calmLists = new Map(); // list id -> { scroller, ctx, base, tags, pending, moved }
+export const calmLists = new Map(); // list id -> { scroller, ctx, base, tags, pending, moved, held }
 const calmFree = new Set(); // a scroller being released right now (its pill tapped)
-export function calmRows(id, scroller, listCtx, items, keyOf, tagOf = null) {
+export function calmRows(id, scroller, listCtx, items, keyOf, tagOf = null, { dropGone = false } = {}) {
   const prev = calmLists.get(id);
   const frozen =
     !!scroller &&
@@ -188,10 +190,10 @@ export function calmRows(id, scroller, listCtx, items, keyOf, tagOf = null) {
     prev.scroller === scroller &&
     !calmFree.has(scroller) &&
     (scroller.scrollTop > 4 || fingerOn() || !!ctx.gestureHeld?.());
-  const r = window.zbCalm.freezeOrder(frozen ? prev.base : null, items, keyOf, frozen);
+  const r = window.zbCalm.freezeOrder(frozen ? prev.base : null, items, keyOf, frozen, { dropGone: dropGone && !fingerOn() });
   const tags = frozen ? prev.tags : new Map(r.rows.map((x) => [x.key, tagOf ? tagOf(x.item) : null]));
   for (const x of r.rows) x.tag = tags.has(x.key) ? tags.get(x.key) : tagOf ? tagOf(x.item) : null;
-  calmLists.set(id, { scroller, ctx: listCtx, base: r.base, tags, pending: r.pending, moved: r.moved });
+  calmLists.set(id, { scroller, ctx: listCtx, base: r.base, tags, pending: r.pending, moved: r.moved, held: dropGone && r.rows.some((x) => x.gone) });
   return r.rows;
 }
 /** A row kept only because its list is frozen (its session ended / left the list): dimmed, and signed apart. */
@@ -250,7 +252,7 @@ export function calmTop(scroller) {
     calmFree.delete(scroller);
   }
 }
-/** A scroller back at its top with no finger on it: a frozen list there catches up. */
+/** A scroller back at its top with no finger on it: a frozen list there catches up (an ended row a finger held: anywhere). */
 let calmT = 0;
 export function calmCatchUp(only) {
   clearTimeout(calmT);
@@ -258,7 +260,7 @@ export function calmCatchUp(only) {
     if (fingerOn()) return;
     const todo = new Set();
     for (const f of calmLists.values())
-      if (f.moved && f.scroller?.isConnected && f.scroller.scrollTop <= 4 && (!only || f.scroller === only)) todo.add(f.scroller);
+      if (f.moved && f.scroller?.isConnected && (f.held || f.scroller.scrollTop <= 4) && (!only || f.scroller === only)) todo.add(f.scroller);
     for (const s of todo) calmRerender(s);
   }, 120);
 }
@@ -522,6 +524,8 @@ export function toast(text, kind = 'info', opts = {}) {
 
 // ---------- safe actions – one click = one action, a visible "in progress", offline, plain errors ----------
 export const OFFLINE_TEXT = 'No connection to the server – this works again once it is back';
+/** The page runs in a browser – not the desktop app, also while that one works on another computer (260: state.web is then that computer's). */
+export const inBrowser = () => !!ctx.state?.web && !window.zbMachine?.app;
 /** The page lost its server (domek serve, onConn): server actions wait – they would only fail. */
 export const offline = () => !!(ctx.state?.web && ctx.state?.connLost);
 /** A raw error (browser, Node, a CLI, an agent's code) in plain words + what to do; anything already human stays as it is (plain-errors.js). */

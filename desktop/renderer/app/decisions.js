@@ -146,6 +146,7 @@ function openDecisions(o = {}) {
 /** The rows that still wait (a held list keeps the gone ones in their places). */
 const liveN = () => dl.shown.filter((it) => !it.gone).length;
 const ageTxt = (it) => {
+  if (!it.since) return 'Waiting'; // 260: another computer did not say since when
   const a = ageWords(Date.now() - it.since);
   const how = it.stale?.kind === 'abandoned' ? 'Idle' : 'Waiting';
   return a ? `${how} ${a}` : `${how} under an hour`;
@@ -242,7 +243,7 @@ function smallRow(it, j) {
   return h(
     'li',
     { class: `dec-item${it.gone ? ' row-gone' : ''}`, role: 'option', id: `dec-o${j}`, 'aria-selected': 'false', 'aria-disabled': it.gone ? 'true' : null, onclick: () => !it.gone && select(it.key) },
-    h('p', { class: 'dec-line' }, h('b', {}, it.project || it.ping?.agentName || 'Session'), text ? ` – ${endDot(clipW(text, 140))}` : '', h('span', { class: 'dec-age' }, it.gone ? ' No longer on the list.' : ` ${ageTxt(it)}.`)),
+    h('p', { class: 'dec-line' }, h('b', {}, it.project || it.ping?.agentName || 'Session'), it.far ? h('span', { class: 'bf-mach' }, it.far.computer) : null, text ? ` – ${endDot(clipW(text, 140))}` : '', h('span', { class: 'dec-age' }, it.gone ? ' No longer on the list.' : ` ${ageTxt(it)}.`)),
   );
 }
 function bigRow(it, j, off) {
@@ -291,7 +292,7 @@ function bigRow(it, j, off) {
   return h(
     'li',
     { class: `dec-item on${busy ? ' busy' : ''}`, role: 'option', id: `dec-o${j}`, 'aria-selected': 'true' },
-    h('p', { class: 'dec-who' }, h('b', {}, it.project || p?.agentName || 'Session'), h('span', { class: 'dec-meta' }, [s?.title || p?.session || it.unseen?.source?.title, ageTxt(it)].filter(Boolean).join(' · '))),
+    h('p', { class: 'dec-who' }, h('b', {}, it.project || p?.agentName || 'Session'), it.far ? h('span', { class: 'bf-mach' }, it.far.computer) : null, h('span', { class: 'dec-meta' }, [it.far?.title || s?.title || p?.session || it.unseen?.source?.title, ageTxt(it)].filter(Boolean).join(' · '))),
     sum.length
       ? h(
           'dl',

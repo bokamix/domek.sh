@@ -244,12 +244,12 @@ test('wiring: the Inbox draws the list on top, no Needs you in the left column, 
   assert.match(ib, /briefList\(\{ goTo: goToItem, changed: \(\) => renderInboxBrief\(\), detail: rowDetail \}\)/);
   assert.match(ib, /const items = newestFirst\(all\.filter\(\(i\) => !covered\.has\(i\.key\)\)\)/, 'an item that is a row has no card');
   assert.match(ib, /return briefItems\(\)\.filter\(\(it\) => !cardRows\.has\(it\.key\)\)/, 'a row the Inbox leaves to its card');
-  assert.match(ib, /box\.replaceChildren\(sl\.top, sl\.hello, sl\.brief, sl\.dyn/, 'the list on top, its own part');
+  assert.match(ib, /box\.replaceChildren\(sl\.top, sl\.hello, sl\.brief, sl\.far, sl\.dyn/, 'the list on top, its own part');
   assert.match(ib, /'Always in this session'/, 'an approval keeps "Always in this session" in its row');
   assert.match(src('app/assistant-panel.js'), /ap\.list = briefList\(/, 'the sheet draws the same rows');
   assert.doesNotMatch(src('app/assistant-panel.js'), /function buildRow\(/, 'no second copy of the rows');
   assert.match(src('app/chat.js'), /inboxTotal = \(\) => inboxTotalOf\(/);
-  assert.match(src('app/briefing.js'), /return mergeItems\(bf\.pings, bf\.stale, isHidden, bf\.unseen\)/);
+  assert.match(src('app/briefing.js'), /return mergeItems\(bf\.pings, bf\.stale, isHidden, bf\.unseen, bf\.far\)/);
   assert.doesNotMatch(src('index.html'), /id="needsYou"/);
   assert.match(src('index.html'), /id="sideBrief"/, "a phone's Projects tab: Needs you is the Inbox's list");
   assert.match(ib, /export function renderSideBrief\(\)/);

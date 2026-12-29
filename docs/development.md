@@ -89,12 +89,12 @@ Top-level `src/` keeps only the surface entry point `src/appdata.js`; all domain
 `desktop/renderer/` never talks directly to Node APIs, Electron IPC, or HTTP endpoints. Every backend action and event subscription goes through a single global bridge: **`window.ccs`**.
 
 1. **Electron (`desktop/`)**:
-   - `desktop/preload.cjs` checks that the loaded page is the app's own `file://…/renderer/index.html` and exposes `window.ccs` via `contextBridge.exposeInMainWorld`.
+   - `desktop/preload.cjs` checks that the loaded page is the app's own `file://…/renderer/index.html` and exposes `window.ccsApp` (this computer) and `window.ccsFar` (another one) via `contextBridge.exposeInMainWorld`.
+   - `desktop/renderer/web-api.js` makes `window.ccs` of them: `ccsApp` itself on the main computer; on another one its own web client over `ccsFar` (`app/far-link.js` → `desktop/far.js` → `src/server/peer-link.js`, shared with `src/server/forward.js`). `app/machine-split.js` lists where every method acts; a new method must be put there (`test/machines.test.js`).
    - Methods call `ipcRenderer.invoke('ccs:<method>', …)` and event listeners subscribe via `ipcRenderer.on(channel, …)`.
    - `desktop/main.js` validates the IPC sender and project scope on every handler, then delegates to `src/appdata.js` (via `desktop/data.js`). Live terminal sessions run through a local `domek serve` instance on `127.0.0.1` so the same session can be shared across desktop, browser, and CLI.
 2. **Browser / PWA (`domek serve`)**:
-   - `desktop/renderer/web-api.js` exits immediately if `window.ccs` already exists (Electron).
-   - Otherwise it installs a browser implementation of `window.ccs` backed by `fetch('api/<method>')` (JSON argument arrays returning `{ result }`) and a single WebSocket carrying real-time push updates and PTY I/O.
+   - `desktop/renderer/web-api.js` installs a browser implementation of `window.ccs` backed by `fetch('api/<method>')` (JSON argument arrays returning `{ result }`) and a single WebSocket carrying real-time push updates and PTY I/O.
    - `src/server/serve.js` authenticates each request/socket and delegates to the same `src/appdata.js` layer.
    - `desktop/renderer/offline-store.js` caches recent snapshots, inbox items, and messages in IndexedDB so mobile/PWA users can still inspect the last known state while offline.
 
@@ -104,7 +104,7 @@ Top-level `src/` keeps only the surface entry point `src/appdata.js`; all domain
   - `contextIsolation: true`
   - `nodeIntegration: false`
   - `sandbox: true`
-- **Electron navigation & IPC checks:** `will-navigate` is blocked, `setWindowOpenHandler` denies untrusted windows, `desktop/preload.cjs` only exposes `window.ccs` on the bundled `renderer/index.html`, and every `ipcMain.handle` / `ipcMain.on` verifies the sender and ensures project-scoped calls target a registered project.
+- **Electron navigation & IPC checks:** `will-navigate` is blocked, `setWindowOpenHandler` denies untrusted windows, `desktop/preload.cjs` only exposes its bridge on the bundled `renderer/index.html`, and every `ipcMain.handle` / `ipcMain.on` verifies the sender and ensures project-scoped calls target a registered project.
 - **`domek serve` network & auth model:**
   - Binds `127.0.0.1` (default port `7788`) unless `--host` is explicitly configured.
   - Requires an auth token even on loopback (`--no-token` is rejected for non-loopback hosts).

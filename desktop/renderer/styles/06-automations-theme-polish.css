@@ -47,7 +47,6 @@ body.with-detail .task { grid-template-columns: auto minmax(0, 1fr) 104px auto; 
 .ab-legend .ab-cell { cursor: default; flex: none; height: 12px; }
 .ab-legend .ab-miss { height: 4px; }
 @media (hover: hover) { .ab-legend .ab-cell:hover { filter: none; } }
-.rp-auto .abar { margin-top: 2px; }
 /* toasts on a desktop sit at the top right – they covered the middle of the text field at the bottom */
 @media (min-width: 601px) {
   #toast { top: 52px; bottom: auto; left: auto; right: 16px; max-width: min(460px, calc(100vw - 32px)); flex-direction: column-reverse; align-items: flex-end; }

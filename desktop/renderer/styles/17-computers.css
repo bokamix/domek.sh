@@ -1,0 +1,26 @@
+/* 260: Settings → Computers */
+.comp-title { flex: 1; }
+.comp-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border-top: 1px solid var(--border); }
+.comp-row { display: flex; align-items: flex-start; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.comp-dot { flex: none; width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: transparent; box-shadow: inset 0 0 0 1.5px var(--dim); }
+.comp-row[data-state='online'] .comp-dot { background: var(--ok); box-shadow: none; }
+.comp-row[data-state='online'].warn .comp-dot { background: var(--warn); }
+.comp-row[data-state='revoked'] .comp-dot { background: var(--err); box-shadow: none; }
+.comp-main { flex: 1; min-width: 0; }
+.comp-name { font-weight: 600; overflow-wrap: anywhere; }
+.comp-row[data-state='offline'] .comp-name { color: var(--dim); }
+.comp-sub { display: flex; flex-wrap: wrap; gap: 0 10px; font-size: 13px; color: var(--dim); }
+.comp-host { overflow-wrap: anywhere; }
+.comp-detail { margin-top: 4px; }
+.comp-acts { flex: none; display: flex; align-items: center; gap: 6px; }
+.comp-acts:empty { display: none; }
+.comp-ask { font-size: 13px; color: var(--dim); }
+.comp-form { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.comp-form-title { font-weight: 600; font-size: 13.5px; }
+.comp-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--dim); line-height: 1.5; }
+.comp-status:empty { display: none; }
+@media (max-width: 600px) {
+  .comp-row { flex-wrap: wrap; }
+  .comp-acts { width: 100%; padding-left: 18px; }
+  .comp-acts .btn, .comp-again { min-height: 44px; }
+}

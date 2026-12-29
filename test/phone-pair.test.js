@@ -75,5 +75,5 @@ test('Connect phone is wired: left-column button, one shared QR body, guide on ?
   assert.match(app, /function phonePairingSec\(\)[\s\S]{0,300}phonePairBody\(\)/, 'Settings → Phone uses the shared body');
   assert.match(app, /function connectPhoneDlg\(\)[\s\S]{0,200}phonePairBody\(\)/, 'the dialog uses the shared body');
   assert.match(app, /function maybeInstallGuide\(\)[\s\S]{0,600}dev\.standalone\) return/, 'no guide in the Home Screen app');
-  assert.match(app, /function maybeInstallGuide\(\)[\s\S]{0,400}!(?:ctx\.)?state\.web/, 'no guide in the desktop app');
+  assert.match(app, /function maybeInstallGuide\(\)[\s\S]{0,400}!inBrowser\(\)/, 'no guide in the desktop app, also on another computer (260)');
 });

@@ -122,6 +122,15 @@ The desktop app (`domek app`) and the web UI (`domek serve`) share one layout �
   counts every call and its cost per kind (the journal's too); the old `stale/budget.json` (`{ day, count }`) is still
   read and written, so a host running older code counts the same day. No Claude Code, an error or the limit → each
   place's summary from the facts alone, as before.
+- **Typing while a session starts** (263): the window of a new, continued or waking session has a field from the first
+  moment. What you type goes into the program once, whole, when it reads its input. **Enter** = *Sends when ready* (Undo,
+  Esc or any edit takes it back), Shift+Enter = a new line; without Enter the text is only pasted. On a phone and in
+  Messages the text stays in the bottom field and its Send waits the same way. If the program asks something first (does it trust
+  this folder), its screen is shown and the text waits – neither the text nor its Enter answers a question it
+  recognises. A failed start, a reload, another tab or a lost connection keep the text; **Try again** brings it back.
+  "Ready" = the program turned on bracketed paste, or took over the terminal's keys, and its output settled. After 4 s
+  **Show terminal** opens the real one; a program that never says it is ready is shown too, and there the text goes in only
+  with **Paste now** (or Enter). In a shell without bracketed paste (macOS bash 3.2) several lines wait for that as well.
 - **Assistant panel** (210 e2): a column on the right of the window, in every view (projects, sessions, Inbox),
   toggled with the ✨ button at the right end of the tab bar or **⌘J** (Ctrl+J); its width is dragged on its left edge
   (double click: default), open / width remembered per browser (`zb.ap`, `zb.apW`). From the top the **briefing**
@@ -280,27 +289,65 @@ The desktop app (`domek app`) and the web UI (`domek serve`) share one layout �
   On a phone the live sessions are in the sections on top (*Needs you · Working now · Done recently*), so the Sessions
   list (under *More*) has only the history; an open session those sections leave out (idle for over a
   day, or more than they hold) comes first there, never behind **Show more**.
-- **Side panel** (▥ at the right of the tab bar; the project of the active tab): **Files** – the project's folder
-  tree (folders open on a click, `node_modules` only on a click, hidden files dimmed, git marks `M A D R U ?` next to a
-  file and a dot on a folder with changes inside; right click / ⋯: Reveal in Finder (a folder: Open in Finder) in the
-  desktop app and in a browser on the same machine as `domek serve`, Download in a browser, Copy path; the
-  project's ⋯ menu: Open in Finder), **Changes** – branch, ahead/behind and the changed files in Staged / Changes / Untracked (a
-  click opens the diff: coloured +/- lines with line numbers, long unchanged parts folded) and **Automations** – the
-  project's automations with their last runs as dots and Run now. A file opens as a **preview in a tab**: code with
+- **Side panel** (▥ at the right of the tab bar; the project of the active tab). One row on top: the open tab with its name,
+  the other two as icons (Changes with the number of changed files; the names are in the tooltips), then **+** (in Files),
+  refresh and close. The project's name is in the field below, its full path in the tooltip.
+  - **Files** – the project's folder tree (folders open on a click, `node_modules` only on a click, hidden files dimmed,
+    a coloured sign for the file's type, git marks `M A D R U ?` next to a file and a dot on a folder with changes inside).
+    A name too long for the panel is shortened in the middle, so its end stays readable. The file of the open tab is marked
+    violet. Right click / ⋯: Reveal in Finder (a folder: Open in Finder) in the desktop app and in a browser on the same
+    machine as `domek serve`, Download in a browser, Copy path; the project's ⋯ menu: Open in Finder.
+  - **Changes** – the branch, ahead/behind and the changed files in Staged / Changes / Untracked, each with its folder
+    beside the name; stage, unstage and discard are icons in the row, **Stage all** / **Unstage all** beside the section's
+    title. A click opens the diff: coloured +/- lines with line numbers, long unchanged parts folded.
+  - **Automations** – how many there are and how many failed, then each with the state of its last run (and why it failed),
+    when it runs next, its last runs as bars and Run now (▶).
+
+  A file opens as a **preview in a tab**: code with
   line numbers and colours, Markdown rendered (Source shows the text), images, PDF (in a new browser tab / the
   default app), binary files as Download; a file over 1 MB shows its beginning. `r` reloads the preview. Drag the
-  panel's left edge to resize it (double click: default width). Everything is read-only – edit files in your editor
-  or ask the agent.
+  panel's left edge to resize it (double click: default width).
+- **Find by name** (the field over the Files tree): files and folders of the project whose name or path has what you typed –
+  several words in any order, letter case and accents do not matter; what matched is highlighted. ↑ ↓ and Enter (or a click / tap) open a file in its tab
+  and show a folder in the tree; Esc clears. The best 200 are listed, with how many there are in all; `node_modules` and
+  `.git` are left out, hidden folders are not. In a very large project only a part is searched (the folders nearest to the
+  top first) and the panel says so. ⌘P is still the quick way to open a file from anywhere.
+- **Creating and tidying files** (Files panel): **+** at the top of the panel – New file, New folder, Upload files – and
+  the same in a folder's ⋯ / right-click menu, with **Rename**, **Move to…** (a folder of the same project) and **Delete**,
+  which a file has too (also in the ⋯ of its tab). Enter in the small window creates; a new file opens in the editor; an
+  empty folder shows New file / New folder. On a computer also: drag a row onto a folder to move it, drop files from Finder
+  onto a folder to upload them, **F2** renames and **Delete** (⌘⌫) deletes the selected row. An open tab follows its file,
+  unsaved text included; a rename or a move has **Undo**. **Nothing is replaced:** a taken name is said, an upload then asks
+  *Keep both / Skip*. **Delete** asks first – how many things a folder holds, and which open tabs have unsaved changes – and
+  moves to the system's **Trash**; a computer without one says that it deletes for good. A link is renamed, moved or deleted
+  itself, never what it points to. Uploads: 25 MB per file, no whole folders. Not touched from here: `.git`, domek.sh's
+  `.domek/`, the project folder itself and another added project inside it. A file that was deleted while open can be
+  created again from its tab (Save asks).
+- **Editing a file:** a text file of the project opens **in an editor** (colours for Markdown, JS/TS, JSON, YAML, HTML,
+  CSS, Python, shell, TOML; other files as plain text). **Save** with the button or ⌘S / Ctrl+S (in a browser too);
+  undo / redo ⌘Z / ⇧⌘Z, find ⌘F. Markdown has **Edit | Preview**. Unsaved edits show a dot on the tab and beside the file
+  name; closing the tab, switching to another computer, reloading, restarting or quitting asks first. The file keeps its
+  line endings (CRLF / LF), its final newline and its permissions, and is written whole or not at all. **Nothing is
+  overwritten silently:** if the file changed on disk since you opened it (an agent edited it), a bar offers **Overwrite /
+  Reload from disk / Show diff**. A file that changes while you have no edits comes in by itself (the cursor stays). When a
+  save fails, the connection is lost or the file is deleted meanwhile, your text stays in the tab. Only shown, with one
+  sentence why: files over 512 KB, binary files, text that is not UTF-8, domek.sh's own data folder (`.domek/`), files
+  opened while offline and files on a computer with an older domek.sh. On a phone Undo / Redo / Find / **Save** sit in a
+  bar at the bottom, above the keyboard.
 - **On a phone** (≤ 600 px): the same in one column – ☰ opens the left column (Inbox and Active on top; By project: Inbox
   and the projects with their sessions; the Projects tab shows the Inbox's list on top as *Needs you*), ⧉ N in the
   top bar lists the open windows; a window is full screen and ‹ Back returns to the Overview of its project –
   opened in the Inbox: to the Inbox (the window stays open). **Files** in the top bar opens the side panel as a full-screen view; a file's
   preview opens over it and ‹ Back returns to the tree.
 - **Links from an agent** (Terminal and Messages): a web address opens in the default browser; the path of an existing
-  file (`/…`, `~/…`, `src/…`, also with `:12`) opens its preview, a folder opens in Finder (desktop app). A file outside
-  the project opens only when this session named or printed its path, and never when it looks like a secret (`.ssh`,
-  `.env`, `*key*`…). In the desktop app **Open in default app** hands documents, pictures and media to the system;
-  scripts, programs, HTML and SVG can only be revealed in Finder.
+  file (`/…`, `~/…`, `src/…`, also with `:12`) opens its preview. A folder of an added project
+  (`…/.claude/worktrees/x/img/`, hidden ones too) opens in the **Files** panel of its project – the innermost one, when
+  projects are nested – unfolded and marked; in a browser and on a phone too, where ‹ Back returns to the session.
+  *Open in Finder* is in its ⋯ menu. A folder outside the projects opens in Finder in the desktop app and is plain text
+  elsewhere. A folder of another project than the session's is a link only when the session named or printed it. A file
+  outside the project opens only when this session named or printed its path, and never when it looks like a secret
+  (`.ssh`, `.env`, `*key*`…). In the desktop app **Open in default app** hands documents, pictures and media to the
+  system; scripts, programs, HTML and SVG can only be revealed in Finder.
 - **+ Add folder** (`a`) is a folder search: with an empty field it lists **Recent** projects and **Suggested
   projects** (folders in your home folder with `.git`, `package.json`, `CLAUDE.md` or `domek.json`, not added yet);
   typing a name searches all folders of `$HOME` (matching letters highlighted, tags *project* / *domek.json* /
@@ -361,6 +408,21 @@ project with none since that later day. A single project's file has its name in 
 
 A project's Overview has one **Stats** line (30-day cost, median wait, failed runs) and **Open stats**. On a phone the screen is
 one column; without a connection it shows the last answer it had, marked *Offline*.
+
+## Other computers
+
+With at least one computer under **Settings → Computers** ([how to add one](server-and-phone.md#several-computers)), its
+name and a menu to switch stand at the top of the left column, and ⌘K has *Switch to …*. The window then works on that
+computer: its projects, sessions, terminals, files and Inbox. Sessions and terminals of this Mac go on while you are away.
+
+- **Files.** Download asks where to save on this Mac; nothing is opened or run after it. Open works for images and PDF;
+  other types are saved with Download. Attach by dropping or pasting a file, or with the paperclip – it is sent there.
+- **Not there:** Reveal in Finder, picking a folder of this Mac, starting the background scheduler.
+- **Of all computers:** the Inbox, the Dock number, system notifications and what waits in the notch, whichever one the window
+  works on ([more](server-and-phone.md#several-computers)). A click leads to the computer it is about. The notch lists sessions at
+  work only of this Mac, and **Open Inbox** in the menu bar opens the Inbox on this Mac.
+- The app connects to the other computer itself, with the access kept in `~/.domek/computers.json`; the window never gets
+  that access. Removing a computer cuts its open terminals here and deletes what the window kept of it.
 
 ## Themes
 

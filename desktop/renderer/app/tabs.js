@@ -216,9 +216,15 @@ export function isLiveSessionTab(t) {
  * Removes a tab from the tab bar and disposes local view state WITHOUT killing any PTY or ending any session.
  * Used for internal cleanup (afterChatEnd, onPtyExit, pruneTabs, Assistant fresh chat) and "Keep in background".
  */
-export function detachTab(key, { dismiss = false, record = true, closedEntry = null, endEmpty = true } = {}) {
+export function detachTab(key, opts = {}) {
+  const { dismiss = false, record = true, closedEntry = null, endEmpty = true } = opts;
   const t = tabOf(key);
   if (!t || isPinned(t)) return false;
+  // 231: a file with unsaved edits – asked first (× · ⌘W · the list of windows); the edits go only on "Discard"
+  if (t.type === 'file' && ctx.fileDirty?.(key)) {
+    ctx.confirmDlg(`“${t.path.split('/').pop()}” has unsaved changes. Close it and lose them?`, 'Discard changes', () => (ctx.dropEditor(key), detachTab(key, opts)));
+    return 'asked';
+  }
   const i = tabs.list.indexOf(t);
   const wasActive = tabs.active === key;
   const near = wasActive ? window.zbTabs.neighbour(barTabs(), key) : null; // the next tab on the bar (046), same project
@@ -233,7 +239,7 @@ export function detachTab(key, { dismiss = false, record = true, closedEntry = n
   tabs.list.splice(i, 1);
   if (t.type === 'term') ctx.disposeTerm(t.pty, { kill: false });
   if (t.type === 'chat' && endEmpty) ctx.endIfEmpty(t.chat);
-  if (t.type === 'file' || t.type === 'diff') ctx.fv.data.delete(t.key), ctx.fv.source.delete(t.key);
+  if (t.type === 'file' || t.type === 'diff') ctx.fv.data.delete(t.key), ctx.fv.source.delete(t.key), ctx.dropEditor?.(t.key);
   if (wasActive && ctx.isPhone()) {
     tabs.active = 'overview';
     ctx.mobGo(ctx.mobBackTarget(t)); // the screen the window was opened from
@@ -747,10 +753,12 @@ function closeTabsBatch(targets) {
   if (!list.length) return;
   const live = list.filter((t) => isLiveSessionTab(t));
   const plain = list.filter((t) => !isLiveSessionTab(t));
-  if (!live.length) {
-    for (const t of plain) detachTab(t.key);
-    return;
-  }
+  const closePlain = () => {
+    const dirty = plain.filter((t) => ctx.fileDirty?.(t.key)); // 231: one question for all of them
+    for (const t of plain) if (dirty.length < 2 || !dirty.includes(t)) detachTab(t.key);
+    if (dirty.length > 1) ctx.confirmDlg(`${dirty.length} files have unsaved changes. Close them and lose the changes?`, 'Discard changes', () => dirty.forEach((t) => (ctx.dropEditor(t.key), detachTab(t.key))));
+  };
+  if (!live.length) return closePlain();
   const n = live.length;
   const more = plain.length ? ` and close ${plain.length} other tab${plain.length === 1 ? '' : 's'}` : '';
   const msg =
@@ -759,7 +767,7 @@ function closeTabsBatch(targets) {
       : `End ${n} live sessions${more}? Ended sessions stay in the history.`;
   const yesLbl = n === 1 ? 'End 1 session and close' : `End ${n} sessions and close`;
   ctx.confirmDlg(msg, yesLbl, async () => {
-    for (const t of plain) detachTab(t.key);
+    closePlain();
     const silent = live.length > 1;
     const results = await Promise.all(live.map((t) => endSessionTarget(t, { ask: false, silent })));
     if (silent) {
@@ -819,7 +827,7 @@ export function renderTabbar() {
   const n = tabs.list.filter((t) => !isPinned(t)).length;
   const shown = barTabs();
   const short = !window.zbTabs.allScope(curTab());
-  const sig = JSON.stringify([shown.map((t) => [t.key, t.title, t.agent, liveStateOf(t), ctx.unreadTabs.has(t.key), ctx.isMarkedUnread(t)]), tabs.active, ctx.state.dir, ctx.selName()]);
+  const sig = JSON.stringify([shown.map((t) => [t.key, t.title, t.agent, liveStateOf(t), ctx.unreadTabs.has(t.key), ctx.isMarkedUnread(t), !!ctx.fileDirty?.(t.key)]), tabs.active, ctx.state.dir, ctx.selName()]);
   if (sig === renderTabbar.sig) return;
   renderTabbar.sig = sig;
   // a tab that did not change stays the same node (patchKids) – one session changing its state does not rebuild
@@ -835,7 +843,7 @@ export function renderTabbar() {
       const el = h(
         'div',
         {
-          class: `tab tab-${t.type}${pin ? ' tab-pin' : ''}${on ? ' on' : ''}${unread ? ' unread' : ''} ${glowCls(st)}`,
+          class: `tab tab-${t.type}${pin ? ' tab-pin' : ''}${on ? ' on' : ''}${unread ? ' unread' : ''}${ctx.fileDirty?.(t.key) ? ' fe-dirty' : ''} ${glowCls(st)}`,
           role: 'tab',
           'aria-selected': on ? 'true' : 'false',
           'aria-label': pin ? label : null,
@@ -853,7 +861,7 @@ export function renderTabbar() {
         st && st !== 'idle' && st !== 'open' ? stateMark(st, { dotOnly: true }) : unread ? stateMark('idle', { unread: true, dotOnly: true }) : null,
         pin ? null : h('button', { class: 'tab-x', title: closeTabTip(t, st), 'aria-label': closeTabLabel(t), onclick: (e) => (e.stopPropagation(), closeTab(t.key)) }, I('close')),
       );
-      return withSig(el, t);
+      return withSig(el, t, !!ctx.fileDirty?.(t.key));
     }),
   );
   const onKey = `${tabs.active}\n${curTab()?.title || ''}`;

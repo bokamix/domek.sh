@@ -16,6 +16,7 @@ export const bf = {
   pings: [],
   stale: [], // 228: open items of the sessions left alone
   unseen: [], // 248: finished sessions nobody has looked at – "waiting" in the left column (setUnseen)
+  far: [], // 260: what waits on the other computers (far-inbox.js)
   loaded: false,
   seen: new Set(), // ping ids known to this page (a new open one while the panel is closed → the toast)
   busy: new Set(), // item keys with an action on its way
@@ -45,7 +46,11 @@ export const isHidden = (id) => {
 };
 /** The list's items, one per session, in their order (decisions-model.js mergeItems). */
 export function briefItems() {
-  return mergeItems(bf.pings, bf.stale, isHidden, bf.unseen);
+  return mergeItems(bf.pings, bf.stale, isHidden, bf.unseen, bf.far);
+}
+export function setFar(rows) {
+  bf.far = rows;
+  if (bf.loaded && briefSupported()) emit({ type: 'load', fresh: [], first: false });
 }
 /**
  * 248: the finished sessions nobody has looked at, as the server's last answer has them (`active` – with the states of the
@@ -74,6 +79,8 @@ export const inboxTotalOf = (inbox, drafts) => inboxCount({ inbox, drafts, items
  * before close; own takes { text }) }.
  */
 export function itemActions(it) {
+  // 260: on another computer – only the way there; it is answered where it is asked
+  if (it.far) return [{ kind: 'go', label: `Open on ${it.far.computer}`, title: `Switch to ${it.far.computer} and open it there`, main: true, sends: false, run: () => goToItem(it) }];
   const s = it.stale;
   const p = it.ping;
   const out = [];
@@ -100,6 +107,7 @@ export function itemActions(it) {
 }
 /** Its session's window (the view closes itself first). */
 export function goToItem(it) {
+  if (it.far) return ctx.openLink(it.far.href);
   ctx.openInboxTarget(it.target || { type: 'inbox' });
 }
 

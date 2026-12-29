@@ -1,12 +1,20 @@
 // window.ccs for a browser (domek serve): the same interface as desktop/preload.cjs, realised with
 // fetch (POST api/<method>, JSON array of arguments → { result }) and one WebSocket (pushes + the terminal).
-// In Electron the preload has already exposed window.ccs, so this file does nothing there.
+// In Electron the preload has the app's own methods (window.ccsApp): they are window.ccs, unless the page works on another
+// computer (260 e3) – then it is this file's, over IPC instead of the network (app/far-link.js).
 /** @typedef {import('../../types/window-ccs.d.ts').WindowCcsApi} WindowCcsApi */
 /** @typedef {import('../../types/domain.d.ts').WsEvent} WsEvent */
 (() => {
-  if (window.ccs) return;
+  if (window.ccs) return; // a preload from before 260 e3 (the app was updated under a running window): its own methods
+  const app = window.ccsApp || null;
+  if (app && !window.zbMachine?.id) return void (window.ccs = app);
 
   const base = location.pathname.replace(/[^/]*$/, ''); // works behind a proxy that serves us under a sub-path
+  // 260: the computer chosen in the switcher (app/machine.js; id null = the main one, which this page comes from). The
+  // methods of zbSplit.THERE go to it through the main one, under at/<id>/ (src/server/forward.js); the rest never does.
+  const M = window.zbMachine?.id ? window.zbMachine : null;
+  const far = M ? `${base}at/${M.id}/` : base;
+  const desk = app ? window.zbFarLink(window.ccsFar, M.id) : null;
 
   // PWA (install on a phone): the service worker caches only the static shell. Browsers allow it only in a secure
   // context (HTTPS, e.g. `tailscale serve`, or localhost); the desktop app returned above and never gets here.
@@ -15,7 +23,7 @@
     // a click on a push notification while this page is open – the worker asks it to open that window
     navigator.serviceWorker.addEventListener('message', (e) => {
       const href = e.data?.type === 'zb-open' ? String(e.data.href || '') : '';
-      if (/^#(open\/|inbox$)/.test(href)) location.hash = href; // app.js opens it on hashchange (091)
+      if (/^#(at\/cmp_[a-f0-9]+\/)?(open\/|inbox$)/.test(href)) location.hash = href; // app.js opens it on hashchange (091; at/<id>/ = another computer, 260)
     });
   }
 
@@ -98,9 +106,9 @@
     test: () => call('webpushTest', pushId()),
   };
 
-  const outputUrl = (runId, name) => `${base}output/${encodeURIComponent(runId)}/${encodeURIComponent(name)}`;
+  const outputUrl = (runId, name) => `${far}output/${encodeURIComponent(runId)}/${encodeURIComponent(name)}`;
   // a project file (021 e2b): GET files/raw – inline only for raster images and PDF, the rest is an attachment
-  const fileUrl = (dir, rel, download) => `${base}files/raw?${new URLSearchParams({ dir, path: rel, ...(download ? { download: '1' } : {}) })}`;
+  const fileUrl = (dir, rel, download) => `${far}files/raw?${new URLSearchParams({ dir, path: rel, ...(download ? { download: '1' } : {}) })}`;
   /** Opens a link like a click would: a new tab, or a download (the token cookie goes along – same origin). */
   function clickLink(href, save) {
     const a = document.createElement('a');
@@ -115,7 +123,7 @@
 
   // ---------- 153: the last state, kept on this device (offline-store.js) ----------
   const OFF = window.zbOffline || null;
-  const offCache = OFF ? OFF.createCache({ backend: OFF.idbBackend(`domek-offline:${base}`) }) : null;
+  const offCache = OFF ? OFF.createCache({ backend: OFF.idbBackend(window.zbMachine?.offlineDb || `domek-offline:${base}`) }) : null;
   const READ_WAIT_MS = 5000; // a read without the socket up: a server that does not answer is "offline" after this
   /** A kept answer for a read the server did not answer (null = none). */
   async function cachedRead(name, args) {
@@ -148,6 +156,12 @@
    * @returns {Promise<any>}
    */
   async function call(name, ...args) {
+    if (M && !window.zbSplit.isThere(name)) {
+      if (desk) throw new Error(`"${name}" is not of this computer`); // the app's own are set below (zbFarLink.api)
+      const r = await post(base, name, args).catch(() => null);
+      if (!r) throw Object.assign(new Error('No connection to the server'), { offline: true });
+      return answer(r);
+    }
     const key = offCache ? OFF.readKey(name, args) || OFF.streamKey(name, args) : null;
     const kept = !!key;
     if (kept) await offCache.ready; // a fresh answer is never overwritten by the stored one loading late
@@ -168,15 +182,12 @@
     const tm = ctl ? setTimeout(() => ctl.abort(), READ_WAIT_MS) : null;
     let r;
     try {
-      r = await fetch(`${base}api/${name}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'same-origin',
-        body: JSON.stringify(args),
-        ...(ctl ? { signal: ctl.signal } : {}),
-      });
-    } catch {
+      r = await post(far, name, args, ctl?.signal);
+      // 260: the chosen computer does not answer (the main one does and says so) – the same as no server at all
+      if (r.away) throw r.away;
+    } catch (e) {
       clearTimeout(tm);
+      if (M) setPeer(e.peer || { state: 'main' });
       if (kept) {
         if (!(ws && ws.readyState === 1)) (readsDown = true), (readsDownAt = Date.now());
         const back = await cachedRead(name, args);
@@ -184,14 +195,51 @@
       }
       // the browser's own words differ ("Failed to fetch", "Load failed", "NetworkError…") – one plain message;
       // the connection line itself follows the WebSocket (onConn)
-      const e = new Error('No connection to the server');
-      e.offline = true;
-      throw e;
+      const err = new Error(e.peer ? e.message : 'No connection to the server');
+      err.offline = true;
+      throw err;
     }
     clearTimeout(tm);
     readsDown = false; // the server answered
+    if (M && r.status === 200) setPeer({ state: 'ok' });
+    const out = await answer(r);
+    if (kept) keepRead(name, args, out);
+    return out;
+  }
+  function post(to, name, args, signal) {
+    if (desk) return desk.post(name, args, signal).then(peerAnswer);
+    const p = fetch(`${to}api/${name}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify(args),
+      ...(signal ? { signal } : {}),
+    });
+    return to === base ? p : p.then(peerAnswer);
+  }
+  /** 260: 502 + { computer } = the main computer could not pass the call on. `old`: only this method is missing there. */
+  async function peerAnswer(r) {
+    if (r.status !== 502) return r;
+    const j = await r.clone().json().catch(() => null);
+    if (!j?.computer) return r;
+    if (j.computer.state === 'old') setPeer({ state: 'ok', old: true });
+    else r.away = Object.assign(new Error(j.error), { peer: { state: j.computer.state, error: j.error } });
+    return r;
+  }
+  /** What is allowed only on the computer itself: which one that is, by name. */
+  const onlyThere = (text) => (M && typeof text === 'string' ? (/^only from a browser on the server machine$/.test(text) ? `This is done only on “${M.name}” itself (the app or a browser there).` : text.replace(/the computer that runs domek\.sh/g, `“${M.name}”`)) : text);
+  // the chosen computer as the page last heard: ok · offline · revoked · unknown · main (the main one is away too)
+  let peer = { state: 'ok', old: false, error: null };
+  function setPeer(p) {
+    const next = { state: p.state, old: !!p.old || (p.state === 'ok' && p.old !== false && peer.old), error: p.error || null };
+    if (next.state === peer.state && next.old === peer.old && next.error === peer.error) return;
+    peer = next;
+    emit('machine', peer);
+  }
+  async function answer(r) {
     if (r.status === 401) {
       await offCache?.clear(); // the token was refused (rotated, unpaired): nothing of this server stays here
+      window.zbMachine?.wipeOffline(); // 260: nor of the computers behind it
       location.reload(); // the token cookie is gone – show the "token needed" page
       throw new Error('not authorised');
     }
@@ -199,10 +247,8 @@
     try {
       j = await r.json();
     } catch {}
-    if (!r.ok) throw new Error(j?.error || `${r.status} ${r.statusText}`);
-    const result = j ? j.result : null;
-    if (kept) keepRead(name, args, result);
-    return result;
+    if (!r.ok) throw new Error(onlyThere(j?.error) || `${r.status} ${r.statusText}`);
+    return j ? j.result : null;
   }
 
   // ---------- push channel ----------
@@ -235,6 +281,7 @@
     emit('shell', v);
   }
 
+  const PUSHED = new Set(['changed', 'pty:data', 'pty:exit', 'pty:reset', 'pty:ready']); // what another computer may say
   let ws = null;
   let seq = 0;
   let queue = [];
@@ -268,6 +315,7 @@
           if (r.reset) emit('pty:reset', id);
           openPtys.set(id, r.total);
           if (r.buffer) emit('pty:data', id, r.buffer);
+          if (r.start) emit('pty:ready', id, r.start); // 263: it may have become ready meanwhile
         }),
       );
     }
@@ -291,12 +339,14 @@
   function connect() {
     clearTimeout(retryTimer);
     if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
-    ws = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}${base}ws`);
+    ws = desk ? new desk.Socket() : new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}${far}ws`);
+    ws.binaryType = 'arraybuffer';
     const mine = ws;
+    let reached = false;
     let helloSeen = false; // the server's first message on this socket is its hello
     ackCap = false; // until this server says it has them (its first message)
     syncCap = false;
-    ws.onopen = async () => {
+    const opened = async () => {
       retryMs = 1000;
       readsDown = false;
       const stale = lostAt && Date.now() - lostAt > 5000;
@@ -312,12 +362,24 @@
       }
       emit('changed'); // catch up on what changed while disconnected
     };
+    // 260: through the main computer the socket is of use only once that one says it reached the other
+    if (!M) ws.onopen = opened;
     ws.onmessage = (e) => {
       let m;
       try {
-        m = JSON.parse(e.data);
+        m = JSON.parse(typeof e.data === 'string' ? e.data : new TextDecoder().decode(e.data));
       } catch {
         return;
+      }
+      if (typeof e.data !== 'string') {
+        // binary = from the main computer itself (never from the chosen one): the version of this page's files
+        if (m.t !== 'main') return;
+        if (ws === mine && !reached) {
+          reached = true;
+          setPeer({ state: 'ok' });
+          opened();
+        }
+        return shellSeen(m.args?.[0]?.shell);
       }
       if (m.t === 'reply') {
         pending.get(m.req)?.(m.result);
@@ -330,15 +392,21 @@
         // 151: this server pushes every change a page shows – the page polls only as a fallback
         if (ws === mine) syncCap = Array.isArray(m.caps) && m.caps.includes('sync');
         // 146 e2: a hello without caps = the server runs code older than this page – the page says so (app.js)
-        if (ws === mine && (Array.isArray(m.caps) || !helloSeen)) setOldServer(!Array.isArray(m.caps));
+        if (ws === mine && (Array.isArray(m.caps) || !helloSeen)) M ? setPeer({ state: 'ok', old: !Array.isArray(m.caps) }) : setOldServer(!Array.isArray(m.caps));
         helloSeen = true;
+        if (M) return; // its page is not ours
         return shellSeen(m.args?.[0]);
       }
       if (m.t === 'pty:exit') openPtys.delete(m.args?.[0]);
       if (m.t === 'pty:data' && openPtys.has(m.args?.[0])) openPtys.set(m.args[0], openPtys.get(m.args[0]) + String(m.args[1] ?? '').length);
-      emit(m.t, ...(m.args || []));
+      if (M && !PUSHED.has(m.t)) return; // never one of this page's own channels ("machine", "conn"…)
+      emit(m.t, ...(Array.isArray(m.args) ? m.args : []));
     };
-    ws.onclose = () => lost(mine, false);
+    ws.onclose = (e) => {
+      const state = M && ws === mine ? { 4401: 'revoked', 4503: 'offline', 4404: 'unknown' }[e?.code] : null;
+      if (state) setPeer({ state, error: peer.state === state ? peer.error : null });
+      lost(mine, false);
+    };
   }
   /** The connection `w` is gone: every request waiting on it hears so, a new one is made. */
   function lost(w, now) {
@@ -414,15 +482,16 @@
    * Writes text to a PTY in chunks so each WebSocket frame stays under the server's 1 MiB limit.
    * @param {string} id
    * @param {string} d
+   * @param {boolean} [now] typed in the terminal while its program still starts: not kept until it is ready (263)
    * @returns {void}
    */
-  function writePlain(id, d) {
+  function writePlain(id, d, now = false) {
     const s = String(d ?? '');
     const CHUNK = 65536;
     for (let i = 0; i < s.length; ) {
       let end = Math.min(i + CHUNK, s.length);
       if (end < s.length && /[\uD800-\uDBFF]/.test(s[end - 1])) end--; // never split a surrogate pair
-      send({ t: 'pty:write', id, d: s.slice(i, end) });
+      send({ t: 'pty:write', id, d: s.slice(i, end), ...(now ? { now: true } : {}) });
       i = end;
     }
   }
@@ -482,10 +551,27 @@
   }
 
   const api = (name) => (...args) => call(name, ...args);
+  /** Raw bytes to an upload route of the chosen computer. */
+  const sendRaw = (route, q, body, type) => (desk ? desk.upload(route, q, body, type) : fetch(`${far}${route}${String(q) ? `?${q}` : ''}`, { method: 'POST', headers: { 'Content-Type': type }, credentials: 'same-origin', body }));
   /** @type {WindowCcsApi} */
   window.ccs = {
-    initial: api('initial'),
-    snapshot: api('snapshot'),
+    initial: async () => {
+      if (!M) {
+        const r = await call('initial');
+        if (r?.web) r.web.mainLocal = !!r.web.localRequest;
+        return r;
+      }
+      // web.mainLocal: this browser runs on the main computer – for what is always the main one's (its updates, the
+      // list of computers); localRequest / local are the chosen computer's answer: never there
+      const [r, own] = await Promise.all([call('initial').catch(() => null), desk ? null : post(base, 'initial', []).then(answer).catch(() => null)]);
+      const web = r?.web || { host: M.name, offline: true };
+      return { ...(r || { cached: true }), select: null, screenshot: false, web: { ...web, mainLocal: !!desk || !!own?.web?.localRequest } };
+    },
+    // 260: the "was updated – Restart" bar is about the main computer's app only
+    snapshot: async () => {
+      const r = await call('snapshot');
+      return M && r ? { ...r, codeUpdate: null } : r;
+    },
     project: api('project'),
     run: api('run'),
     runNow: api('runNow'),
@@ -538,13 +624,13 @@
     chatOptions: api('chatOptions'),
     sessionAgents: api('sessionAgents'),
     // the left column (021): live windows of all projects + the Inbox
-    active: api('active'),
+    active: (o) => call('active', M && o ? { ...o, pushId: undefined, focused: undefined } : o), // 260: this device's push is the main computer's
     inbox: api('inbox'),
     // declared inputs / outputs (028): answer files go as a raw body to upload/answer, outputs come from output/…
     answerInput: api('answerInput'),
     answerUpload: async (runId, rid, name, bytes, text) => {
       const q = new URLSearchParams({ run: runId, req: rid, name: name || 'file', ...(text ? { text } : {}) });
-      const r = await fetch(`${base}upload/answer?${q}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, credentials: 'same-origin', body: bytes });
+      const r = await sendRaw('upload/answer', q, bytes, 'application/octet-stream');
       let j = null;
       try {
         j = await r.json();
@@ -554,12 +640,13 @@
     },
     // files (022 e3): one raw body per file to files/upload (a chat attachment) or files/task (pinned to an
     // automation); XMLHttpRequest – fetch has no upload progress. → { ok, files: [file] } | { ok:false, error }
-    uploadFile: (kind, dir, ref, file, onProgress) =>
+    uploadFile: (kind, dir, ref, file, onProgress, opts) =>
       new Promise((done) => {
         // kind "term" (036): an image for the text field of a live terminal → files/upload?term=<PTY id>
-        const q = new URLSearchParams({ dir, [kind === 'task' || kind === 'term' ? kind : 'chat']: ref, name: file.name || 'file' });
+        // kind "project" (261): into the project's folder `ref`; opts.keepBoth: a taken name gets a number
+        const q = window.zbSplit.uploadQuery(kind, dir, ref, file, opts);
         const x = new XMLHttpRequest();
-        x.open('POST', `${base}files/${kind === 'task' ? 'task' : 'upload'}?${q}`);
+        x.open('POST', `${far}${window.zbSplit.uploadRoute(kind)}?${q}`);
         x.withCredentials = true;
         x.setRequestHeader('Content-Type', 'application/octet-stream');
         if (onProgress) x.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
@@ -604,7 +691,15 @@
     revealFile: api('revealFile'),
     listDir: api('listDir'),
     listAllFiles: api('listAllFiles'),
+    searchFiles: api('searchFiles'), // 261 e3
     readFile: api('readFile'),
+    writeFile: api('writeFile'), // 231: the editor's Save (src/files/write.js)
+    // 261 e2: tidying (src/files/ops.js); an upload into a folder: uploadFile('project', dir, folder, file, …)
+    newFile: api('newFile'),
+    newFolder: api('newFolder'),
+    moveEntry: api('moveEntry'),
+    entryInfo: api('entryInfo'),
+    deleteEntry: api('deleteEntry'),
     gitStatus: api('gitStatus'),
     gitDiff: api('gitDiff'),
     fileUrl: (dir, rel, opts) => fileUrl(dir, rel, !!opts?.download),
@@ -612,8 +707,8 @@
     downloadFile: async (dir, rel) => (clickLink(fileUrl(dir, rel, true), true), { ok: true }),
     // a file an agent linked in Messages – preview data from the API, bytes from GET files/linked (src: the session)
     linkedFile: api('linkedFile'),
-    linkedUrl: (src, p, opts) => `${base}files/linked?${new URLSearchParams({ src: JSON.stringify(src), path: p, ...(opts?.download ? { download: '1' } : {}) })}`,
-    linkedDownload: async (src, p) => (clickLink(`${base}files/linked?${new URLSearchParams({ src: JSON.stringify(src), path: p, download: '1' })}`, true), { ok: true }),
+    linkedUrl: (src, p, opts) => `${far}files/linked?${new URLSearchParams({ src: JSON.stringify(src), path: p, ...(opts?.download ? { download: '1' } : {}) })}`,
+    linkedDownload: async (src, p) => (clickLink(`${far}files/linked?${new URLSearchParams({ src: JSON.stringify(src), path: p, download: '1' })}`, true), { ok: true }),
     copyText,
     chatStart: api('chatStart'),
     chatSend: api('chatSend'),
@@ -648,6 +743,7 @@
     // built-in terminal – PTYs live on the server; this page attaches to the ones it shows
     ptyOpen: async (dir, kind, ref, size) => {
       const r = await request('pty:open', [dir, kind, ref, size]);
+      if (r?.error) r.error = onlyThere(r.error);
       if (r?.ok) openPtys.set(r.id, r.total || 0);
       return r;
     },
@@ -676,7 +772,7 @@
       send({ t: 'pty:detach', id });
     },
     // a big paste goes in pieces – one WebSocket message must stay under the server's limit (1 MiB)
-    ptyWrite: (id, d) => writePlain(id, d),
+    ptyWrite: (id, d, now) => writePlain(id, d, now),
     ptyWriteAck: writeAck, // 146: confirmed by the server – Messages shows "Not sent – Retry" when it is not
     ptyResize: (id, cols, rows) => send({ t: 'pty:resize', id, cols, rows }),
     // 146: a reply that never comes (a dead socket) must not stop the Messages poll for good
@@ -702,6 +798,7 @@
     onPtyData: on('pty:data'),
     onPtyExit: on('pty:exit'),
     onPtyReset: on('pty:reset'),
+    onPtyReady: on('pty:ready'),
     // "All projects" overview
     overview: api('overview'),
     // Learn
@@ -746,7 +843,7 @@
         const q = new URLSearchParams();
         if (opts?.partial) q.set('partial', '1');
         if (opts?.language) q.set('lang', opts.language);
-        const r = await fetch(`${base}dictation/transcribe${String(q) ? `?${q}` : ''}`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'audio/wav' }, body: wav });
+        const r = await sendRaw('dictation/transcribe', q, wav, 'audio/wav');
         let j = null;
         try {
           j = await r.json();
@@ -780,6 +877,13 @@
     pairingInfo: api('pairingInfo'),
     serveAddresses: api('serveAddresses'), // addresses without a pairing code (Settings → ntfy / Telegram)
     enableTailscaleServe: api('enableTailscaleServe'), // only from a browser on the server machine
+    // Settings → Computers (260, src/server/computers.js); add / rename / remove only from a browser on the server machine
+    otherInboxes: api('otherInboxes'), // 260 e4: what waits on the other computers
+    computers: api('computers'),
+    computerStatus: api('computerStatus'),
+    computerAdd: api('computerAdd'),
+    computerRename: api('computerRename'),
+    computerRemove: api('computerRemove'),
     // Settings → Notifications → More channels → ntfy (src/ntfy.js)
     ntfySettings: api('ntfySettings'),
     setNtfySettings: api('setNtfySettings'),
@@ -800,10 +904,21 @@
       return off;
     },
     // 146 e2: fn(true) – the server runs older code than this page (no caps in its hello); one heard before comes now
+    // 260: the chosen computer – null while the page works on the main one; onMachine(fn): its state changed
+    machineState: () => (M ? { id: M.id, name: M.name, ...peer } : null),
+    onMachine: on('machine'),
     onOldServer: (fn) => {
       const off = on('oldServer')(fn);
       if (oldServer) setTimeout(() => fn(true), 0);
       return off;
     },
   };
+  if (desk) {
+    const seen = async (r) => {
+      await peerAnswer(r);
+      if (r.away) setPeer(r.away.peer);
+      return r;
+    };
+    window.ccs = window.zbFarLink.api({ desk, app, web: window.ccs, split: window.zbSplit, machine: M, seen });
+  }
 })();

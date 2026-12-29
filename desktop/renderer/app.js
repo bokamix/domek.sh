@@ -1,5 +1,8 @@
 // domek.sh desktop – renderer (plain DOM, no framework). All data comes from window.ccs (preload bridge).
+import './app/machine-split.js';
+import './app/machine.js'; // 260: first – whose memory localStorage is
 import './offline-store.js';
+import './app/far-link.js';
 import './web-api.js';
 import './diag.js';
 import './term-kit.js';
@@ -32,10 +35,10 @@ import {
   AGENT_STATE, agentLetter, agentMissing, agentSetup, agentSetupEnded, agentsDlg, agentsFirstRun, agentsInfo,
   agentsList, cmdBox, installLink, loadAgents,
 } from './app/agents-modal.js';
-import { mentionCheck, mentionKey, openFindBar, projShortcut, shortcutsDlg, tabShortcut } from './app/palette.js';
+import { mentionCheck, mentionKey, openFindBar, projShortcut, runAction, shortcutsDlg, tabShortcut } from './app/palette.js';
 import {
-  canReveal, closeCtxMenu, copyPath, copyText, ctxMenu, fileAction, fileIc, finderMac, fv, layoutDragging,
-  openFileTab, openFresh, renderRpanel, revealLabel, rp, rpEnsure, rpInit, rpPoll, rpVisible, showFview, toggleRp,
+  canReveal, closeCtxMenu, copyPath, copyText, ctxMenu, fileAction, finderMac, fv, layoutDragging,
+  openFileTab, openFresh, renderRpanel, revealLabel, rp, rpEnsure, rpInit, rpPoll, rpVisible, canShowFolder, closeFiles, showFolder, showFview, toggleRp,
 } from './app/right-panel.js';
 import {
   backBtn, closeLayer, gestureHeld, nav, onShellUpdate, openLayers, restoredDrafts, scheduleNav, takeReloadView,
@@ -77,6 +80,8 @@ import {
   projCache, selName, selectProject, selectRun, selectTask, setAssistantLimit, setDir, setDrawer, setMarkedUnread, setNotchOn, setRecentLimit,
   tickClocks, toggle, unreadOf, unreadSig, openInboxTarget,
 } from './app/data.js';
+import { initMachines, loadMachines, machineItems, machinesChanged, openLink } from './app/machines.js'; // 260
+import { initMainWatch } from './app/main-watch.js';
 import { hopEl, paintHop } from './app/session-hop.js'; // 221
 import { prMenuItems } from './app/pr-review.js'; // 220
 import { apChatShown, apChatTo, apCrowded, apInit, apSheetOpen, apShown, apWidth, openPing, toggleAp } from './app/assistant-panel.js'; // 210 e2, e3, 236
@@ -102,7 +107,7 @@ import {
 import {
   blankAnswers, clarifyCard, dropOuts, focusTerm, growTermInput, isModeKey, keptOuts, modeKeyLabel, outSentAgain, outsOf,
   pickTermMode, questionReady, seedOut,
-  renderTermMsgs, renderTermText, setTermMode, termFlushQueued, termInputHint, termMsgsPoll, termOutsEnded, termStop, toggleTermMode,
+  renderTermMsgs, renderTermText, setTermMode, termFlushQueued, termSendNow, termInputHint, termMsgsPoll, termOutsEnded, termStop, toggleTermMode,
   touchUI, updateTermBar,
 } from './app/terminal-touch.js';
 import { chatRetry, flushMsgReports, forgetMsg, msgStates, replaceMsg, reportMsg, setChatRetry } from './app/message-log.js';
@@ -235,7 +240,7 @@ register({
   convTitle, copyPath, copyStr, copyText, ctxMenu, curDir, curTab, deferredRender, deleteRunDlg, deleteTaskDlg,
   dialogBox, dismissTab, disposeTerm, detachTab, draftStore, dropTermFilesToPty, elsewhereGroup, emptyHome,
   endChatSession, endIfEmpty, endPtySession, endRow, endSessionTarget, enterAnim, entryNodes, exitWaiters, fileAction,
-  fileIc, fileKindOf, fileTile, finderMac, fitInst, fmtSize, focusTerm, fullDate, fv, gestureHeld,
+  fileKindOf, fileTile, finderMac, fitInst, fmtSize, focusTerm, fullDate, fv, gestureHeld,
   getChatV: () => chatV, getTerm: () => term, glowCls, growTermInput, handleModalKey, hasSelectionIn, hideChat,
   hideProjectDlg, hideTab, hideTerm, histLegend, histRow, historyEntryOf, holdToRename, homeDir, inboxPoll,
   inboxScope, inboxTotal, inboxV, infoTip, inputCap, installLink, isAsstTerm, asstMixed, asstAgentTag, isLiveChat, oldChatAsRun, syncAssistantTerm, isLiveSessionTab, isMarkedUnread,
@@ -251,7 +256,7 @@ register({
   refresh, relTime, renameBtn, renameDlg, renameTarget, render, renderAll, renderAtt, renderChat, renderChatNotice,
   renderChatQueue, renderCodeUpdate, renderContextView, renderDetail, renderInbox, renderLive, overviewShown, renderMain,
   renderSidebar, renderStatus, renderTabbar, renderTermAtt, renderTermMsgs, renderTermText, renderUpdate,
-  reopenClosedTab, rescan, restoredDrafts, resumeOnboarding, retitleTab, revealLabel, rp, rpEnsure, rpVisible,
+  reopenClosedTab, rescan, restoredDrafts, resumeOnboarding, retitleTab, revealLabel, rp, rpEnsure, rpVisible, canShowFolder, closeFiles, showFolder,
   runAgent, runKey, runNow, saveTabs, schedState, section, selectProject, selectRun, selectTask, sessDisplay,
   sessTitle, sessionDlg, sessionRow, setDismissed, setDrawer, setMarkedUnread, setNotchOn, setPilotMore, setQueued,
   setTermMode, setTermState, settingsDlg, shortcutsDlg, showAll, showChat, showFview, showInbox,
@@ -259,10 +264,11 @@ register({
   showTerm, showWindow, sideProjSel, sideTreeOpen, since, sinceOf, state, statusSettings, stopRun, subBack, subLabel,
   subV, subsBar, syncAssistantChat, syncAutoTabs, syncGlow, syncMobNav, syncSessionOpen, syncSideSel, syncTabTitles,
   tabDismissed, tabKey, tabLabel, tabOf, tabShortcut, projShortcut, tabs, takeOver, taskDialog, taskMenuItems, telegramSec,
-  termDict, termFitSoon, termHasText, termInputHint, termLoaded, termStop, terms, thumbNode, thumbs, tickTimes,
+  termDict, termSendNow, termFitSoon, termHasText, termInputHint, termLoaded, termStop, terms, thumbNode, thumbs, tickTimes,
   toggle, toggleRp, toggleTermMode, tokSpans, toolGroup, touchUI, typingAnswer, unreadOf, unreadSig, unreadTabs, upd,
   updateTermBar, updateTitle, updatesSec, uploadOne, userEndingPtys, ux, waitRow, whenLabel, workingNode,
   apShown, apWidth, toggleAp, openInboxTarget, // 210 e2: the Assistant's panel
+  loadMachines, machineItems, machinesChanged, openLink, runAction, // 260: several computers
   prMenuItems, // 220: ⋯ → Check pull requests
   hopEl, paintHop, tabForActive, // 221: ‹ 2/5 › between a project's sessions (phone)
   apCrowded, apSheetOpen, openPing, // 210 e3: the phone's sheet, a notification → its ping, Files ↔ Assistant
@@ -301,7 +307,7 @@ register({
   }
   state.screenshot = !!init.screenshot;
   state.web = init.web || null; // domek serve: { host, pid, home, terminal }
-  if (state.web) document.body.classList.add('web');
+  if (state.web && !window.zbMachine?.app) document.body.classList.add('web'); // the look of a browser's page (no window frame of ours)
   if (bootOffline) {
     state.connLost = true;
     state.connLostAt = Date.now();
@@ -329,6 +335,7 @@ register({
     if (typeof back.dir === 'string') state.dir = back.dir;
     for (const [k, d] of Object.entries(back.drafts || {})) if (typeof d === 'string') restoredDrafts.set(k, d);
   }
+  initMachines(); // 260: before the first snapshot – a computer that does not answer is said at once
   rpInit();
   apInit(); // 210 e2: after state.screenshot is known
   showWindow(curTab());
@@ -422,6 +429,11 @@ register({
   else if (location.hash === '#new') setTimeout(() => sessionDlg(), 200);
   else openHashTarget(); // #open/<target> – one Inbox item's window
   window.addEventListener('hashchange', () => openHashTarget());
+  // 260 e3: the desktop app – a click that brought the window back to the main computer; the main one's Dock number meanwhile
+  const act = window.zbMachine?.action();
+  if (act) runAction(act);
+  window.zbMachine?.linksTo(openLink); // 260 e4: #at/<computer>/… – also the one this page was opened with
+  initMainWatch();
   setInterval(pollInboxHidden, 5000); // Inbox events while the page is hidden
   window.ccs.onNotchTick?.(pollInboxHidden); // 192: main.js's beat for the notch – a hidden page's timers get throttled
   // Pause polling while hidden (saves battery + Tailscale traffic); resume immediately when returning to foreground

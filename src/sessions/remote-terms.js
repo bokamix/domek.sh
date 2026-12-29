@@ -28,7 +28,7 @@ export function createRemoteTerms({ find = findServer, listMaxAgeMs = 1500, writ
     const page = p;
     conn.on((m) => {
       if (m.t === 'shell' && Array.isArray(m.caps)) page.ack = m.caps.includes('ack'); // an older serve confirms nothing
-      if (!['pty:data', 'pty:exit'].includes(m.t)) return;
+      if (!['pty:data', 'pty:exit', 'pty:ready'].includes(m.t)) return;
       const args = Array.isArray(m.args) ? m.args : [];
       if (!page.ids.has(args[0])) return;
       if (m.t === 'pty:exit') page.ids.delete(args[0]);
@@ -136,7 +136,7 @@ export function createRemoteTerms({ find = findServer, listMaxAgeMs = 1500, writ
     watch: (key, id) => owns(key, id) && fwd(key, 'pty:watch', { id }),
     open: (key, send, dir, kind, ref, size) => call(key, send, 'pty:open', [dir, kind, ref, size || null]),
     attach: (key, send, id, size, from) => call(key, send, 'pty:attach', [id, size || null, Number.isInteger(from) ? from : null]),
-    write: (key, id, d) => owns(key, id) && fwd(key, 'pty:write', { id, d: String(d ?? '') }),
+    write: (key, id, d, now = false) => owns(key, id) && fwd(key, 'pty:write', { id, d: String(d ?? ''), ...(now ? { now: true } : {}) }),
     /**
      * A write that must arrive (a message from Messages): confirmed by the serve, in pieces under its frame limit, each with
      * the key a Retry repeats – like web-api.js writeAck. No connection / no answer = not sent, never a silent ok.

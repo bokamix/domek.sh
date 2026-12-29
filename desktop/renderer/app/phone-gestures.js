@@ -1,6 +1,6 @@
 // Phone swipe gestures, back-navigation layer stack, and live-reload shell updates without restart.
 import { ctx } from './ctx.js';
-import { $, h, reduceMotion, toast } from './helpers.js';
+import { $, h, inBrowser, reduceMotion, toast } from './helpers.js';
 
 // ---------- phone: swipe gestures and the back button (017) ----------
 // Layers over the project page, bottom → top. Only on a phone-sized screen (≤ 600 px: the drawer and the
@@ -41,7 +41,7 @@ export function closeLayer(name) {
   } else if (name === 'detail' && cur.type === 'run' && cur.from && ctx.tabOf(cur.from)) ctx.activateTab(cur.from); // 069 J: a run opened from its automation's window – back there
   else if (name === 'chat' || name === 'detail' || name === 'term' || name === 'fview') ctx.mobBack(); // back to the screen it came from; nothing ends
   else if (name === 'inbox' || name === 'allp') ctx.activateTab('overview');
-  else if (name === 'rpanel') ctx.toggleRp(false);
+  else if (name === 'rpanel') ctx.closeFiles();
   else if (name === 'sub') ctx.subBack();
   else if (name === 'asst') ctx.toggleAp(false);
   return true;
@@ -56,7 +56,7 @@ export const nav = { ignore: false, queued: false, timer: 0, ready: false };
 // swipe from the left edge – and with an entry per layer that swipe went back (closed the window) instead of the
 // drawer opening. No entries = nothing for it to go back to; Back is the ‹ in the header.
 const iosStandalone = () => navigator.standalone === true;
-const navOn = () => nav.ready && !!ctx.state?.web && !iosStandalone();
+const navOn = () => nav.ready && inBrowser() && !iosStandalone();
 const navDepth = () => (Number.isInteger(history.state?.ccsNav) ? history.state.ccsNav : 0);
 function syncNav() {
   nav.queued = false;
@@ -388,30 +388,35 @@ document.addEventListener('compositionupdate', () => (lastTypedAt = Date.now()),
 /** Drafts of the window fields that came back with a reload: tab key → text (taken when that window is shown). */
 export const restoredDrafts = new Map();
 const shellUpd = { v: null, toast: false, timer: null };
-/** Text typed somewhere a reload would lose it (the chat / terminal fields come back – they are not counted). */
+/** Text typed somewhere a reload would lose it (the chat / terminal fields come back, the Files search is no loss – not counted). */
 function unsavedField() {
   for (const el of document.querySelectorAll('input, textarea, [contenteditable="true"]')) {
-    if (el.id === 'chatInput' || el.id === 'termInput' || el.closest('.xterm, #modal') || !el.getClientRects().length) continue;
+    if (el.id === 'chatInput' || el.id === 'termInput' || el.id === 'rpFind' || el.closest('.xterm, #modal, .cm-editor') || !el.getClientRects().length) continue;
     if (el.isContentEditable ? el.textContent.trim() : ['text', 'search', 'textarea', 'url', 'email', 'number', ''].includes(el.type || '') && String(el.value || '').trim() && el.value !== el.defaultValue) return true;
   }
   return false;
 }
 /** Why the page must not reload itself now (null = it may). */
 function shellBusy() {
-  const chatV = ctx.getChatV();
-  const term = ctx.getTerm();
   if (ctx.modalOpen()) return 'dialog';
   if (Date.now() - lastTypedAt < SHELL_IDLE_MS) return 'typing';
+  return notKept();
+}
+/** What a reload would lose (null = nothing: the texts of the chat / terminal fields are kept as they are typed). */
+export function notKept() {
+  const chatV = ctx.getChatV();
+  const term = ctx.getTerm();
   if (window.zbDictation?.busy?.()) return 'dictation';
   if (chatV.sending || chatV.pending != null) return 'sending';
   // attached files / images not sent yet (uploading or ready): their "Image 1" labels would come back without them
   if ((chatV.att || []).length || (term.att || []).length) return 'attachments';
   for (const t of ctx.tabs.list) if ((t.chat?.att || []).length || (t.type === 'term' && (ctx.terms.get(t.pty)?.att || []).length)) return 'attachments';
+  if (ctx.anyFileDirty?.()) return 'file'; // 231: the file editor
   if (unsavedField()) return 'field';
   return null;
 }
 /** The view to come back to after the reload. */
-function saveReloadView(v) {
+export function saveReloadView(v) {
   const chatV = ctx.getChatV();
   const term = ctx.getTerm();
   const drafts = Object.fromEntries(restoredDrafts);

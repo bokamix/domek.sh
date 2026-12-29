@@ -245,12 +245,6 @@ body.compact .task, body.compact .sessrow, body.compact .hrow { padding-top: 7px
 .diffview.sbs .df-cell.df-del { background: color-mix(in srgb, var(--err) 11%, transparent); color: var(--diff-del-text); }
 .diffview.sbs .df-cell.df-add { background: color-mix(in srgb, var(--ok) 11%, transparent); color: var(--diff-add-text); }
 .diffview.sbs .df-cell.df-empty { background: var(--s1); opacity: 0.45; }
-.ch-row { position: relative; }
-.ch-acts { display: flex; gap: 2px; margin-left: auto; flex: none; opacity: 0; transition: opacity var(--dur-instant) var(--ease-out); }
-.ch-row:focus-within .ch-acts { opacity: 1; }
-@media (hover: hover) { .ch-row:hover .ch-acts { opacity: 1; } }
-.ch-act { min-width: 24px; height: 24px; padding: 0 5px; font-weight: 700; }
-.ch-gtitle { display: flex; align-items: center; gap: 6px; }
 
 /* the phone's tab bar – Projects · Inbox · Active (each its own screen) + New (an action). Fixed to the very
    bottom of the screen: it does not depend on the height of body (100dvh came out shorter than the screen in an iPhone
@@ -322,14 +316,14 @@ body.compact .task, body.compact .sessrow, body.compact .hrow { padding-top: 7px
   .set-nav { flex: none; flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--border); padding: 0 0 8px; }
   .set-nav-btn { flex: none; white-space: nowrap; }
   .qr-card { flex-direction: column; align-items: center; }
-  .msg-acts, .ch-acts { opacity: 1; }
+  .msg-acts { opacity: 1; }
 }
 
 /* Touch devices at any width (fixes iPad & landscape iPhone Safari auto-zoom and touch targets!) */
 @media (pointer: coarse) {
   input:not([type='checkbox']):not([type='radio']), textarea, select { font-size: 16px; }
   .btn:not(.tiny), .tab, .proj, .side-row { min-height: 40px; }
-  .msg-acts, .ch-acts { opacity: 1; }
+  .msg-acts { opacity: 1; }
   kbd { display: none; }
 }
 
@@ -595,7 +589,7 @@ body.zb-tree .tree-subhead { padding: 0 8px 4px; font-size: 11px; font-weight: 6
 .calm-pill { position: fixed; z-index: 45; /* above the sticky heads of the views, under dialogs (50) and the drawer */ transform: translateX(-50%); padding: 6px 14px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border)); background: var(--panel); color: var(--text); font: inherit; font-size: 13px; font-weight: 600; box-shadow: 0 6px 20px rgb(0 0 0 / calc(0.35 * var(--sh, 1))); cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .calm-pill.calm-side { z-index: 86; }
 .calm-pill.hidden { display: none; }
-.row-gone { opacity: 0.45; }
+.row-gone, #sidebar .row-gone { opacity: 0.45; }
 
 /* 151 e2: the connection of a page of domek serve – "live" (quiet) / "offline – reconnecting" */
 .stat-line.conn-live { color: var(--faint); gap: 6px; }

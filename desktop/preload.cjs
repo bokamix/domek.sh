@@ -11,7 +11,21 @@ const listen = (channel) => (fn) => {
 // second line: a foreign page that somehow loads in this window sees no window.ccs at all.
 const ownPage = location.protocol === 'file:' && /\/renderer\/index\.html$/.test(location.pathname);
 
-if (ownPage) contextBridge.exposeInMainWorld('ccs', {
+// 260 e3: the way to another computer (desktop/far.js) – for the page while it works on one (renderer/app/far-link.js)
+if (ownPage) contextBridge.exposeInMainWorld('ccsFar', {
+  call: (id, name, args) => ipcRenderer.invoke('far:call', id, name, args),
+  upload: (id, route, params, bytes, type) => ipcRenderer.invoke('far:upload', id, route, params, bytes, type),
+  preview: (id, route, params) => ipcRenderer.invoke('far:preview', id, route, params),
+  save: (id, route, params, name) => ipcRenderer.invoke('far:save', id, route, params, name),
+  openFile: (id, route, params, name) => ipcRenderer.invoke('far:openFile', id, route, params, name),
+  wsOpen: (id, n) => ipcRenderer.send('far:wsOpen', id, n),
+  wsSend: (n, text) => ipcRenderer.send('far:wsSend', n, text),
+  wsTaken: (n, chars) => ipcRenderer.send('far:wsTaken', n, chars),
+  wsClose: (n) => ipcRenderer.send('far:wsClose', n),
+  onWs: listen('far:ws'),
+});
+// This computer: web-api.js makes it window.ccs while the page works on this one (which one it is: renderer/app/machine.js).
+if (ownPage) contextBridge.exposeInMainWorld('ccsApp', {
   initial: () => ipcRenderer.invoke('ccs:initial'),
   setTheme: (mode, bg) => ipcRenderer.invoke('ccs:setTheme', mode, bg), // nativeTheme + the window background (bg: a preset's own)
   snapshot: () => ipcRenderer.invoke('ccs:snapshot'),
@@ -100,7 +114,7 @@ if (ownPage) contextBridge.exposeInMainWorld('ccs', {
   subagentThread: (dir, kind, ref, agentId) => ipcRenderer.invoke('ccs:subagentThread', dir, kind, ref, agentId),
   externalContinue: (dir, agent, id, text, opts) => ipcRenderer.invoke('ccs:externalContinue', dir, agent, id, text, opts),
   ptyOpen: (dir, kind, ref, size) => ipcRenderer.invoke('pty:open', dir, kind, ref, size),
-  ptyWrite: (id, d) => ipcRenderer.send('pty:write', id, d),
+  ptyWrite: (id, d, now) => ipcRenderer.send('pty:write', id, d, !!now),
   ptyWriteAck: (id, d, key, msg) => ipcRenderer.invoke('pty:writeAck', id, d, key, msg), // a message: confirmed
   ptyResize: (id, cols, rows) => ipcRenderer.send('pty:resize', id, cols, rows),
   ptyKill: (id) => ipcRenderer.send('pty:kill', id),
@@ -120,6 +134,7 @@ if (ownPage) contextBridge.exposeInMainWorld('ccs', {
   onPtyData: listen('pty:data'),
   onPtyExit: listen('pty:exit'),
   onPtyReset: listen('pty:reset'),
+  onPtyReady: listen('pty:ready'),
   // update badge
   updateStatus: () => ipcRenderer.invoke('ccs:updateStatus'),
   whatsNew: () => ipcRenderer.invoke('ccs:whatsNew'), // 176: What's new (CHANGELOG.md)
@@ -143,6 +158,13 @@ if (ownPage) contextBridge.exposeInMainWorld('ccs', {
   pairingInfo: () => ipcRenderer.invoke('ccs:pairingInfo'),
   serveAddresses: () => ipcRenderer.invoke('ccs:serveAddresses'), // addresses without a pairing code
   enableTailscaleServe: () => ipcRenderer.invoke('ccs:enableTailscaleServe'), // 115
+  // Settings → Computers (260, src/server/computers.js)
+  otherInboxes: (o) => ipcRenderer.invoke('ccs:otherInboxes', o),
+  computers: () => ipcRenderer.invoke('ccs:computers'),
+  computerStatus: (id) => ipcRenderer.invoke('ccs:computerStatus', id),
+  computerAdd: (link, name) => ipcRenderer.invoke('ccs:computerAdd', link, name),
+  computerRename: (id, name) => ipcRenderer.invoke('ccs:computerRename', id, name),
+  computerRemove: (id) => ipcRenderer.invoke('ccs:computerRemove', id),
   onShell: listen('ccs:shell'), // a page file changed on disk (main.js watches desktop/renderer)
   onChanged: (fn) => {
     const h = () => fn();
@@ -152,7 +174,16 @@ if (ownPage) contextBridge.exposeInMainWorld('ccs', {
   // Files / Changes panel (src/files.js): web UI → /api/<same name>, raw files → GET /files/raw
   listDir: (dir, rel) => ipcRenderer.invoke('ccs:listDir', dir, rel),
   listAllFiles: (dir) => ipcRenderer.invoke('ccs:listAllFiles', dir),
-  readFile: (dir, rel) => ipcRenderer.invoke('ccs:readFile', dir, rel),
+  searchFiles: (dir, q) => ipcRenderer.invoke('ccs:searchFiles', dir, q), // 261 e3: the Files panel's search
+  readFile: (dir, rel, opts) => ipcRenderer.invoke('ccs:readFile', dir, rel, opts),
+  writeFile: (dir, rel, text, opts) => ipcRenderer.invoke('ccs:writeFile', dir, rel, text, opts), // 231: the editor's Save
+  // 261 e2: tidying (src/files/ops.js); an upload into a folder: the bytes (web UI → POST /files/project)
+  newFile: (dir, rel, text, opts) => ipcRenderer.invoke('ccs:newFile', dir, rel, text, opts),
+  newFolder: (dir, rel) => ipcRenderer.invoke('ccs:newFolder', dir, rel),
+  moveEntry: (dir, from, to) => ipcRenderer.invoke('ccs:moveEntry', dir, from, to),
+  entryInfo: (dir, rel) => ipcRenderer.invoke('ccs:entryInfo', dir, rel),
+  deleteEntry: (dir, rel, opts) => ipcRenderer.invoke('ccs:deleteEntry', dir, rel, opts),
+  projectFileData: (dir, folder, name, bytes, opts) => ipcRenderer.invoke('ccs:projectFileData', dir, folder, name, bytes, opts),
   gitStatus: (dir) => ipcRenderer.invoke('ccs:gitStatus', dir),
   gitDiff: (dir, rel, opts) => ipcRenderer.invoke('ccs:gitDiff', dir, rel, opts),
   gitStage: (dir, rel) => ipcRenderer.invoke('ccs:gitStage', dir, rel),

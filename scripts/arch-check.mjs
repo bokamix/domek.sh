@@ -31,7 +31,7 @@ export const DEFAULT_MAX_LINES = 1200;
 export const LEGACY_SIZE_CAPS = Object.freeze({
   'bin/domek.js': 1750,
   'src/sessions/terminal.js': 1700,
-  'src/server/serve.js': 1550,
+  'src/server/serve.js': 1450,
   'desktop/renderer/dictation.js': 1400,
 });
 
@@ -74,6 +74,7 @@ export const ELECTRON_ONLY_KEYS = new Set([
   'setBadge',
   'setNotch',
   'setTheme',
+  'projectFileData',
   'startDaemon',
   'taskFileData',
   'termFileData',
@@ -87,8 +88,10 @@ export const WEB_ONLY_KEYS = new Set([
   'downloadFile',
   'fileUrl',
   'linkedUrl',
+  'machineState',
   'offline',
   'onConn',
+  'onMachine',
   'onOldServer',
   'pushLive',
   'reconnectNow',
@@ -496,7 +499,7 @@ export function extractWindowCcsKeys(root) {
             return {
               contextBridge: {
                 exposeInMainWorld: (name, obj) => {
-                  if (name === 'ccs') exposed = obj;
+                  if (name === 'ccs' || name === 'ccsApp') exposed = obj; // ccsApp: window.ccs of the main computer (260 e3)
                 },
               },
               ipcRenderer: { invoke: noop, send: noop, on: noop, removeListener: noop },

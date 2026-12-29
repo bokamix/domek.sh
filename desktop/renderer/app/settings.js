@@ -1,6 +1,7 @@
 // Modals, focus trapping, row keyboard navigation, and the Settings & Phone pairing dialogs.
 import { ctx } from './ctx.js';
-import { $, afterAnims, fill, h, I, IS_MAC, mark, toast } from './helpers.js';
+import { $, afterAnims, fill, h, I, inBrowser, IS_MAC, mark, toast } from './helpers.js';
+import { computersSec } from './computers.js';
 import { menuButtonKeydown, syncRoving, tabKeydown } from './a11y-keys.js';
 
 // ---------- modals ----------
@@ -439,10 +440,10 @@ export async function settingsDlg(initialTab = 'general') {
   const notifChk = h('input', {
     type: 'checkbox',
     class: 'notify-toggle',
-    checked: !!ux.notifyOn?.(!!ctx.state.web),
+    checked: !!ux.notifyOn?.(inBrowser()),
     onchange: async (e) => {
       const on = e.target.checked;
-      if (on && ctx.state.web) {
+      if (on && inBrowser()) {
         const perm = typeof Notification === 'undefined' ? 'unsupported' : await ux.requestNotifyPermission?.();
         if (perm !== 'granted') {
           e.target.checked = false;
@@ -464,7 +465,7 @@ export async function settingsDlg(initialTab = 'general') {
     },
   });
   const permNote =
-    ctx.state.web && typeof Notification !== 'undefined' && Notification.permission === 'denied'
+    inBrowser() && typeof Notification !== 'undefined' && Notification.permission === 'denied'
       ? h('div', { class: 'hint warn' }, 'Browser notifications are blocked in site settings.')
       : null;
   // 245: one place for every channel – the standard ones first (this device, Web Push, the notch), ntfy and Telegram
@@ -492,7 +493,7 @@ export async function settingsDlg(initialTab = 'general') {
     },
   });
   const notchSec =
-    !ctx.state.web && window.ccs.setNotch && IS_MAC
+    !inBrowser() && window.ccs.setNotch && IS_MAC
       ? h(
           'div',
           { class: 'settings-sec notch-settings' },
@@ -578,6 +579,7 @@ export async function settingsDlg(initialTab = 'general') {
     sessions: h('div', { class: 'set-pane' }, ctx.statusSettings(), window.ccs.sessionSettings ? sessionSettingsSec() : null),
     voice: window.zbDictation ? h('div', { class: 'set-pane' }, window.zbDictation.settingsSection(null, { inDialog: true })) : null,
     phone: h('div', { class: 'set-pane' }, ctx.phonePairingSec()),
+    computers: window.ccs.computers ? () => h('div', { class: 'set-pane' }, computersSec()) : null, // 260: made when picked – it asks every computer for its state
     diagnostics: window.zbDiag ? h('div', { class: 'set-pane' }, window.zbDiag.section()) : null,
   };
   const navItems = [
@@ -587,6 +589,7 @@ export async function settingsDlg(initialTab = 'general') {
     ['sessions', 'terminal', 'Sessions'],
     ...(panes.voice ? [['voice', 'mic', 'Voice']] : []),
     ['phone', 'external', 'Phone & Remote'],
+    ...(panes.computers ? [['computers', 'monitor', 'Computers']] : []),
     ...(panes.diagnostics ? [['diagnostics', 'info', 'Diagnostics']] : []),
   ];
   let curTabId = panes[initialTab] ? initialTab : 'general';
@@ -600,7 +603,7 @@ export async function settingsDlg(initialTab = 'general') {
       b.setAttribute('aria-selected', on ? 'true' : 'false');
     }
     syncRoving(nav);
-    fill(stage, panes[id]);
+    fill(stage, typeof panes[id] === 'function' ? panes[id]() : panes[id]);
   };
   for (const [id, ic, lbl] of navItems) {
     nav.append(h('button', { type: 'button', role: 'tab', class: 'set-nav-btn', 'data-stab': id, onclick: () => pickTab(id) }, I(ic, 15), h('span', {}, lbl)));

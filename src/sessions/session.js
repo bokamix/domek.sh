@@ -421,9 +421,11 @@ const finishing = new Set(); // entries this process is closing right now
  * Closes a session entry after its terminal ended: reads the transcript, drops an empty session (no user prompt),
  * otherwise fills the entry (first prompt, duration, exit code, tokens/cost when known), stores the transcript and
  * starts the summary. Idempotent – the entry is re-read, and an entry that is no longer "running" is left alone.
+ * ended: somebody ended it (End session = SIGHUP) – a success whatever the exit code: claude leaves with 129, and a
+ * login shell still starting it (ended right after it was woken) with 1 (259).
  * Resolves to the saved entry, or null when it was dropped / not found.
  */
-export async function finishSession(dir, runId, { exitCode = null, signal = null, finishedAt = new Date().toISOString(), interrupted = false, idle = false, output = null } = {}) {
+export async function finishSession(dir, runId, { exitCode = null, signal = null, finishedAt = new Date().toISOString(), interrupted = false, idle = false, ended = false, output = null } = {}) {
   if (finishing.has(runId)) return null;
   const file = runFile(dir, runId, 'json');
   const run = readRun(dir, runId);
@@ -479,7 +481,7 @@ export async function finishSession(dir, runId, { exitCode = null, signal = null
     if (interrupted) {
       run.status = 'interrupted';
       run.error = 'the app was closed while the session was open';
-    } else if (idle) run.status = 'success';
+    } else if (idle || ended) run.status = 'success';
     else if (exitCode && !signal) {
       run.status = 'error';
       run.error = `${adapterOf(run).bin} exited with code ${exitCode}`;

@@ -486,32 +486,7 @@ body.web .side-brand { padding-left: 18px; -webkit-app-region: no-drag; }
 @media (hover: hover) { .rp-resize:hover { background: linear-gradient(90deg, transparent 3px, var(--live) 3px, var(--live) 5px, transparent 5px); outline: none; } }
 body.rp-dragging { cursor: col-resize; user-select: none; }
 body.rp-dragging #panes > :not(#rpanel) { pointer-events: none; } /* the terminal's iframe-like canvas must not eat the drag */
-.rp-head { display: flex; align-items: center; gap: 6px; padding: 8px 8px 6px 10px; }
-.rp-tabs { min-width: 0; }
-.rp-tabs button { display: inline-flex; align-items: center; gap: 4px; padding: 3px 7px; }
-.rp-count { min-width: 16px; padding: 0 4px; border-radius: 8px; background: var(--hover); color: var(--text); font-size: 11px; line-height: 15px; text-align: center; font-weight: 600; }
-.rp-head .x { font-size: 16px; flex: none; padding: 0 2px; }
-.rp-head { padding-right: 10px; gap: 4px; }
-.rp-sub { display: flex; align-items: baseline; gap: 8px; padding: 0 12px 8px; border-bottom: 1px solid var(--border); font-size: 12px; min-width: 0; }
-.rp-proj { font-weight: 600; flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rp-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.rp-body { flex: 1; min-height: 0; overflow: auto; padding: 6px 0 24px; }
-.rp-none { padding: 16px 14px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
-.rp-foot { padding: 14px 14px 0; }
-/* the tree */
-.ftree { font-size: 13px; }
-.ft-row { --d: 0; display: flex; align-items: center; gap: 5px; height: 26px; padding: 0 6px 0 calc(8px + var(--d) * 14px); cursor: pointer; white-space: nowrap; border-radius: 0; outline: none; }
-.ft-row:focus-visible { background: var(--hover); }
-@media (hover: hover) { .ft-row:hover { background: var(--hover); } }
-.ft-row:focus-visible { outline: 2px solid var(--live); outline-offset: -2px; } /* 225: a full ring, not a bar on the left */
 ::placeholder { color: var(--faint); opacity: 1; } /* 225: the browser grey was 4.3:1 */
-.ft-note { cursor: default; font-size: 12px; padding-left: calc(27px + var(--d) * 14px); }
-@media (hover: hover) { .ft-note:hover { background: none; } }
-.ft-name { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.ft-hidden .ft-name, .ft-hidden .fic { opacity: 0.55; }
-.ft-dead { cursor: default; }
-.ft-dead .ft-name { color: var(--faint); text-decoration: line-through; text-decoration-color: var(--faint); }
-.ft-tag { flex: none; font-size: 11px; color: var(--faint); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; line-height: 14px; }
 .ft-chev { flex: none; width: 10px; height: 10px; display: inline-grid; place-items: center; }
 .ft-chev:not(.none)::before { content: ''; width: 5px; height: 5px; border-right: 1.5px solid var(--dim); border-bottom: 1.5px solid var(--dim); transform: rotate(-45deg); transition: transform var(--dur-fast) var(--ease-out); }
 .ft-chev.open::before { transform: rotate(45deg) translate(-1px, -1px); }
@@ -526,39 +501,6 @@ body.rp-dragging #panes > :not(#rpanel) { pointer-events: none; } /* the termina
 .fic-img { border-color: var(--ok); } .fic-img::after { color: var(--ok); }
 .fic-pdf { border-color: var(--err); } .fic-pdf::after { color: var(--err); }
 .fic-link { border-style: dashed; }
-.ft-git { flex: none; width: 16px; text-align: center; font: 600 11px/1 var(--mono); }
-.ft-gdot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--warn); margin: 0 5px; opacity: 0.8; }
-.g-m .ft-git, .g-m.ft-file .ft-name { color: var(--warn); }
-.g-a .ft-git, .g-n .ft-git, .g-n.ft-file .ft-name, .g-a.ft-file .ft-name { color: var(--ok); } /* added, untracked */
-.g-d .ft-git, .g-d .ch-name, .g-x .ft-git, .g-x.ft-file .ft-name { color: var(--err); } /* deleted, conflict */
-.g-r .ft-git, .g-r.ft-file .ft-name { color: var(--info); }
-.ft-more { flex: none; visibility: hidden; width: 22px; height: 20px; border: 0; border-radius: 5px; background: none; color: var(--dim); cursor: pointer; font-size: 13px; line-height: 1; padding: 0; }
-.ft-row:focus-within .ft-more { visibility: visible; }
-@media (hover: hover) { .ft-row:hover .ft-more { visibility: visible; } }
-@media (hover: hover) { .ft-more:hover { background: var(--sel); color: var(--text); } }
-/* Changes */
-.ch-branch { display: flex; align-items: center; gap: 6px; padding: 6px 12px 10px; font-size: 13px; min-width: 0; }
-.ch-br-ic { color: var(--dim); }
-.ch-br-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ch-up { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; min-width: 0; }
-.ch-ab { flex: none; font: 600 11px var(--mono); color: var(--info); border: 1px solid var(--border); border-radius: 5px; padding: 1px 5px; }
-.ch-group { margin-bottom: 8px; }
-.ch-gtitle { padding: 4px 12px; font-size: 11px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; color: var(--dim); }
-.ch-row { display: flex; align-items: center; gap: 7px; height: 26px; padding: 0 10px 0 12px; cursor: pointer; font-size: 13px; white-space: nowrap; min-width: 0; outline: none; }
-.ch-row:focus-visible { background: var(--hover); }
-@media (hover: hover) { .ch-row:hover { background: var(--hover); } }
-.ch-name { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
-.ch-dir { color: var(--faint); font-size: 12px; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-/* Automations */
-.rp-auto { margin: 4px 8px 8px; padding: 9px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); }
-.rp-auto.off { opacity: 0.65; }
-.rp-auto-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
-.rp-auto-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
-.rp-auto-dot.on { background: var(--ok); }
-.rp-auto-name { border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; padding: 0; cursor: pointer; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-@media (hover: hover) { .rp-auto-name:hover { text-decoration: underline; } }
-.rp-auto-meta { margin: 3px 0 6px 14px; }
-.rp-auto .mini-hist { margin-left: 14px; }
 /* the menu of a file (right click / ⋯) */
 .ctx-menu { position: fixed; z-index: 95; min-width: 180px; padding: 4px; background: var(--panel2); border: 1px solid var(--border); border-radius: 9px; box-shadow: 0 10px 30px rgb(0 0 0 / calc(0.45 * var(--sh))); display: flex; flex-direction: column; }
 .ctx-menu button { text-align: left; border: 0; background: none; color: var(--text); font: inherit; font-size: 13px; padding: 6px 10px; border-radius: 6px; cursor: pointer; }

@@ -11,6 +11,13 @@ import { homeDir, privateDir, updateGlobalConfig, withFileLock } from '../core/r
 export const SESSION_MAX_AGE_S = 30 * 24 * 3600; // 30 days
 export const PAIR_TTL_MS = 10 * 60 * 1000; // 10 minutes, single-use
 const MAX_SESSIONS = 30;
+/**
+ * 260: another domek.sh (the "main" computer that lists this one under Settings → Computers) signs in with this
+ * User-Agent – src/server/computers.js. Only such a session may be extended (renewSession): nobody opens that
+ * connection by hand, so its 30 days would run out unnoticed. Phones and browsers keep their fixed 30 days.
+ */
+export const COMPUTER_UA = 'domek.sh-computer/';
+export const isComputerSession = (s) => String(s?.ua || '').startsWith(COMPUTER_UA);
 const MAX_PAIR_CODES = 20;
 
 export const sessionsFile = () => path.join(homeDir(), 'serve-sessions.json');
@@ -83,7 +90,11 @@ export function createSession({ ua = '', remote = false, now = Date.now(), maxAg
   };
   mutateStore(now, (store) => {
     store.sessions.push(entry);
-    if (store.sessions.length > MAX_SESSIONS) store.sessions = store.sessions.slice(-MAX_SESSIONS);
+    // the oldest go first, but not a main computer's (260): it is always among the oldest and would drop out silently
+    while (store.sessions.length > MAX_SESSIONS) {
+      const i = store.sessions.findIndex((s) => !isComputerSession(s));
+      store.sessions.splice(Math.max(i, 0), 1);
+    }
     return { write: true };
   });
   return { id, token, remote: entry.remote, createdAt, expiresAt };
@@ -115,6 +126,24 @@ export function verifySession(rawToken, { now = Date.now(), touch = true } = {})
     }
   }
   return { id: hit.id, remote: !!hit.remote, ua: hit.ua || null, createdAt: hit.createdAt, expiresAt: hit.expiresAt };
+}
+
+/**
+ * 260: a main computer's session valid for another 30 days – the same secret, so a lost answer breaks nothing. Looked up
+ * again under the lock: a session revoked meanwhile (revoke, rotate-token) or expired never comes back.
+ * → { id, expiresAt } | { error: 'gone' | 'not-a-computer' }
+ */
+export function renewSession(rawToken, { now = Date.now(), maxAgeSeconds = SESSION_MAX_AGE_S } = {}) {
+  if (typeof rawToken !== 'string' || !rawToken.startsWith('zbs_')) return { error: 'gone' };
+  const want = sha256(rawToken);
+  return mutateStore(now, (store) => {
+    const cur = store.sessions.find((s) => hexEqual(s.hash, want));
+    if (!cur) return { write: false, result: { error: 'gone' } };
+    if (!isComputerSession(cur)) return { write: false, result: { error: 'not-a-computer' } };
+    cur.expiresAt = new Date(now + maxAgeSeconds * 1000).toISOString();
+    cur.lastSeenAt = new Date(now).toISOString();
+    return { write: true, result: { id: cur.id, expiresAt: cur.expiresAt } };
+  });
 }
 
 /** Active paired devices (public metadata only – never hashes or tokens). */
@@ -167,6 +196,12 @@ export function createPairCode({ now = Date.now(), ttlMs = PAIR_TTL_MS } = {}) {
     return { write: true };
   });
   return { code, expiresAt };
+}
+
+/** 260: is this pending code one of ours? (nothing is consumed) – a link pasted on the very computer that made it. */
+export function isOwnPairCode(code, { now = Date.now() } = {}) {
+  const want = sha256(code);
+  return readStore(now).pairCodes.some((c) => hexEqual(c.hash, want));
 }
 
 /** Consumes a single-use pairing code (returns true once, then deletes it). */

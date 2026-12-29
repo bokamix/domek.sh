@@ -1,5 +1,6 @@
 // Automation cards, automation tab view, session/run detail panel, run results, and history entry actions.
 import { ctx } from './ctx.js';
+import { REASON_TXT } from './panel-model.js';
 import { $, I, OUT, TRIGGER, act, cost, dur, errBlock, errShort, fill, h, kbRow, loadError, outInfo, runDur, skel, stateMark, toast, withSig } from './helpers.js';
 
 // ---------- 069 I: the automation card – status line, history bar, legend ----------
@@ -18,7 +19,6 @@ const HIST_CELL = {
   checking: ['●', 'Checking the result', 'run'],
   waiting: ['?', 'Waiting for you', 'wait'],
 };
-const REASON_TXT = { timeout: 'time limit', interrupted: 'interrupted', start: 'did not start', verify: 'the check found it not done', 'missing-output': 'a required output is missing', error: 'error' };
 const histCell = (e) => HIST_CELL[e.state === 'done' && e.notes ? 'notes' : e.state] || HIST_CELL.missed;
 /** "When" in words: a one-time automation as "once · tue 08.12 10:00" / "once · done" (P3-2). */
 export function whenLabel(s) {

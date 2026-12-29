@@ -90,10 +90,6 @@ a { color: var(--accent-text); }
 .stat-pop .chip.muted { color: var(--dim); }
 .chip { border: 0; background: var(--s3); }
 .chip.accent { border: 0; color: var(--accent-text); background: color-mix(in srgb, var(--accent) 14%, transparent); }
-.rp-head { overflow: hidden; gap: 2px; }
-.rp-tabs { flex: 0 1 auto; }
-.rp-tabs button { padding: 3px 7px; }
-.rp-head .x, .rp-head .rp-refresh { padding: 3px; flex: none; }
 .upd-pop, .ctx-menu { background: var(--raised); border-color: var(--border); border-radius: var(--r2); }
 
 /* ---- buttons: secondary (default) · primary · ghost · danger ---- */
@@ -191,9 +187,7 @@ code { background: var(--s3); }
 .inbox-item.type-missing { box-shadow: inset 3px 0 0 var(--err); }
 .out-tile, .ftile, .pin-row, .att-item, .att-chip { border-color: transparent; background: var(--s3); }
 .waiting-answer { border: 0; background: color-mix(in srgb, var(--waiting) 8%, transparent); box-shadow: inset 3px 0 0 var(--waiting); }
-.rp-auto { border: 0; background: var(--panel); }
 #rpanel { border-left: 1px solid var(--row-line); }
-.rp-sub { border-bottom: 1px solid var(--row-line); }
 .codeview, .diffview { border-color: var(--border); background: var(--code-bg); border-radius: var(--r2); }
 .codeview .cv-gut { background: var(--code-bg); border-right-color: var(--border); }
 .fv-card { border: 0; background: var(--panel); border-radius: var(--r3); }
@@ -457,18 +451,7 @@ h1 { font-size: var(--fs-xl); font-weight: 650; letter-spacing: -0.01em; }
     padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
     touch-action: pan-y;
   }
-  .rp-resize, .rp-head .x { display: none; }
-  .rp-head { padding: 4px 8px 6px 2px; background: var(--side); }
-  .rp-sub { background: var(--side); padding: 0 14px 8px; }
-  .rp-tabs { flex: 1 1 auto; }
-  .rp-tabs button { flex: 1; justify-content: center; padding: 9px 6px; font-size: 14px; }
-  .rp-refresh { min-width: 40px; min-height: 40px; }
-  .ftree, .ch-row { font-size: 16px; }
-  .ft-row, .ch-row { height: 46px; padding-right: 10px; }
-  .ft-row { padding-left: calc(10px + var(--d) * 16px); gap: 8px; }
-  .ft-note { height: 40px; }
-  .ft-more { visibility: visible; width: 40px; height: 40px; font-size: 16px; }
-  .ft-git { font-size: 13px; }
+  .rp-resize { display: none; }
   .ctx-menu button { padding: 12px 14px; font-size: 16px; }
   #fview {
     position: fixed;

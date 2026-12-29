@@ -44,9 +44,9 @@ export function briefList(o = {}) {
     const { text, pending } = rowText(it);
     const s = it.stale;
     const p = it.ping;
-    const age = ageWords(Date.now() - it.since);
+    const age = it.since ? ageWords(Date.now() - it.since) : '';
     const det = o.detail?.(it) || null;
-    const sig = JSON.stringify([text, pending, age, p?.replies, p?.freeText, p?.id, s?.summary?.reply, s?.summary?.recommendation, s?.canReply, s?.kind, bf.busy.has(it.key), offline(), st.confirm === it.key, st.replyOpen.has(it.key), PHONE.matches, st.moreOpen.has(it.key), det?.sig ?? null, !!it.gone]);
+    const sig = JSON.stringify([text, pending, age, p?.replies, p?.freeText, p?.id, s?.summary?.reply, s?.summary?.recommendation, s?.canReply, s?.kind, bf.busy.has(it.key), offline(), st.confirm === it.key, st.replyOpen.has(it.key), PHONE.matches, st.moreOpen.has(it.key), det?.sig ?? null, !!it.gone, it.far?.computer]);
     const typing = old?.node.isConnected && document.activeElement?.matches?.('.ap-own-in') && old.node.contains(document.activeElement) && !bf.busy.has(it.key) && !it.gone;
     if (old && (old.sig === sig || typing)) return old.node;
     const node = buildRow(it, text, pending, age, det);
@@ -105,7 +105,7 @@ export function briefList(o = {}) {
         'div',
         { class: 'bf-body' },
         // "landing-page stoi na pytaniu…" reads on; a summary that is a sentence of its own ("Agent …") gets a dash
-        h('p', { class: 'bf-text' }, h('b', {}, it.project || p?.agentName || 'Session'), /^\p{Lu}/u.test(line) ? ' – ' : ' ', h('span', { class: 'bf-sum', title: line !== text ? text : null }, endDot(line)), ageTxt ? h('span', { class: 'bf-age' }, ` ${ageTxt}`) : null, pending ? h('span', { class: 'bf-age bf-pend' }, ' Summary on its way.') : null, bf.busy.has(it.key) && !off ? h('span', { class: 'bf-age' }, ' Sending…') : null, it.gone ? h('span', { class: 'bf-age' }, ' No longer on the list.') : null, ...(phoneActs ? [] : [' ', h('span', { class: 'bf-acts' }, join(acts))])),
+        h('p', { class: 'bf-text' }, h('b', {}, it.project || p?.agentName || 'Session'), it.far ? h('span', { class: 'bf-mach' }, it.far.computer) : null, /^\p{Lu}/u.test(line) ? ' – ' : ' ', h('span', { class: 'bf-sum', title: line !== text ? text : null }, endDot(line)), ageTxt ? h('span', { class: 'bf-age' }, ` ${ageTxt}`) : null, pending ? h('span', { class: 'bf-age bf-pend' }, ' Summary on its way.') : null, bf.busy.has(it.key) && !off ? h('span', { class: 'bf-age' }, ' Sending…') : null, it.gone ? h('span', { class: 'bf-age' }, ' No longer on the list.') : null, ...(phoneActs ? [] : [' ', h('span', { class: 'bf-acts' }, join(acts))])),
         det ? det.node() : null,
         ...(phoneActs || [more.length ? h('div', { class: 'bf-more' }, join(more)) : null]),
         field,

@@ -127,7 +127,8 @@ test('usageView: reads ~/.domek/history, memoised, a changed file read again, ol
   const runs = path.join(proj, '.domek', 'runs');
   fs.mkdirSync(runs, { recursive: true });
   const now = new Date();
-  const at = new Date(now.getTime() - 60_000).toISOString();
+  // a minute ago, but still today when the test runs right after midnight
+  const at = new Date(Math.max(now.getTime() - 60_000, new Date(now).setHours(0, 0, 0, 0))).toISOString();
   // an older Claude run: no tokens in the entry, its stream has them
   fs.writeFileSync(path.join(runs, 'old1.jsonl'), JSON.stringify({ type: 'system', subtype: 'init' }) + '\n' + JSON.stringify({ type: 'result', subtype: 'success', total_cost_usd: 0.3, usage: { input_tokens: 1, output_tokens: 2, cache_read_input_tokens: 9 } }) + '\n');
   fs.writeFileSync(path.join(hist, 'old1.json'), JSON.stringify({ project: proj, agent: 'claude', billing: sub, costUsd: 0.3, status: 'success', startedAt: at, finishedAt: at }));

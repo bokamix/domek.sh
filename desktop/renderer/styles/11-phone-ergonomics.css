@@ -14,8 +14,8 @@
   .conv-head .head-more { min-width: 44px; }
   /* Copy under a message: 19 px tall, 11.5 px text */
   .msg-copy { min-height: 32px; padding-inline: 10px; font-size: 13px; }
-  /* segmented controls (Files · Changes · Automations, Preview · Source, Settings' Auto · Dark · Light …) */
-  .rp-tabs button, #fview .seg button, .dialog .seg button { min-height: 40px; }
+  /* segmented controls (Preview · Source, Settings' Auto · Dark · Light …) */
+  #fview .seg button, .dialog .seg button { min-height: 40px; }
   .set-nav-btn { min-height: 44px; }
   .tl-chip { min-height: 40px; }
   /* small things that cannot grow without moving the layout get a bigger invisible hit area around them */
@@ -182,10 +182,9 @@
    Nothing moves or changes colour; only where taps land. Controls whose neighbour is closer than 22 px (a chevron
    next to its project, ‹ n/m ›, Edit · Run now) are left as they are – they need a layout decision (235-raport.md). ---- */
 @media (max-width: 600px) {
-  #addFolder, #rescan, .ft-more, .md-copy, .msg-copy { position: relative; }
+  #addFolder, #rescan, .md-copy, .msg-copy { position: relative; }
   /* z-index: over the next row, which is painted later and would take the overlap */
   #addFolder::after, #rescan::after { content: ''; position: absolute; inset: -4px 0; z-index: 1; }
-  .ft-more::after { content: ''; position: absolute; inset: -3px; }
   .md-copy::after { content: ''; position: absolute; inset: -14px 0; z-index: 1; }
   .msg-copy::after { content: ''; position: absolute; inset: -7px 0; }
   #projToggle::after { inset: -13px -8px; z-index: 1; }

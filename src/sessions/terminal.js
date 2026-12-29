@@ -42,6 +42,7 @@ export function branchInfo(run, sessionId, agent = 'claude') {
 }
 import { ROOT, START_GRACE_MS, terminalIdleMs } from './pty-support.js';
 import { syncLiveSession } from './live-session.js';
+import { createStartGate, pasteModeAfter } from './start-gate.js';
 import { createPrReview } from './pr-review.js';
 import { ASSISTANT_KINDS, assistantHost, assistantPlan } from './assistant-term.js';
 import { assistantRaw, isAssistantDir } from './assistant-env.js';
@@ -105,7 +106,7 @@ export function trimOutput(s, max = BUFFER_MAX) {
 export const DEFAULT_MAX_PTYS = 24;
 export const DEFAULT_MAX_TRACKED_PTYS = 64;
 
-export function createTerminals(pty, { track = null, idleMs = terminalIdleMs, startGraceMs = START_GRACE_MS, hermesLook = (info) => hermesSessionMessages(info, 0), bgLook = (info) => adapterOf('claude').live.bg?.(info) ?? null, bgLookMs = BG_LOOK_MS, pollMs = inboxPollMs, maxSessions = null, redrawMs = REDRAW_MS, asksModel = undefined } = {}) {
+export function createTerminals(pty, { track = null, idleMs = terminalIdleMs, startGraceMs = START_GRACE_MS, hermesLook = (info) => hermesSessionMessages(info, 0), bgLook = (info) => adapterOf('claude').live.bg?.(info) ?? null, bgLookMs = BG_LOOK_MS, pollMs = inboxPollMs, maxSessions = null, redrawMs = REDRAW_MS, asksModel = undefined, startTimes = {}, startProbe = null } = {}) {
   const sessions = new Map(); // id -> session
   // 237 e1b: the small model behind the heuristic (false = none; tests inject their own)
   const asksM = asksModel === false ? null : asksModel || createAsksModel();
@@ -394,6 +395,7 @@ export function createTerminals(pty, { track = null, idleMs = terminalIdleMs, st
     delete env.ELECTRON_RUN_AS_NODE;
     Object.assign(env, launchEnv(s.meta?.dir, s.info.agent)); // 223
     const { file, args } = spec.exec || data.shellLaunch(spec.argv);
+    Object.assign(s, { launched: file, viaShell: spec.exec ? null : file, pasteMode: false, outAt: 0 });
     let proc;
     try {
       proc = pty.spawn(file, args, { name: 'xterm-256color', cols, rows, cwd: spec.cwd, env });
@@ -413,6 +415,7 @@ export function createTerminals(pty, { track = null, idleMs = terminalIdleMs, st
       s.outAt = Date.now();
       s.unanswered = false; // it answered the input (a flag, not times – both can fall in the same ms)
       push(s, d);
+      s.pasteMode = pasteModeAfter(s.pasteMode, s.buf.slice(-(d.length + 16)));
       broadcast(s, 'pty:data', s.id, d);
     });
     proc.onExit(({ exitCode, signal }) => {
@@ -439,7 +442,7 @@ export function createTerminals(pty, { track = null, idleMs = terminalIdleMs, st
     const startLimit = Math.max(limit, Number(startGraceMs) || 0);
     s.idleTimer = setInterval(() => {
       if (s.holdWhileViewed && s.viewers.size) s.heldAt = Date.now(); // counts from the moment the last viewer left
-      else if (s.waking || s.queue.length) s.heldAt = Date.now(); // woken for input that is not typed in yet
+      else if ((s.waking && !s.fresh) || s.queue.length) s.heldAt = Date.now(); // woken for input that is not typed in yet
       // a session on screen (its tab on top, the page visible – watch beats) never sleeps: it would wake right away
       else if (s.respawn && Date.now() - (s.beatAt || 0) < WATCH_GAP_MS) s.heldAt = Date.now();
       // input the process has not answered with any output yet (a message typed in, a busy machine) is not
@@ -462,7 +465,7 @@ export function createTerminals(pty, { track = null, idleMs = terminalIdleMs, st
   /** A real end: the session leaves the list, its host closes the history entry, the pages hear "pty:exit". */
   function endSession(s, { exitCode = null, signal = null, idle = false } = {}) {
     if (s.ended) return;
-    const why = s.endNote || (s.waking || s.sleeping ? 'the session did not wake up' : null);
+    const why = s.endNote || ((s.waking && !s.fresh) || s.sleeping ? 'the session did not wake up' : null);
     syncClaude(s); // the history entry gets every conversation before its hook files are removed (179)
     s.ended = true;
     s.sleeping = false;
@@ -474,7 +477,8 @@ export function createTerminals(pty, { track = null, idleMs = terminalIdleMs, st
     track?.ended(s.id, s.info, why);
     pollAll();
     try {
-      s.onExit?.({ exitCode, signal, idle, output: trimOutput(s.buf) });
+      // ended: asked for (End session) – whatever code the process or its shell leaves with is not an error (259)
+      s.onExit?.({ exitCode, signal, idle, ended: !!s.endReq, output: trimOutput(s.buf) });
     } catch {}
     broadcast(s, 'pty:exit', s.id, { exitCode, signal, idle, idleMinutes: idle && s.idleLimit ? Math.round(s.idleLimit / 60_000) : null });
     s.viewers.clear();
@@ -514,7 +518,7 @@ export function createTerminals(pty, { track = null, idleMs = terminalIdleMs, st
       sessions.delete(id);
       throw e;
     }
-    if (spec.holdInput) whenReady(s);
+    if (spec.holdInput) gate.hold(s, { fresh: true });
     return { id, pid: s.proc.pid };
   }
 
@@ -680,7 +684,7 @@ export function createTerminals(pty, { track = null, idleMs = terminalIdleMs, st
       stopProc(s);
       return false;
     }
-    whenReady(s);
+    gate.hold(s);
     return true;
   }
 
@@ -697,45 +701,15 @@ export function createTerminals(pty, { track = null, idleMs = terminalIdleMs, st
     return !!s.trust;
   }
 
-  /** A started process is not ready for input yet: what comes is kept (s.waking) and typed in once it went quiet. */
-  function whenReady(s) {
-    s.waking = true;
-    const t0 = Date.now();
-    const quietMs = s.info.agent === 'shell' ? 300 : 1200;
-    clearInterval(s.readyTick);
-    s.readyTick = setInterval(() => {
-      if (s.ended || !s.proc) return clearInterval(s.readyTick);
-      let up = false;
-      try {
-        up = !!watcherOf(s)?.ready(s.info);
-      } catch {}
-      const quiet = s.outAt ? Date.now() - s.outAt : 0;
-      if (trustOpen(s)) return; // a kept message's Enter would answer it
-      if ((s.outAt && quiet >= (up ? 500 : quietMs)) || Date.now() - t0 > 20_000) {
-        clearInterval(s.readyTick);
-        s.waking = false;
-        flush(s);
-      }
-    }, 150);
-    s.readyTick.unref?.();
-  }
-
   /** 223: input went in with no trust question open – text about trust on the screen from now on is the conversation. */
   const took = (s) => {
     if (s.info.agent !== 'claude' && s.outAt) s.saidAt = Date.now(); // (claude: its prompt hook says it)
     s.info.codexUnused = false;
   };
-  /** The input kept while it slept / woke: Enter and pastes stay writes of their own (TUIs take text + \r as a paste). */
-  function flush(s) {
-    const keys = [];
-    for (const k of s.queue.splice(0)) {
-      const alone = (x) => x === '\r' || x.startsWith('\x1b[200~') || x.startsWith('\x1b');
-      if (keys.length && !alone(k) && !alone(keys.at(-1))) keys[keys.length - 1] += k;
-      else keys.push(k);
-    }
-    if (keys.length) sendKeys(s, keys, 120), took(s);
-    track?.flushed(s.id);
-  }
+  // a turn began or ended in this very process (claude's hooks), or Hermes made its session: it reads its input
+  const tookTurn = (s) => !!watcherOf(s)?.ready(s.info) || (s.info.agent === 'claude' && !!s.info.approvals && [readPrompt, readTurn].some((f) => Date.parse(f(s.info.approvals)?.at || '') >= s.info.startedAt));
+  // 263: a started process gets its input once it reads it (start-gate.js) – a new session and one that wakes alike
+  const gate = createStartGate({ broadcast, trustOpen, up: tookTurn, sendKeys, took, flushed: (s) => track?.flushed(s.id), times: startTimes, ...(startProbe ? { probe: startProbe } : {}) });
 
   /** Input for a session: written now, or kept until it is awake (and it is woken). false: it ended instead of waking. */
   function input(s, keys) {
@@ -788,7 +762,7 @@ export function createTerminals(pty, { track = null, idleMs = terminalIdleMs, st
       s.wakeTimer = setTimeout(() => wake(id), WAKE_DELAY_MS);
       s.wakeTimer.unref?.();
     }
-    return { buffer: partial ? s.buf.slice(f - start) : s.buf, reset: !partial, total: s.total, ...s.meta, ...(s.sleeping ? { sleeping: true } : {}), id };
+    return { buffer: partial ? s.buf.slice(f - start) : s.buf, reset: !partial, total: s.total, ...s.meta, ...(s.sleeping ? { sleeping: true } : {}), start: gate.view(s), id };
   }
 
   /** The viewer goes away (page closed, hidden panel): the PTY keeps running. Without id: from every session. */
@@ -805,7 +779,8 @@ export function createTerminals(pty, { track = null, idleMs = terminalIdleMs, st
 
   // Several viewers of one PTY (036: a Mac terminal and a phone): the size is the one of the viewer that typed last
   // (or resized last) – who is typing sees a correct screen; the other one sees it re-wrapped until it types.
-  function write(id, d, viewer = null) {
+  // now (263): typed in the terminal itself while its program starts and shows something – in at once, before what is kept
+  function write(id, d, viewer = null, { now = false, msg = false } = {}) {
     const s = sessions.get(id);
     if (!s || s.ended) return false; // 146: a confirmed write (Messages) hears it went nowhere
     // 197: xterm's focus reports (a tab shown / hidden / closed) go to the agent and nothing else: no activity, no
@@ -831,8 +806,9 @@ export function createTerminals(pty, { track = null, idleMs = terminalIdleMs, st
     // asleep / waking – kept and written once the agent is up again
     const str = String(d);
     const trust = trustOpen(s);
-    if (trust && /[\r\n]/.test(str)) s.procFrom = s.total; // 223: answered – only what comes now says it is asked again
-    if (s.proc && s.waking && !s.sleepReq && ((str.startsWith('\x1b') && !str.startsWith('\x1b[200~')) || trust)) return void s.proc.write(str);
+    if (s.waking && !msg && s.gate?.shown === 'asks') now = true; // a key answers the question on its screen; a message waits
+    if ((trust || (now && s.waking)) && /[\r\n]/.test(str)) s.procFrom = s.total; // 223: answered – only what comes now says it is asked again
+    if (s.proc && s.waking && !s.sleepReq && ((str.startsWith('\x1b') && !str.startsWith('\x1b[200~')) || trust || now)) return void s.proc.write(str);
     if (!s.proc || s.sleeping || s.waking || s.sleepReq) {
       s.queue.push(str);
       if (!s.sleepReq) wake(id);
@@ -996,7 +972,7 @@ export function createTerminals(pty, { track = null, idleMs = terminalIdleMs, st
     const went = input(s, replyWrites(t)); // asleep → woken, sent once it is up
     if (!went || s.endReq) return { ok: false, gone: true, error: s.endNote || 'this session has ended' };
     s.repliedAt = Date.now();
-    return { ok: true, ...(s.waking || went === 'queued' ? { woken: true } : {}) };
+    return { ok: true, ...(s.waking || went === 'queued' ? { kept: true, ...(s.fresh ? {} : { woken: true }) } : {}) };
   }
 
   /** keys to a session one write at a time, `gap` ms apart (Enter separate: TUIs take text + \r as a paste). */
@@ -1168,13 +1144,13 @@ export function createTermHost(pty, hub, opts = {}) {
       // this very entry – never a --settings file named by the entry
       const approvals = a.approvals && readTerminalMeta(a.approvals)?.runId === run.id ? a.approvals : null;
       const hooks = sleepHooks(dir, run.id, () => id, { approvals, settings: approvals ? a.settings || null : null, via: a.via || null });
-      const onExit = ({ exitCode, signal, idle, output }) => {
+      const onExit = ({ exitCode, signal, idle, ended, output }) => {
         if (approvals) {
           cancelPending(approvals);
           removeApprovals(approvals);
         }
         data
-          .finishSession(dir, run.id, { exitCode, signal, idle, output })
+          .finishSession(dir, run.id, { exitCode, signal, idle, ended, output })
           .catch(() => {})
           .finally(() => hub.onChange?.());
       };
@@ -1290,7 +1266,8 @@ export function createTermHost(pty, hub, opts = {}) {
         if (extra.first.title) plan.title = extra.first.title;
         if (isAgentId(plan.agent)) plan.argv.push(...adapterOf(plan.agent).live.firstPromptArgs(extra.first.prompt));
       }
-      const spec = plan ? { kind, cwd: plan.cwd, argv: plan.argv, exec: plan.exec || null, title: plan.title, sessionId: plan.run.sessionId, sessionIds: plan.run.sessionIds || null, sessionSources: plan.run.sessionSources || null, branch: branchInfo(plan.run, plan.run.sessionId, plan.agent), agent: plan.agent, holdWhileViewed: !!extra.hold, logPath: plan.logPath || null, holdInput: asst && !extra.first } : data.sessionSpec(hub, dir, kind, ref);
+      const spec = plan ? { kind, cwd: plan.cwd, argv: plan.argv, exec: plan.exec || null, title: plan.title, sessionId: plan.run.sessionId, sessionIds: plan.run.sessionIds || null, sessionSources: plan.run.sessionSources || null, branch: branchInfo(plan.run, plan.run.sessionId, plan.agent), agent: plan.agent, holdWhileViewed: !!extra.hold, logPath: plan.logPath || null } : data.sessionSpec(hub, dir, kind, ref);
+      spec.holdInput = extra.via !== 'cli'; // 263 (`domek claude`: a terminal of the Mac, its keys go straight in)
       const runId = plan ? plan.run.id : kind === 'resume' ? ref : null;
       // one engine per session – the same session open here already: that terminal, not a second claude;
       // live in a terminal of another process, or a chat answering on it: refused
@@ -1319,13 +1296,13 @@ export function createTermHost(pty, hub, opts = {}) {
         removeApprovals(spec.approvals);
       };
       let entry = null;
-      const onExit = ({ exitCode, signal, idle, output }) => {
+      const onExit = ({ exitCode, signal, idle, ended, output }) => {
         endApprovals();
         if (!plan || !entry) return;
         const id = entry.id;
         entry = null;
         data
-          .finishSession(dir, id, { exitCode, signal, idle, output })
+          .finishSession(dir, id, { exitCode, signal, idle, ended, output })
           .catch(() => {})
           .finally(() => hub.onChange?.());
       };
@@ -1448,34 +1425,9 @@ export function createTermHost(pty, hub, opts = {}) {
     return r;
   }
 
-  /**
-   * Hermes takes no first prompt as an argument that keeps it interactive: the prompt is typed in like Send in Messages
-   * once its TUI is up – its session is known (breadcrumb, 043) or it printed something and went quiet for a moment.
-   */
-  function typeWhenReady(id, text, { quietMs = 1500, maxMs = 30_000 } = {}) {
-    const t0 = Date.now();
-    let seen = 0;
-    let quietSince = 0;
-    const tick = setInterval(() => {
-      const info = terms.info(id);
-      const m = terms.list().find((x) => x.id === id);
-      if (!info || !m) return clearInterval(tick);
-      const out = m.lastAt || 0;
-      if (out !== seen) {
-        seen = out;
-        quietSince = Date.now();
-      }
-      let up = false;
-      try {
-        up = !!liveHermesSession(info);
-      } catch {}
-      const quietFor = quietSince && m.lastAt > m.startedAt ? Date.now() - quietSince : 0;
-      if ((up && quietFor >= 500) || quietFor >= quietMs || Date.now() - t0 > maxMs) {
-        clearInterval(tick);
-        terms.reply(id, text);
-      }
-    }, 250);
-    tick.unref?.();
+  /** Hermes takes no first prompt as an argument that keeps it interactive: typed in once its TUI is up (start-gate.js). */
+  function typeWhenReady(id, text) {
+    return terms.reply(id, text);
   }
 
   /** Messages of a live session for the local socket (the MCP server) – no attached viewer needed. */
@@ -1535,7 +1487,7 @@ export function createTermHost(pty, hub, opts = {}) {
     const go = () => {
       if (m && typeof m.text === 'string') track.begin(id, { id: m.id, text: m.text, sent: typeof m.sent === 'string' ? m.sent : null, at: m.at, via: m.via }, terms.meta(id), terms.info(id));
       if (m && terms.trustOf(id)) return track.refused(id, m.id, trustWaits(terms.info(id)?.agent)), { ok: false, error: trustWaits(terms.info(id)?.agent) }; // its Enter would say "Yes"
-      const r = terms.write(id, String(d ?? ''), viewer);
+      const r = terms.write(id, String(d ?? ''), viewer, { msg: !!m });
       if (r === false) return { ok: false, gone: true, error: (m && track.reasonOf(m.id)) || 'the session has ended' };
       writeKeyAdd(id, key);
       if (m) track.piece(id, m.id, { kept: r === 'queued', last: i >= (Number(m.of) || 1) - 1 && !m.more });
@@ -1568,7 +1520,7 @@ export function createTermHost(pty, hub, opts = {}) {
       if (!r.ok) track.refused(id, mid, r.error);
       else {
         writeKeyAdd(id, mid);
-        track.piece(id, mid, { kept: !!r.woken, last: true });
+        track.piece(id, mid, { kept: !!r.kept, last: true });
       }
       return r;
     });
@@ -1612,7 +1564,7 @@ export function createTermHost(pty, hub, opts = {}) {
     detach: (viewer, id) => terms.detach(viewer, id ?? null),
     attached: (viewer, id) => typeof id === 'string' && terms.attached(id, viewer),
     writeMsg,
-    write: (viewer, id, d) => terms.attached(id, viewer) && terms.write(id, String(d ?? ''), viewer) !== false,
+    write: (viewer, id, d, now = false) => terms.attached(id, viewer) && terms.write(id, String(d ?? ''), viewer, { now: now === true }) !== false,
     resize: (viewer, id, cols, rows) => terms.attached(id, viewer) && terms.resize(id, Number(cols), Number(rows), viewer),
     kill: (viewer, id) => terms.attached(id, viewer) && terms.kill(id),
     // a page that shows this terminal says so (attached pages only); the Inbox's reply / answer to a question
